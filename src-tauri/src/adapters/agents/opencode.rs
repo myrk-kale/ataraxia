@@ -163,6 +163,7 @@ impl AgentBackend for OpenCodeBackend {
 pub(super) enum Dialect {
     OpenCode,
     Cursor,
+    Antigravity,
 }
 
 impl Dialect {
@@ -171,13 +172,14 @@ impl Dialect {
         match self {
             Self::OpenCode => "opencode",
             Self::Cursor => "cursor-agent",
+            Self::Antigravity => "agy",
         }
     }
 
     /// Cursor lists model, effort and fast as separate options instead of one selector per variant.
     fn client_meta(self) -> Option<Value> {
         match self {
-            Self::OpenCode => None,
+            Self::OpenCode | Self::Antigravity => None,
             Self::Cursor => Some(json!({ "parameterizedModelPicker": true })),
         }
     }
@@ -191,7 +193,7 @@ impl Dialect {
     /// The modes in which the agent does not write.
     fn read_only_modes(self) -> &'static [&'static str] {
         match self {
-            Self::OpenCode => &["plan"],
+            Self::OpenCode | Self::Antigravity => &["plan"],
             Self::Cursor => &["plan", "ask"],
         }
     }
@@ -201,6 +203,7 @@ impl Dialect {
         if self == Self::OpenCode {
             return Some("plan".into());
         }
+        // Cursor and Antigravity list their modes; one that offers no read-only mode is refused.
         self.read_only_modes()
             .iter()
             .find(|wanted| offered.iter().any(|value| value.value == **wanted))
@@ -213,6 +216,9 @@ impl Dialect {
         match self {
             Self::Cursor if signed_out => {
                 format!("{message}. Sign in once with `cursor-agent login`.")
+            }
+            Self::Antigravity if signed_out => {
+                format!("{message}. Sign in once with `agy acp --login`.")
             }
             _ => message,
         }

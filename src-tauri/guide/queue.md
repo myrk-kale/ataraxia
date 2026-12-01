@@ -5,7 +5,7 @@ of your turns ends. That is fine while things go well. When you could not do som
 asked to, the next queued message would land on top of an unfinished or broken state. Pause the
 queue so it waits for the developer instead.
 
-This is the same for every agent (Claude, Codex, OpenCode). Read `api.md` first for the
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Read `api.md` first for the
 environment variables and how to call the API.
 
 ## When to pause

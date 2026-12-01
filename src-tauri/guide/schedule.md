@@ -5,7 +5,7 @@ another machine, a retry in a few minutes. Instead of polling in a loop or askin
 come back, schedule a message to yourself. Ataraxia keeps it and, when the time comes, sends it to
 this chat as a new message that starts with `[Scheduled task <id>]`. You then do what it says.
 
-This is the same for every agent (Claude, Codex, OpenCode). Do not use your own scheduling tools
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Do not use your own scheduling tools
 (cron, wakeups, `/loop`): they are turned off, and what they would create is lost when the agent
 restarts. Ataraxia's schedule survives a restart of the app, a change of agent and a crash. The
 developer sees what is scheduled in the chat, under the message box, and can cancel it there.
