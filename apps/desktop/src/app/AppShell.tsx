@@ -80,6 +80,7 @@ import {
   type BranchView,
   type ProviderKind,
   type RepositoryId,
+  type WorktreeId,
   type WorkspaceSnapshot,
 } from "../lib/workspace";
 import { ArtifactsDrawer } from "./ArtifactsDrawer";
@@ -764,11 +765,32 @@ export function AppShell() {
     }
   }
 
+  // A chat belongs to the repository it was made in, and opening it puts that repository back in
+  // focus. So a chat made with + that is still empty moves with the selector: it is made again in
+  // the repository picked, with its text and provider. A chat that has begun stays where it runs.
+  async function selectRepositoryNow(id: RepositoryId) {
+    const current = selectedSession;
+    const draft = current && drafts.has(current.id) ? current : null;
+    await runWorkspace(async () => {
+      const snapshot = await workspaceSelectRepository(id);
+      const repositoryId = snapshot.selected_repository_id;
+      const worktreeId = snapshot.selected_worktree_id;
+      if (
+        !draft ||
+        snapshot.selected_session_id !== draft.id ||
+        !repositoryId ||
+        !worktreeId ||
+        worktreeId === draft.worktree_id
+      ) {
+        return snapshot;
+      }
+      return startDraftChat(repositoryId, worktreeId, draft.provider, draft);
+    });
+  }
+  const selectRepositoryRef = useRef(selectRepositoryNow);
+  selectRepositoryRef.current = selectRepositoryNow;
   const selectRepository = useCallback(
-    (id: RepositoryId) => {
-      void runWorkspace(() => workspaceSelectRepository(id));
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    (id: RepositoryId) => void selectRepositoryRef.current(id),
     [],
   );
 
@@ -805,32 +827,43 @@ export function AppShell() {
       setSpace("chat");
       return;
     }
+    await runWorkspace(() =>
+      startDraftChat(selectedRepository.id, selectedWorktree.id, provider, current),
+    );
+    setSpace("chat");
+  }
+
+  // Makes the chat that + makes, in the given repository and worktree. `current` is the chat on
+  // screen: it lends its model and effort, and its unsent text goes to the new one.
+  async function startDraftChat(
+    repositoryId: RepositoryId,
+    worktreeId: WorktreeId,
+    chatProvider: ProviderKind,
+    current: { id: string } | null,
+  ): Promise<WorkspaceSnapshot> {
     // Text left in an earlier + chat goes on to this one. From a + chat still on screen it is
     // taken now, before that chat is deleted for being left.
     const fromCurrent = current && drafts.has(current.id) ? loadDraft(current.id) : "";
-    await runWorkspace(async () => {
-      const snapshot = await workspaceCreateSession(
-        selectedRepository.id,
-        selectedWorktree.id,
-        undefined,
-        provider,
-        current?.id ?? null,
-      );
-      // It only becomes a chat with its first message; until then the list leaves it out.
-      if (snapshot.selected_session_id) {
-        markDraftChat(snapshot.selected_session_id);
-        setDrafts(draftChats());
-        const carried = fromCurrent.trim() !== "" ? fromCurrent : takeNewChatText();
-        if (carried.trim() !== "") {
-          saveDraft(snapshot.selected_session_id, carried);
-          if (current && fromCurrent !== "") {
-            forgetDraft(current.id);
-          }
+    const snapshot = await workspaceCreateSession(
+      repositoryId,
+      worktreeId,
+      undefined,
+      chatProvider,
+      current?.id ?? null,
+    );
+    // It only becomes a chat with its first message; until then the list leaves it out.
+    if (snapshot.selected_session_id) {
+      markDraftChat(snapshot.selected_session_id);
+      setDrafts(draftChats());
+      const carried = fromCurrent.trim() !== "" ? fromCurrent : takeNewChatText();
+      if (carried.trim() !== "") {
+        saveDraft(snapshot.selected_session_id, carried);
+        if (current && fromCurrent !== "") {
+          forgetDraft(current.id);
         }
       }
-      return snapshot;
-    });
-    setSpace("chat");
+    }
+    return snapshot;
   }
 
   const closeSessions = useCallback(() => setSessionsOpen(false), []);
