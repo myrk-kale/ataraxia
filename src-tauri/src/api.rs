@@ -30,7 +30,10 @@ use crate::domain::{
     DecisionState, Error, ErrorCode, InsightEvent, PermissionQuestion, QuestionOption, Result,
 };
 use crate::files::FileServer;
-use crate::ports::{AgentRuntime, ApiAccess, ApiGateway, Database, Git, InsightSink};
+use crate::ports::{
+    AgentRuntime, ApiAccess, ApiGateway, Database, Git, InsightSink, McpForward, McpForwarded,
+    RemoteMcp,
+};
 
 // ------------------------------------------------------------------ errors
 
@@ -1366,6 +1369,7 @@ struct ServerInner {
     browser: std::sync::OnceLock<Arc<dyn Browsing>>,
     runtime: std::sync::OnceLock<Weak<dyn AgentRuntime>>,
     sink: std::sync::OnceLock<Arc<dyn InsightSink>>,
+    remote_mcp: std::sync::OnceLock<Arc<dyn RemoteMcp>>,
     port: u16,
     stop: AtomicBool,
     active: AtomicUsize,
@@ -1425,6 +1429,7 @@ impl ApiServer {
             browser: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
             sink: std::sync::OnceLock::new(),
+            remote_mcp: std::sync::OnceLock::new(),
             port,
             stop: AtomicBool::new(false),
             active: AtomicUsize::new(0),
@@ -1468,6 +1473,12 @@ impl ApiServer {
 
     pub fn set_runtime(&self, runtime: &Arc<dyn AgentRuntime>) {
         let _ = self.inner.runtime.set(Arc::downgrade(runtime));
+    }
+
+    /// Lets agents reach the remote MCP servers of their chat through the app (see
+    /// `adapters::agents::mcp_proxy`).
+    pub fn set_remote_mcp(&self, remote: Arc<dyn RemoteMcp>) {
+        let _ = self.inner.remote_mcp.set(remote);
     }
 
     /// Lets agents put files on the local file server.
@@ -1546,11 +1557,11 @@ fn accept_loop(listener: TcpListener, inner: Arc<ServerInner>) {
         let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         if inner.active.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             inner.active.fetch_sub(1, Ordering::SeqCst);
-            let busy = Reply::error(
+            let mut busy = Reply::error(
                 &ApiError::new(ApiCode::Internal, "too many connections, try again"),
                 503,
             );
-            let _ = write_reply(&mut stream, &busy);
+            let _ = write_reply(&mut stream, &mut busy);
             continue;
         }
         let slot = Slot(Arc::clone(&inner));
@@ -1570,6 +1581,8 @@ struct Reply {
     status: u16,
     body: Value,
     headers: Vec<(&'static str, &'static str)>,
+    /// What a remote MCP server answered: written as it arrives, with its own type and no length.
+    passthrough: Option<McpForwarded>,
 }
 
 impl Reply {
@@ -1578,6 +1591,16 @@ impl Reply {
             status,
             body,
             headers: Vec::new(),
+            passthrough: None,
+        }
+    }
+
+    fn passed_on(forwarded: McpForwarded) -> Self {
+        Self {
+            status: forwarded.status,
+            body: Value::Null,
+            headers: Vec::new(),
+            passthrough: Some(forwarded),
         }
     }
 
@@ -1613,7 +1636,46 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-fn write_reply(stream: &mut TcpStream, reply: &Reply) -> std::io::Result<()> {
+/// What a remote MCP server answered, given to the agent as it comes: the head first, then the body
+/// until the server ends it (a JSON answer, or an event stream that closes with the result).
+fn write_passed_on(
+    stream: &mut TcpStream,
+    status: u16,
+    forwarded: &mut McpForwarded,
+) -> std::io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {status} {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
+        reason(status)
+    );
+    for (name, value) in &forwarded.headers {
+        // The values came from a server's headers: no line may end inside one.
+        if !value.contains(['\r', '\n']) {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.flush()?;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match forwarded.body.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                stream.write_all(&chunk[..n])?;
+                // An event is worth nothing to the agent while it sits in a buffer.
+                stream.flush()?;
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            // The server cut the answer short: the agent sees it end, the same as any other.
+            Err(_) => return Ok(()),
+        }
+    }
+}
+
+fn write_reply(stream: &mut TcpStream, reply: &mut Reply) -> std::io::Result<()> {
+    if let Some(forwarded) = reply.passthrough.as_mut() {
+        return write_passed_on(stream, reply.status, forwarded);
+    }
     // A null body is no body: what the MCP endpoint answers to a notification.
     let body = if reply.body.is_null() {
         String::new()
@@ -1644,6 +1706,8 @@ struct Head {
     content_length: usize,
     chunked: bool,
     expect_continue: bool,
+    /// The headers an MCP server reads, for a request the app passes on (names in lower case).
+    mcp: Vec<(String, String)>,
     /// Bytes of the body that came in with the headers.
     early_body: Vec<u8>,
 }
@@ -1717,6 +1781,7 @@ fn parse_head(raw: &[u8], early_body: Vec<u8>) -> ApiResult<Head> {
         content_length: 0,
         chunked: false,
         expect_continue: false,
+        mcp: Vec::new(),
         early_body,
     };
     let (mut saw_length, mut saw_host, mut saw_auth) = (false, false, false);
@@ -1751,6 +1816,11 @@ fn parse_head(raw: &[u8], early_body: Vec<u8>) -> ApiResult<Head> {
             }
             "transfer-encoding" => head.chunked = true,
             "expect" => head.expect_continue = value.eq_ignore_ascii_case("100-continue"),
+            name @ ("accept"
+            | "content-type"
+            | "mcp-session-id"
+            | "mcp-protocol-version"
+            | "last-event-id") => head.mcp.push((name.to_string(), value.to_string())),
             _ => {}
         }
     }
@@ -1871,6 +1941,18 @@ fn respond(
         )));
     };
 
+    // A request an agent makes to one of its remote MCP servers: passed on, not one of our calls.
+    let target_path = head
+        .target
+        .split_once('?')
+        .map_or(head.target.as_str(), |(path, _)| path);
+    if let Some(name) = target_path.strip_prefix("/mcp-proxy/") {
+        let name = percent_decode(name.trim_end_matches('/')).unwrap_or_default();
+        return Ok(respond_remote_mcp(
+            inner, session, &name, &mut head, stream, deadline,
+        ));
+    }
+
     // From here on the caller is known, so every call is audited.
     let mut service = ApiService::new(Arc::clone(&inner.db), session, write)
         .with_anchor(inner.anchor.get().cloned())
@@ -1962,14 +2044,70 @@ fn respond_mcp(
     }
 }
 
+/// A request to one of the chat's remote MCP servers (`/mcp-proxy/<name>`): the app passes it on with
+/// the sign-in it holds for that server, and gives the answer back as it arrives.
+fn respond_remote_mcp(
+    inner: &ServerInner,
+    session: SessionId,
+    name: &str,
+    head: &mut Head,
+    stream: &mut TcpStream,
+    deadline: Instant,
+) -> Reply {
+    let Some(remote) = inner.remote_mcp.get() else {
+        return Reply::from_error(&not_found("remote MCP servers are not available here"));
+    };
+    if head.method != "POST" && head.method != "DELETE" {
+        // The standing GET stream is optional in streamable HTTP: a server may refuse it, and each
+        // answer comes back on the POST that asked.
+        let mut reply = Reply::from_error(&ApiError::new(
+            ApiCode::MethodNotAllowed,
+            "a remote MCP server is reached by POST (and DELETE to end its session)",
+        ));
+        reply.headers.retain(|(name, _)| *name != "Allow");
+        reply.headers.push(("Allow", "POST, DELETE"));
+        return reply;
+    }
+    let body = (|| {
+        if head.chunked {
+            return Err(ApiError::invalid(
+                "chunked request bodies are not supported, send a Content-Length",
+            ));
+        }
+        if head.content_length > MAX_BODY {
+            return Err(ApiError::new(
+                ApiCode::TooLarge,
+                format!("the body may be at most {MAX_BODY} bytes"),
+            ));
+        }
+        read_body(stream, head, deadline)
+    })();
+    let body = match body {
+        Ok(body) => body,
+        Err(error) => return Reply::from_error(&error),
+    };
+    let request = McpForward {
+        method: head.method.clone(),
+        headers: head.mcp.clone(),
+        body,
+    };
+    match remote.forward(session, name, request) {
+        Ok(forwarded) => Reply::passed_on(forwarded),
+        Err(error) if error.code == ErrorCode::NotFound => {
+            Reply::from_error(&not_found(&error.message))
+        }
+        Err(error) => Reply::from_error(&ApiError::new(ApiCode::Internal, error.message)),
+    }
+}
+
 fn serve(inner: &ServerInner, mut stream: TcpStream) {
     let deadline = Instant::now() + REQUEST_DEADLINE;
-    let reply = match respond(inner, &mut stream, deadline) {
+    let mut reply = match respond(inner, &mut stream, deadline) {
         Ok(reply) => reply,
         Err(Failure::Reply(error)) => Reply::from_error(&error),
         Err(Failure::Close) => return,
     };
-    if write_reply(&mut stream, &reply).is_err() {
+    if write_reply(&mut stream, &mut reply).is_err() {
         return;
     }
     // Closing with unread input makes the OS reset the connection and the client can lose the
@@ -2687,6 +2825,211 @@ mod tests {
         assert!(!fine.head.to_ascii_lowercase().contains("access-control"));
         // Failed attempts are not audited, calls that are known are.
         assert_eq!(db.audit_count(), 1);
+    }
+
+    // ---------------------------------------------------------------- remote MCP
+
+    /// Stands in for the app's proxy: records what it was asked and answers as told.
+    struct FakeRemote {
+        seen: Mutex<Vec<(SessionId, String, McpForward)>>,
+        answer: Box<dyn Fn() -> Result<McpForwarded> + Send + Sync>,
+    }
+
+    impl RemoteMcp for FakeRemote {
+        fn forward(
+            &self,
+            session: SessionId,
+            name: &str,
+            request: McpForward,
+        ) -> Result<McpForwarded> {
+            self.seen.lock().push((session, name.to_string(), request));
+            (self.answer)()
+        }
+    }
+
+    fn json_answer(body: &str) -> Result<McpForwarded> {
+        Ok(McpForwarded {
+            status: 200,
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("mcp-session-id".into(), "s-9".into()),
+            ],
+            body: Box::new(std::io::Cursor::new(body.as_bytes().to_vec())),
+        })
+    }
+
+    fn with_remote(
+        server: &ApiServer,
+        answer: impl Fn() -> Result<McpForwarded> + Send + Sync + 'static,
+    ) -> Arc<FakeRemote> {
+        let remote = Arc::new(FakeRemote {
+            seen: Mutex::new(Vec::new()),
+            answer: Box::new(answer),
+        });
+        server.set_remote_mcp(remote.clone());
+        remote
+    }
+
+    #[test]
+    fn a_request_to_a_remote_mcp_server_is_passed_on_for_the_chat_that_made_it() {
+        let (db, a, ..) = seeded();
+        let server = start(&db);
+        let remote = with_remote(&server, || {
+            json_answer(r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#)
+        });
+        let access = server.issue_token(a, true);
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let raw = format!(
+            "POST /mcp-proxy/metabase%2Densino HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nMcp-Session-Id: s-1\r\nCookie: nope=1\r\nContent-Length: {}\r\n\r\n{body}",
+            server.port(),
+            access.token,
+            body.len()
+        );
+        let answer = send(server.port(), raw.as_bytes());
+        assert_eq!(answer.status, 200);
+        assert_eq!(answer.body["result"]["tools"], json!([]));
+        let head = answer.head.to_ascii_lowercase();
+        // The server's own type and session come back, and the body ends when the connection does.
+        assert!(head.contains("content-type: application/json"));
+        assert!(head.contains("mcp-session-id: s-9"));
+        assert!(head.contains("connection: close"));
+        assert!(!head.contains("content-length"));
+
+        let seen = remote.seen.lock();
+        assert_eq!(seen.len(), 1);
+        let (session, name, request) = &seen[0];
+        // Whose request it is comes from the token, the server from the path, decoded.
+        assert_eq!(*session, a);
+        assert_eq!(name, "metabase-ensino");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.body, body.as_bytes());
+        let names: Vec<&str> = request
+            .headers
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert!(names.contains(&"accept"));
+        assert!(names.contains(&"content-type"));
+        assert!(names.contains(&"mcp-session-id"));
+        // Nothing else of the agent's request goes to a server that is not ours: not the chat token,
+        // not a cookie.
+        assert!(!names.contains(&"authorization"));
+        assert!(!names.contains(&"cookie"));
+        assert_eq!(db.audit_count(), 0);
+    }
+
+    #[test]
+    fn a_remote_mcp_needs_the_chat_token_and_declines_the_standing_get_stream() {
+        let (db, a, ..) = seeded();
+        let server = start(&db);
+        let remote = with_remote(&server, || json_answer("{}"));
+        let access = server.issue_token(a, true);
+
+        let anonymous = req("POST", "/mcp-proxy/docs", None)
+            .with(json!({}))
+            .go(&server);
+        assert_eq!(anonymous.status, 401);
+        let get = req("GET", "/mcp-proxy/docs", Some(&access.token)).go(&server);
+        assert_eq!((get.status, code(&get)), (405, "method_not_allowed"));
+        assert!(get.head.contains("Allow: POST, DELETE"));
+        // Neither reached the server.
+        assert!(remote.seen.lock().is_empty());
+
+        let delete = req("DELETE", "/mcp-proxy/docs", Some(&access.token)).go(&server);
+        assert_eq!(delete.status, 200);
+        assert_eq!(remote.seen.lock()[0].2.method, "DELETE");
+    }
+
+    #[test]
+    fn a_server_the_chat_does_not_have_is_not_found() {
+        let (db, a, ..) = seeded();
+        let server = start(&db);
+        with_remote(&server, || {
+            Err(Error::new(
+                ErrorCode::NotFound,
+                "this chat has no remote MCP server called docs",
+            ))
+        });
+        let access = server.issue_token(a, true);
+        let answer = req("POST", "/mcp-proxy/docs", Some(&access.token))
+            .with(json!({}))
+            .go(&server);
+        assert_eq!((answer.status, code(&answer)), (404, "not_found"));
+    }
+
+    #[test]
+    fn without_remote_servers_the_route_says_so() {
+        let (db, a, ..) = seeded();
+        let server = start(&db);
+        let access = server.issue_token(a, true);
+        let answer = req("POST", "/mcp-proxy/docs", Some(&access.token))
+            .with(json!({}))
+            .go(&server);
+        assert_eq!(answer.status, 404);
+    }
+
+    /// Hands out what it is sent, one piece at a time, and ends when the sender is dropped.
+    struct Pieces(std::sync::mpsc::Receiver<Vec<u8>>);
+
+    impl Read for Pieces {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.recv() {
+                Ok(piece) => {
+                    out[..piece.len()].copy_from_slice(&piece);
+                    Ok(piece.len())
+                }
+                Err(_) => Ok(0),
+            }
+        }
+    }
+
+    #[test]
+    fn an_event_stream_reaches_the_agent_while_the_server_is_still_talking() {
+        let (db, a, ..) = seeded();
+        let server = start(&db);
+        let (sender, receiver) = std::sync::mpsc::channel::<Vec<u8>>();
+        let receiver = Mutex::new(Some(receiver));
+        with_remote(&server, move || {
+            Ok(McpForwarded {
+                status: 200,
+                headers: vec![("content-type".into(), "text/event-stream".into())],
+                body: Box::new(Pieces(receiver.lock().take().expect("asked once"))),
+            })
+        });
+        let access = server.issue_token(a, true);
+        let body = "{}";
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        stream
+            .write_all(
+                format!(
+                    "POST /mcp-proxy/docs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                    server.port(),
+                    access.token,
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let first = "data: {\"progress\":1}\n\n";
+        sender.send(first.as_bytes().to_vec()).unwrap();
+        // The first event arrives although the server has not finished: read until it shows.
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !String::from_utf8_lossy(&seen).contains(first) {
+            let n = stream.read(&mut chunk).unwrap();
+            assert!(n > 0, "the stream ended before the first event came");
+            seen.extend_from_slice(&chunk[..n]);
+        }
+        assert!(String::from_utf8_lossy(&seen).contains("content-type: text/event-stream"));
+        sender
+            .send(b"data: {\"result\":true}\n\n".to_vec())
+            .unwrap();
+        drop(sender);
+        stream.read_to_end(&mut seen).unwrap();
+        assert!(String::from_utf8_lossy(&seen).ends_with("data: {\"result\":true}\n\n"));
     }
 
     // ---------------------------------------------------------------- memory over MCP

@@ -553,16 +553,26 @@ pub(super) fn sign_in(
     result
 }
 
-pub(super) fn apply(root: &Path, config: &mut Value) {
-    let Some(resource) = oauth_resource(config) else {
-        return;
-    };
+/// Whether Ataraxia holds the sign-in of this server: a remote one over https with no
+/// `Authorization` of its own. Those are the servers a chat reaches through the local proxy
+/// (`mcp_proxy`), so a sign-in made while it runs, or a token that expired meanwhile, is not
+/// something the agent process has to be restarted for.
+pub(super) fn signs_in(config: &Value) -> bool {
+    oauth_resource(config).is_some()
+}
+
+/// The access token to present to the server `config` describes, as of now. An expired one is
+/// refreshed first; `force` refreshes one that still looks fresh (the server just refused it).
+/// `None` when nothing is saved, or the saved sign-in lapsed and cannot be refreshed.
+pub(super) fn bearer(root: &Path, config: &Value, force: bool) -> Option<String> {
+    let resource = oauth_resource(config)?;
     let _guard = CREDENTIALS.lock();
     let path = credential_path(root, &resource);
-    let Some(mut saved) = load(&path) else { return };
-    if !saved.fresh() {
+    let mut saved = load(&path)?;
+    if force || !saved.fresh() {
         let Some(refresh) = &saved.refresh_token else {
-            return;
+            // Nothing to renew it with: a token that merely looks fresh is still the best there is.
+            return (!force && saved.fresh()).then_some(saved.access_token);
         };
         let agent = http_agent();
         let response = exchange(
@@ -574,16 +584,18 @@ pub(super) fn apply(root: &Path, config: &mut Value) {
                 ("refresh_token", refresh),
                 ("resource", resource.as_str()),
             ],
-        );
-        let Ok(response) = response else { return };
-        if saved
-            .update(response)
-            .and_then(|()| save(&path, &saved))
-            .is_err()
-        {
-            return;
-        }
+        )
+        .ok()?;
+        saved.update(response).ok()?;
+        save(&path, &saved).ok()?;
     }
+    Some(saved.access_token)
+}
+
+pub(super) fn apply(root: &Path, config: &mut Value) {
+    let Some(token) = bearer(root, config, false) else {
+        return;
+    };
     let headers = config
         .as_object_mut()
         .expect("MCP object")
@@ -592,9 +604,27 @@ pub(super) fn apply(root: &Path, config: &mut Value) {
     if let Some(headers) = headers.as_object_mut() {
         headers.insert(
             "Authorization".into(),
-            Value::String(format!("Bearer {}", saved.access_token)),
+            Value::String(format!("Bearer {token}")),
         );
     }
+}
+
+/// Saves a sign-in as if the person had made it, for the tests of what reads it.
+#[cfg(test)]
+pub(super) fn save_for_test(root: &Path, resource: &str, access_token: &str) {
+    let resource = Url::parse(resource).unwrap();
+    let credentials = Credentials {
+        client: ClientRegistration {
+            client_id: "test".into(),
+            client_secret: None,
+            token_endpoint_auth_method: None,
+        },
+        token_endpoint: resource.join("/token").unwrap(),
+        access_token: access_token.into(),
+        expires_at: Some(now() + 3600),
+        refresh_token: None,
+    };
+    save(&credential_path(root, &resource), &credentials).unwrap();
 }
 
 #[cfg(test)]

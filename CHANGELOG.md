@@ -6,6 +6,25 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- `/compact` works in Antigravity chats (it is `agy`'s own command).
+
+### Fixed
+
+- A remote MCP server you signed in to (Notion, Metabase, Figma and the like) no longer asks you to sign
+  in again in the middle of a chat. The agent used to be handed the access token when its process started,
+  so a token that ran out (most last an hour) made every call fail for the rest of the chat, and signing
+  in again in Ataraxia changed nothing for a chat that was already running: the agent only said the server
+  needed signing in, and sent you to its own settings. Now every agent reaches those servers through
+  Ataraxia, which presents the sign-in as it stands at each call, renews it when it expired or was
+  refused, and tells the agent where to sign in when it is really gone. A sign-in made while a chat runs
+  takes effect on the next call, and the access token is no longer written to the chat's configuration.
+- Antigravity chats could not start in the app: the MCP server every chat gets was refused because `agy`
+  does not announce HTTP support, although it takes it. The chat now starts, with its MCP servers.
+- After `/compact` the agent is told about Ataraxia again on the next message (the guide, the MCP tools,
+  the skills, `AGENTS.md`), since the summary it keeps no longer carries that first message.
+
 ## [0.30.0] - 2026-12-01
 
 ### Added

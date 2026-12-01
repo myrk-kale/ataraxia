@@ -158,7 +158,7 @@ impl ProviderRegistry {
                 capabilities: CapabilityMatrix {
                     rewind: false,
                     fork: ForkMode::None,
-                    compact: false,
+                    compact: true,
                     compact_instructions: false,
                     thread_goal: false,
                     context_usage: true,

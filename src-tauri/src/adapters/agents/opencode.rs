@@ -190,6 +190,14 @@ impl Dialect {
         self == Self::OpenCode && native_mcp(config)
     }
 
+    /// Whether HTTP MCP servers are passed although the agent does not announce taking them.
+    /// agy's `initialize` carries no `mcpCapabilities`, and it connects to them all the same
+    /// (checked on 1.5.20): without this, the app's own `ataraxia` server, an HTTP one that every
+    /// chat has, would stop an Antigravity chat from starting.
+    fn takes_http_mcp_unannounced(self) -> bool {
+        self == Self::Antigravity
+    }
+
     /// The modes in which the agent does not write.
     fn read_only_modes(self) -> &'static [&'static str] {
         match self {
@@ -359,7 +367,7 @@ impl Opener {
         let mcp_servers = acp_mcp_servers(
             dialect,
             &ctx.config.mcp_servers,
-            capable("/mcpCapabilities/http"),
+            capable("/mcpCapabilities/http") || dialect.takes_http_mcp_unannounced(),
             capable("/mcpCapabilities/sse"),
         )?;
         let supports_additional_directories = agent_capabilities
