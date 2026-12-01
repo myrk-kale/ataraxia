@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-01
+
 ### Added
 
 - Automations: Settings > Automations lets you write IF/THEN rules. Conditions cover the 5-hour and weekly
