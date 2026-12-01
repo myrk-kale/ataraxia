@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.29.1] - 2026-12-01
+
 ### Fixed
 
 - Changing the repository in the selector while a chat made with + is still empty now moves that chat to the
