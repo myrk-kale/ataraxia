@@ -3,8 +3,10 @@
 Review what your coding agents wrote, one component at a time.
 
 Ataraxia is a desktop app where you chat with Claude Code, Codex, OpenCode or Cursor, and then read the result
-ranked by what needs your eyes first. It puts the chat, the code review, the decisions behind the change
-and a diagram of how it fits together in one window, and you move between them from the keyboard.
+ranked by what needs your eyes first. It puts the chat, the code review, the decisions behind the change,
+a diagram of how it fits together and a built-in browser in one window, and you move between them from the
+keyboard. When a change is big, it hands the parts to agents that work in parallel, and the agents keep a shared
+memory of what they learn about you and your code.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-dark.png">
@@ -12,6 +14,21 @@ and a diagram of how it fits together in one window, and you move between them f
 </picture>
 
 <sub>Every screenshot here is the app in its preview mode, with sample data.</sub>
+
+- **A review queue, ranked on your machine.** The functions, methods and types that changed, High to Low, each
+  with the reasons for its rank. No model involved.
+- **Four agents behind one chat.** Claude Code, Codex, OpenCode and Cursor, with queued messages, attachments,
+  usage meters and subagents you can open.
+- **`/multitask`.** A manager chat splits a big change among agents that work at the same time, each in its own
+  worktree.
+- **Decisions and Flow.** The choices that deserve your verdict, kept as cards you approve or reject, and
+  diagrams whose nodes point at files that exist.
+- **Memory.** One graph of notes shared by every chat, for Claude Code, Codex and OpenCode, that you can read,
+  edit and delete.
+- **Automations.** IF/THEN rules over your usage limits, the conversation and the clock, and a guard that stops
+  every agent before a limit runs out.
+- **A browser the agent can drive** while you watch, with the console and network of the page.
+- **Local by default.** The ranking runs on your computer, and the conversations live in a local database.
 
 ## Quickstart
 
@@ -65,23 +82,25 @@ subagents, and when it finishes the main agent is told what you asked.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/btw-dark.png">
-  <img alt="The BTW bar over the Code space, with a question typed and the answer below it" src="docs/images/btw-light.png" width="900">
+  <img alt="The BTW bar over the Code space, with a question typed and the model that will answer it" src="docs/images/btw-light.png" width="900">
 </picture>
 
 ## Keep the choices that deserve a verdict
 
 Some changes carry a choice a reviewer should accept or reject on purpose: how tokens are stored, what an
-endpoint now returns. Ataraxia keeps each one as a thread, the way an issue works. A decision holds its
-description, a discussion you can have with a read-only agent, your verdicts, and the commits that
-influence it. It stays where it is while the code changes, and you say which commits belong to it.
+endpoint now returns. When the agent records them, they appear in the chat at the turn that produced them, as
+a row you open in place or full screen. Each decision says what was chosen and why, what it was weighed
+against, and the lines of code it touches, one click from the file. You approve it or reject it, and a
+rejection always needs a comment, which is what the agent is sent. When the last open decision has its verdict,
+the chat is told in one message. A decision can be reopened, and its next verdict is reported again.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/decisions-dark.png">
-  <img alt="A decision thread: the agent explains why SHA-256 and not a slow hash, and links the commit that implements it" src="docs/images/decisions-light.png" width="900">
+  <img alt="A decision card: the agent explains why tokens are stored as a SHA-256 hash, what it was weighed against, the code it touches, and the Reject and Approve buttons" src="docs/images/decisions-light.png" width="900">
 </picture>
 
 Decisions are never generated behind your back. After a review or a piece of work, the agent asks whether
-you want them, and writes them only if you say yes.
+you want them, and writes them only if you say yes. Approving a decision is separate from approving the code.
 
 ## See how it fits together
 
@@ -112,12 +131,27 @@ once, and nothing is installed. The agents work at the same time, even on the sa
 what they decide and finish. When all are done, the manager merges their branches, runs the checks and reports
 to you. You follow it on the Workbench, which reads like a chat and is read-only: you speak only to the manager.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workbench-dark.png">
+  <img alt="The Workbench: three workers and the manager, each with its status, branch and lines changed, and the messages the agents sent each other" src="docs/images/workbench-light.png" width="900">
+</picture>
+
+The roster says what each agent is doing, on which branch and how much it changed, and a line warns when two
+agents touched the same file, or the same lines. A worker that disagrees with another posts a proposal, and the
+manager's decision on a topic stands over theirs.
+
 ## Use the agent you like, and change your mind
 
 Claude Code, Codex, OpenCode and Cursor run behind the same chat, with streaming, tool cards, permission
 prompts, cancel, and subagents you can open and write to. Switching the provider in the middle of a chat
 keeps the conversation on screen, writes it to a text file, and tells the new agent where that file is,
 so it can read what was said before.
+
+While the agent works you keep writing: messages queue up above the composer, and you can reorder them by
+dragging, pause the queue, or send one now. Pictures, PDFs, HTML, Markdown, Word documents, spreadsheets and
+presentations can go with a message. Each chat can start its agent under another account (a profile), and the
+composer shows how much of the provider's 5-hour and weekly limits is spent. A reply can hold a table, a
+diagram drawn on the graphics card (Mermaid, with animations) or an SVG the agent drew.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
@@ -140,11 +174,44 @@ right and then fixes it. The graph opens from the header (`Ctrl/Cmd+Shift+G`), a
 read, edit, link and delete every memory, or switch the whole thing off. A memory never holds a password or a
 key, and it stays in the local database.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/memory-dark.png">
+  <img alt="The memory graph: notes of different kinds linked by relations such as contradicts, supersedes and caused by" src="docs/images/memory-light.png" width="900">
+</picture>
+
+## Put the limits on autopilot
+
+Settings > Automations lets you write IF/THEN rules. The conditions read your 5-hour and weekly limits, how
+full the conversation is, how many messages are queued, how long the agent has worked or sat idle and the time
+of day, joined with AND or OR. The actions send a message, run a skill, ask the agent to call an MCP tool, run
+a shell command, or stop all work and write a handoff. A rule acts once when its conditions start to hold and
+again only after they stopped holding, and a log says what ran or failed. A shell command runs only from the text
+of a rule you saved and enabled, in the chat's own folder.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/automations-dark.png">
+  <img alt="Settings > Automations: three rules, such as wrapping up before the 5-hour limit and compacting a long conversation, each with its IF and THEN" src="docs/images/automations-light.png" width="900">
+</picture>
+
+Without writing a rule, the usage limit guard does the common one for you: when the 5-hour or weekly limit
+reaches a level you set (95% by default), Ataraxia stops every running chat, subagent and queue and writes
+a handoff for each from its conversation, with no model call.
+
+## Let the agent browse while you watch
+
+The Browser space is a small browser on your system's own web view: tabs, an address bar, back and forward, and
+developer tools with the console and the network of the page. An agent can drive it with a virtual mouse you
+can follow: it reads a page as text, clicks, types, takes screenshots, and lists the HTTP calls the page makes,
+so it can automate through them instead of clicking. The tabs an agent opens keep their own cookies and logins,
+apart from yours, a tab of yours is shared only when you press Share, and a switch shuts agents out altogether.
+
 ## Make it yours
 
 There are eleven themes, each with a light and a dark variant, and you can import any VS Code colour theme
 from its `.json` file. The typeface and size are set separately for the interface, the chat, the code and
-the terminal. Settings has the rest, including a switch for the few sounds the app makes.
+the terminal. Settings has the rest: agent profiles, the skills and MCP servers each agent may use, an
+autocomplete that finishes your words, phrases and the names in your code (it learns only from what you write),
+voice, power and a switch for the few sounds the app makes.
 
 <table>
   <tr>
@@ -157,11 +224,16 @@ the terminal. Settings has the rest, including a switch for the few sounds the a
   </tr>
 </table>
 
+A small companion can float over the app and say what your agents are doing, in any space: working, needs you,
+done, or an error, in a bubble that opens that chat. It is off until you turn it on (`/pet`). The first time
+the app opens, a short tour with an animation per slide shows what each part is for, and it can be replayed
+from the shortcuts dialog.
+
 Small things are one key away: `Ctrl/Cmd+Shift+B` goes to a branch by name or from a branch link on
 Azure DevOps, GitHub, GitLab, or Bitbucket. You can also paste an HTTP(S) or SSH clone URL with `#branch`
 appended. Ataraxia fetches the branch from the configured remote if needed. `Ctrl/Cmd+Enter` sends a message at once instead of
 queueing it behind the agent, and `Ctrl/Cmd+Shift+M` dictates into the message field with Whisper, built into the app
-and running on your own computer (the model, about 570 MB, is downloaded once, after you agree). A file the agent names in the chat, `src/app.ts:42-50` or a markdown link, opens in the
+and running on your own computer (the model, about 190 MB, is downloaded once, after you agree). A file the agent names in the chat, `src/app.ts:42-50` or a markdown link, opens in the
 editor at those lines, and a Jupyter notebook opens as a notebook. The Tasks screen is a list of your own, one
 line each, numbered: say `#12` in a chat and the agent reads task 12.
 
@@ -197,16 +269,16 @@ Fedora 36 and newer, Arch and the like)
 
 ```bash
 brew install myrk-kale/tap/ataraxia                      # Homebrew on Linux
-sudo apt install ./ataraxia-v0.1.1-x86_64-unknown-linux-gnu.deb   # Debian, Ubuntu
-sudo dnf install ./ataraxia-v0.1.1-x86_64-unknown-linux-gnu.rpm   # Fedora, openSUSE
-chmod +x ataraxia-v0.1.1-x86_64-unknown-linux-gnu.AppImage && ./ataraxia-v0.1.1-x86_64-unknown-linux-gnu.AppImage
+sudo apt install ./ataraxia-v<version>-x86_64-unknown-linux-gnu.deb   # Debian, Ubuntu
+sudo dnf install ./ataraxia-v<version>-x86_64-unknown-linux-gnu.rpm   # Fedora, openSUSE
+chmod +x ataraxia-v<version>-x86_64-unknown-linux-gnu.AppImage && ./ataraxia-v<version>-x86_64-unknown-linux-gnu.AppImage
 ```
 
 The `.tar.gz` holds the bare binary. Whatever the route, the window needs GTK 3 and WebKitGTK 4.1 from
 the distribution (`sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0`, or `sudo dnf install webkit2gtk4.1
 gtk3`); the `.deb` and `.rpm` ask for them by themselves.
 
-**Windows** (x64): run `ataraxia-v0.1.1-x86_64-pc-windows-msvc-setup.exe` (for you, or for every user),
+**Windows** (x64): run `ataraxia-v<version>-x86_64-pc-windows-msvc-setup.exe` (for you, or for every user),
 or use the `.msi` for managed installs. The installer is not signed, so SmartScreen shows "More info
 > Run anyway". WebView2 is installed along with it when the machine lacks it.
 

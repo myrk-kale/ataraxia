@@ -59,6 +59,25 @@ const mode = new URLSearchParams(window.location.search).get("state");
 
 // `?workspace=multi` opens a workspace of two repositories; by default each repository is its own.
 const multi = new URLSearchParams(window.location.search).get("workspace") === "multi";
+// Automations (Settings > Automations): saved rules are kept here for the life of the page.
+let sampleRules: unknown[] = [
+  {
+    id: "rule-limit", name: "Wrap up before the 5-hour limit", enabled: true, target: "working", join: "and", updatedAt: 0,
+    conditions: [{ id: "c1", kind: "usage.five_hour", op: ">=", value: 90 }],
+    actions: [{ type: "prompt", text: "You are near the usage limit. Finish what you are doing, commit, and write down where you stopped." }],
+  },
+  {
+    id: "rule-context", name: "Compact a long conversation", enabled: true, target: "open", join: "or", updatedAt: 0,
+    conditions: [{ id: "c2", kind: "context.percent", op: ">=", value: 80 }, { id: "c3", kind: "context.tokens", op: ">=", value: 150000 }],
+    actions: [{ type: "skill", name: "compact", args: "" }],
+  },
+  {
+    id: "rule-night", name: "Hand off when the day ends", enabled: false, target: "all", join: "and", updatedAt: 0,
+    conditions: [{ id: "c4", kind: "time.of_day", op: ">=", value: 1080 }, { id: "c5", kind: "agent.idle_for", op: ">=", value: 30 }],
+    actions: [{ type: "handoff" }],
+  },
+];
+
 const workspaces = [
   { id: "ws1", name: "archipelago-backend", repository_ids: ["r1"], created_at: now, updated_at: now },
   { id: "ws2", name: "ataraxia-ui", repository_ids: ["r2"], created_at: now, updated_at: now },
@@ -621,6 +640,8 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
       snapshot.selected_workspace_id = workspaces[0]?.id ?? null;
       return view();
     }
+    case "rules_list": return sampleRules;
+    case "rules_save": sampleRules = (args?.rules as unknown[]) ?? []; return sampleRules;
     case "code_repo_changes": return [
       { repositoryId: "r1", files: 2, unreviewed: 2 },
       { repositoryId: "r2", files: 3, unreviewed: 3 },
