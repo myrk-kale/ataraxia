@@ -880,6 +880,13 @@ fn each_agent_is_told_how_the_run_works_once_and_after_that_only_what_is_new() {
     spawn(&desk, "Alice", "task a").unwrap();
     spawn(&desk, "Bob", "task b").unwrap();
     let (alice, bob) = (chat(&desk, "Alice"), chat(&desk, "Bob"));
+    // The fake provider parks at approval asynchronously. Test the digest at that known state
+    // rather than racing the brief window before the permission request arrives.
+    let until = Instant::now() + Duration::from_secs(5);
+    while desk.engine.runtime.status(&bob.id).unwrap() != SessionStatus::WaitingPermission {
+        assert!(Instant::now() < until, "Bob never asked for approval");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     // The first message of each worker already carried its briefing.
     let second = desk.engine.workbench_preface(alice.id);
     assert!(second.is_none(), "{second:?}");
@@ -901,7 +908,7 @@ fn each_agent_is_told_how_the_run_works_once_and_after_that_only_what_is_new() {
         news.contains("You are \"Alice\", a worker of \"Lead\"."),
         "{news}"
     );
-    assert!(news.contains("Bob (working)"));
+    assert!(news.contains("Bob (waiting for approval)"), "{news}");
     assert!(news.contains("keys are prefixed with the tenant"));
     assert!(news.contains("do you cache by tenant?"));
     // The question for it comes before the decision.
