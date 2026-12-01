@@ -34,12 +34,20 @@ const FILES: &[(&str, &str)] = &[
     ("api.md", include_str!("../../../guide/api.md")),
 ];
 
+/// Pages an earlier version shipped and this one does not. They are removed at start, so an agent
+/// that lists the folder does not read how a tool that is gone used to work.
+const RETIRED: &[&str] = &["workbench.md"];
+
 /// Writes the guide into `dir` (replacing an older copy) and returns the page to start from.
 pub fn install(dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
     for (name, text) in FILES {
         std::fs::write(dir.join(name), text)
             .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
+    }
+    for name in RETIRED {
+        // Not being there is the usual case.
+        let _ = std::fs::remove_file(dir.join(name));
     }
     Ok(dir.join("README.md"))
 }
@@ -188,6 +196,27 @@ mod tests {
         for (name, _) in FILES.iter().filter(|(name, _)| *name != "README.md") {
             assert!(readme.contains(name), "{name} is not listed in the index");
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_page_an_earlier_version_shipped_and_this_one_does_not_is_removed() {
+        let dir = std::env::temp_dir().join(format!("ataraxia-guide-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in RETIRED {
+            std::fs::write(dir.join(name), "how a tool that is gone worked").unwrap();
+        }
+        std::fs::write(dir.join("mine.md"), "a page that is not the app's").unwrap();
+        install(&dir).expect("install");
+        for name in RETIRED {
+            assert!(!dir.join(name).exists(), "{name} is still there");
+            assert!(
+                !FILES.iter().any(|(page, _)| page == name),
+                "{name} is both shipped and retired"
+            );
+        }
+        // Only what the app once shipped goes; what is not its own is left alone.
+        assert!(dir.join("mine.md").exists());
         let _ = std::fs::remove_dir_all(dir);
     }
 
