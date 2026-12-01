@@ -12,8 +12,8 @@ use super::review::{ReviewPriority, prioritize};
 use crate::domain::agent::{MentionChat, MentionPath, ProviderKind};
 use crate::domain::ids::{CheckpointId, RepositoryId, SessionId, WorktreeId};
 use crate::domain::{
-    Artifact, ArtifactId, ArtifactKind, ArtifactStatus, Checkpoint, CheckpointSource, Decision,
-    DecisionId, DecisionMessage, DecisionState, Error, ErrorCode, InsightEvent, Result,
+    Artifact, ArtifactId, ArtifactKind, ArtifactStatus, ChangedFile, Checkpoint, CheckpointSource,
+    Decision, DecisionId, DecisionMessage, DecisionState, Error, ErrorCode, InsightEvent, Result,
     ReviewComment, ReviewMark, ReviewState, SessionKind,
 };
 use crate::ports::{FileContent, ProjectFileAction};
@@ -605,6 +605,60 @@ impl Engine {
             }))
     }
 
+    /// [`Self::latest_turn_view`] as the working tree is now: a turn or an explicit check lists
+    /// only the files that still differ from where it started, so what was put back the way it
+    /// was is no longer a change. `None` when nothing is left. The second value says the list
+    /// was narrowed or its counts moved, so what was computed from it must be computed again.
+    pub(crate) fn current_turn_view(
+        &self,
+        session_id: SessionId,
+        repository_id: RepositoryId,
+    ) -> Result<Option<(Checkpoint, bool)>> {
+        let Some(mut checkpoint) = self.latest_turn_view(session_id, repository_id)? else {
+            return Ok(None);
+        };
+        if !checkpoint.head_live {
+            return Ok(Some((checkpoint, false)));
+        }
+        let Some(root) = self
+            .db
+            .get_worktree(checkpoint.worktree_id)?
+            .map(|worktree| worktree.path)
+        else {
+            return Ok(Some((checkpoint, false)));
+        };
+        // A busy git is not an answer: the checkpoint stays as it was recorded.
+        let Ok(head) = self.git.snapshot(
+            &root,
+            &format!("current/{}/{}", session_id.0, repository_id.0),
+        ) else {
+            return Ok(Some((checkpoint, false)));
+        };
+        if self.git.tree_id(&root, &head).ok() == self.git.tree_id(&root, &checkpoint.head_rev).ok()
+        {
+            return Ok(Some((checkpoint, false)));
+        }
+        let Ok(now) = self.git.changed_files(&root, &checkpoint.base_rev, &head) else {
+            return Ok(Some((checkpoint, false)));
+        };
+        let files: Vec<ChangedFile> = now
+            .into_iter()
+            .filter(|file| {
+                checkpoint
+                    .files
+                    .iter()
+                    .any(|listed| listed.path == file.path)
+            })
+            .collect();
+        if files.is_empty() {
+            return Ok(None);
+        }
+        let moved = files != checkpoint.files;
+        checkpoint.files = files;
+        checkpoint.head_rev = head;
+        Ok(Some((checkpoint, moved)))
+    }
+
     /// Records the current working tree as a manual checkpoint, unless nothing changed since
     /// the latest one (a comparison does not count: it is a different question).
     pub fn refresh_checkpoint(
@@ -802,9 +856,9 @@ impl Engine {
         let session = self.session(session_id)?;
         let mut out = Vec::new();
         for target in self.session_targets(&session)? {
-            let latest = self.latest_turn_view(session_id, target.repository_id)?;
+            let latest = self.current_turn_view(session_id, target.repository_id)?;
             let (files, unreviewed) = match latest {
-                Some(checkpoint) => {
+                Some((checkpoint, _)) => {
                     let marks = self.db.list_review_marks(checkpoint.id)?;
                     let unreviewed = checkpoint
                         .files
@@ -858,13 +912,15 @@ impl Engine {
             .collect();
         // With none asked for, the agent's last turn (or last explicit check). Never a diff
         // nobody asked for: nothing is recorded here, and a comparison is shown only by id.
-        let checkpoint = match checkpoint_id {
-            Some(id) => checkpoints.iter().find(|item| item.id == id).cloned(),
-            None => checkpoints
-                .iter()
-                .rev()
-                .find(|item| item.source != CheckpointSource::Compare)
-                .cloned(),
+        let (checkpoint, narrowed) = match checkpoint_id {
+            Some(id) => (
+                checkpoints.iter().find(|item| item.id == id).cloned(),
+                false,
+            ),
+            None => match self.current_turn_view(session_id, repository)? {
+                Some((current, narrowed)) => (Some(current), narrowed),
+                None => (None, false),
+            },
         };
         let Some(current) = checkpoint else {
             return Ok(ReviewView {
@@ -882,8 +938,16 @@ impl Engine {
             .into_iter()
             .filter(|artifact| artifact.checkpoint_id == current.id)
             .collect();
+        let priority = if narrowed {
+            let mut priority = self.static_priority(&current);
+            let set = self.db.list_unit_priorities(current.id).unwrap_or_default();
+            super::actions::apply_overrides(&mut priority, &set);
+            priority
+        } else {
+            self.shown_priority(&current)
+        };
         Ok(ReviewView {
-            priority: Some(self.shown_priority(&current)),
+            priority: Some(priority),
             marks: self.db.list_review_marks(current.id)?,
             comments: self.db.list_review_comments(current.id)?,
             artifacts,

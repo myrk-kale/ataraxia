@@ -941,13 +941,15 @@ export function CodeSpace({
   // A new checkpoint (a comparison read again, a turn that ended) changes what the open file is
   // compared with: both sides are read again so the marks and the "edited since" notice are true.
   const checkpointId = checkpoint?.id ?? null;
+  const openPath = doc?.path ?? null;
+  const openInside = openPath !== null && (checkpoint?.files.some((file) => file.path === openPath) ?? false);
   useEffect(() => {
     const current = docRef.current;
     if (!current || current.fixed) {
       return;
     }
     let cancelled = false;
-    const inside = checkpoint?.files.some((file) => file.path === current.path) ?? false;
+    const inside = openInside;
     void (async () => {
       try {
         const [head, base] =
@@ -970,9 +972,10 @@ export function CodeSpace({
     return () => {
       cancelled = true;
     };
-    // Only another checkpoint reads the sides again; opening a file reads them itself.
+    // Only another checkpoint, or the open file leaving it (put back as it was), reads the sides
+    // again; opening a file reads them itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checkpointId]);
+  }, [checkpointId, openInside]);
 
   async function mark(state: ReviewState) {
     if (!checkpoint || !doc) {
