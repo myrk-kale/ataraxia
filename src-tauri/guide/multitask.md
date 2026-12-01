@@ -65,4 +65,6 @@ the same time, and some may touch the same files; nobody waits for anybody.
   same lines of a file show up at once, to both of them: settle it between you before you edit more.
 - Entries are short (a few lines). A secret, a key or a token is refused. So are more than twelve
   posts in a minute.
+- A post to an agent that is not working starts a turn for it, and turns cost. Post what changes what
+  someone does; do not answer a `done`, or a note that needs no answer (thanks, got it).
 - At most eight workers per run.
