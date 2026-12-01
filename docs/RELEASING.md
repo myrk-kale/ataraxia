@@ -8,8 +8,9 @@ git tag vX.Y.Z  ──►  Release workflow
                       ├─ ci                CI workflow: lint, typecheck, tests, build, cargo fmt/test/check
                       ├─ version           Cargo.toml, tauri.conf.json, the tag and the CHANGELOG agree
                       ├─ build  (x4)       macOS universal · Linux x86_64 · Linux aarch64 · Windows x64
-                      │                    each smoke-tests the binary (`--version`), signs the package the
-                      │                    in-app updater installs, and attests its files
+                      │                    each smoke-tests the binary (`--version`, and on macOS and Linux
+                      │                    that it answers as `git-parhel`), signs the package the in-app
+                      │                    updater installs, and attests its files
                       ├─ release           writes latest.json, checks the files and their checksums,
                       │                    creates the GitHub release
                       ├─ homebrew          installs the formula on macOS and Linux, then pushes it to the tap
