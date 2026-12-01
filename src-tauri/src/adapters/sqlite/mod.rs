@@ -171,6 +171,17 @@ impl Store for SqliteStore {
         })
     }
 
+    fn delete_worktree(&self, id: WorktreeId) -> Result<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM worktrees WHERE id = ?1",
+                params![id.0.to_string()],
+            )
+            .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
+            Ok(())
+        })
+    }
+
     fn list_worktrees(&self, repository_id: RepositoryId) -> Result<Vec<Worktree>> {
         self.with_conn(|conn| {
             let mut stmt = conn

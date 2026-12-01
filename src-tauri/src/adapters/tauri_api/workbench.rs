@@ -3,7 +3,7 @@
 //! workbench; they speak to the manager in its chat.
 
 use super::{AppState, map_error};
-use crate::app::workbench::{MultitaskState, WorkbenchView};
+use crate::app::workbench::{Cleanup, MultitaskState, RosterEntry, WorkbenchView, WorkerFate};
 use crate::domain::ids::{CrewId, SessionId, WorkspaceId};
 
 type Res<T> = std::result::Result<T, String>;
@@ -19,6 +19,19 @@ pub fn workbench_view(
     state
         .engine
         .workbench_view(workspace_id, crew_id)
+        .map_err(map_error)
+}
+
+/// Who is on the runs that go on in a workspace, so the list of chats can put a worker under its
+/// manager.
+#[tauri::command(async)]
+pub fn multitask_roster(
+    state: tauri::State<'_, AppState>,
+    workspace_id: WorkspaceId,
+) -> Res<Vec<RosterEntry>> {
+    state
+        .engine
+        .multitask_roster(workspace_id)
         .map_err(map_error)
 }
 
@@ -39,6 +52,33 @@ pub fn multitask_start(
 #[tauri::command(async)]
 pub fn multitask_stop(state: tauri::State<'_, AppState>, session_id: SessionId) -> Res<()> {
     state.engine.multitask_stop(session_id).map_err(map_error)
+}
+
+/// What ending the run would do with each worker: the ones that are merged go, the rest stay and
+/// the reason is given. The window shows it before the developer decides.
+#[tauri::command(async)]
+pub fn multitask_cleanup_plan(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+) -> Res<Vec<WorkerFate>> {
+    state
+        .engine
+        .multitask_cleanup_plan(session_id)
+        .map_err(map_error)
+}
+
+/// The manager ends its run. With `cleanup`, the workers that are merged are cleared away (chat,
+/// worktree and branch); the report says what went and what stayed.
+#[tauri::command(async)]
+pub fn multitask_end(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+    cleanup: bool,
+) -> Res<Cleanup> {
+    state
+        .engine
+        .multitask_end(session_id, cleanup)
+        .map_err(map_error)
 }
 
 /// Where a chat stands on multitask: manager of a run, worker of one, or neither.

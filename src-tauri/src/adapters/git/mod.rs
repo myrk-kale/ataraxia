@@ -158,6 +158,44 @@ impl Git for GitCli {
         git_output(&["checkout", "--no-guess", name, "--"], Some(worktree)).map(|_| ())
     }
 
+    fn is_ancestor(&self, worktree: &Path, ancestor: &str, rev: &str) -> Result<bool> {
+        validate_spec(ancestor)?;
+        validate_spec(rev)?;
+        let output = Command::new("git")
+            .args(["merge-base", "--is-ancestor", ancestor, rev])
+            .current_dir(worktree)
+            .output()
+            .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
+        // 0: it is; 1: it is not; anything else is git failing to answer.
+        match output.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(Error::new(
+                ErrorCode::Io,
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            )),
+        }
+    }
+
+    fn is_clean(&self, worktree: &Path) -> Result<bool> {
+        let status = git_output(&["status", "--porcelain=v1", "-z"], Some(worktree))?;
+        Ok(status.is_empty())
+    }
+
+    fn remove_worktree(&self, worktree: &Path, path: &Path) -> Result<()> {
+        // `--` keeps a folder called like an option from being read as one.
+        git_output(
+            &["worktree", "remove", "--", &path.to_string_lossy()],
+            Some(worktree),
+        )
+        .map(|_| ())
+    }
+
+    fn delete_merged_branch(&self, worktree: &Path, name: &str) -> Result<()> {
+        validate_spec(name)?;
+        git_output(&["branch", "-d", "--", name], Some(worktree)).map(|_| ())
+    }
+
     fn head_rev(&self, worktree: &Path) -> Result<String> {
         // A repository just made has no commit yet: its starting point is the empty tree, which
         // git knows without storing it, so what was written since shows up as a diff against it.
