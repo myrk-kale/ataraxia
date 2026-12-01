@@ -99,6 +99,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use parking_lot::Mutex;
+    use serde_json::json;
 
     use super::*;
     use crate::adapters::agents::backend::BackendEvent;
@@ -158,6 +159,7 @@ mod tests {
         effort: Option<&'a str>,
         agent: Option<&'a str>,
         resume: Option<&'a str>,
+        servers: Option<serde_json::Value>,
     }
 
     impl<'a> Setup<'a> {
@@ -169,6 +171,7 @@ mod tests {
                 effort: None,
                 agent: None,
                 resume: None,
+                servers: None,
             }
         }
 
@@ -187,7 +190,13 @@ mod tests {
                 agent: self.agent.map(str::to_string),
                 resume: self.resume.map(str::to_string),
                 api: None,
-                config: super::super::config::AgentConfiguration::default(),
+                config: super::super::config::AgentConfiguration {
+                    mcp_servers: self
+                        .servers
+                        .and_then(|servers| serde_json::from_value(servers).ok())
+                        .unwrap_or_default(),
+                    ..super::super::config::AgentConfiguration::default()
+                },
                 emit: Arc::new(move |event| {
                     let _ = sender.lock().send(event);
                 }),
@@ -301,6 +310,21 @@ mod tests {
     fn agy_is_started_with_its_own_updater_off() {
         let h = Setup::new(mock(None)).start().expect("start");
         assert_eq!(h.say("env"), "updater_off=true");
+        h.session.shutdown();
+    }
+
+    #[test]
+    fn http_mcp_servers_reach_agy_although_it_does_not_announce_them() {
+        // Every chat has the app's own `ataraxia` server, which is an HTTP one; agy's `initialize`
+        // has no `mcpCapabilities`, and it takes such a server anyway.
+        let mut setup = Setup::new(mock(None));
+        setup.servers = Some(json!({
+            "ataraxia": { "url": "http://127.0.0.1:9/mcp", "headers": { "Authorization": "Bearer x" } }
+        }));
+        let h = setup
+            .start()
+            .expect("an Antigravity chat starts with an HTTP MCP server");
+        assert_eq!(h.say("mcp"), "mcp=ataraxia:http");
         h.session.shutdown();
     }
 
