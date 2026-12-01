@@ -114,14 +114,73 @@ describe("stopAllAndHandoff", () => {
     expect(calls.indexOf("agent_queue_set_paused:busy")).toBeLessThan(calls.indexOf("agent_cancel:busy"));
     expect(calls).not.toContain("agent_cancel:idle");
     expect(invoke).toHaveBeenCalledWith("agent_queue_set_paused", { sessionId: "busy", paused: true });
+    expect(calls.indexOf("agent_save_handoff:busy")).toBeGreaterThan(calls.indexOf("agent_queue_set_paused:busy"));
+    expect(calls.indexOf("agent_save_handoff:busy")).toBeLessThan(calls.indexOf("agent_cancel:busy"));
+    expect(calls.every((call) => !call.startsWith("agent_prompt:"))).toBe(true);
   });
 
-  it("goes on when one chat cannot be read or stopped", async () => {
+  it("shares an in-flight stop when the five-hour and weekly limits cross in succession", async () => {
+    let release: (() => void) | undefined;
+    const saving = new Promise<void>((resolve) => { release = resolve; });
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      if (command === "agent_save_handoff") return saving;
+      return Promise.resolve();
+    });
+    const chats = [session("both", "Both limits")];
+    const five = stopAllAndHandoff(chats, "5-hour at 95%");
+    const weekly = stopAllAndHandoff(chats, "weekly at 95%");
+    release?.();
+    const results = await Promise.all([five, weekly]);
+    expect(results[0]).toEqual(results[1]);
+    expect(invoke.mock.calls.filter(([command]) => command === "agent_save_handoff")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([command]) => command === "agent_cancel")).toHaveLength(1);
+  });
+
+  it("leaves an already stopped chat with a held queue alone on a later crossing", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot("ready"));
+      if (command === "agent_queue") return Promise.resolve({ items: [{ id: "q", text: "Next", images: [] }], paused: true });
+      return Promise.resolve();
+    });
+    expect(await stopAllAndHandoff([session("held", "Held")], "weekly at 95%")).toEqual([]);
+    expect(invoke.mock.calls.some(([command]) => command === "agent_save_handoff" || command === "agent_cancel")).toBe(false);
+  });
+
+  it("still cancels when saving fails and reports the failure", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      if (command === "agent_save_handoff") return Promise.reject(new Error("disk full"));
+      return Promise.resolve();
+    });
+    await expect(stopAllAndHandoff([session("disk", "Disk")], "limit")).rejects.toThrow("disk full");
+    expect(invoke).toHaveBeenCalledWith("agent_cancel", { sessionId: "disk", turnId: null });
+  });
+
+  it("does not stop the same turn twice while cancel is being acknowledged, but can stop a new turn", async () => {
+    let paused = false;
+    let turn = "first";
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") return Promise.resolve({ ...snapshot("working"), items: [{ ...message("user", "user", "Do it"), turnId: turn }] });
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused });
+      if (command === "agent_queue_set_paused") paused = true;
+      return Promise.resolve();
+    });
+    const chats = [session("slow-cancel", "Slow cancel")];
+    await stopAllAndHandoff(chats, "five-hour");
+    expect(await stopAllAndHandoff(chats, "weekly")).toEqual([]);
+    turn = "next";
+    expect(await stopAllAndHandoff(chats, "another crossing")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([command]) => command === "agent_save_handoff")).toHaveLength(2);
+  });
+
+  it("goes on when one chat cannot be read", async () => {
     invoke.mockImplementation((command: string, args: { sessionId: string }) => {
       if (args.sessionId === "gone") return Promise.reject(new Error("not started"));
       if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
       if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
-      if (command === "agent_cancel") return Promise.reject(new Error("no turn"));
       return Promise.resolve(undefined);
     });
     const stopped = await stopAllAndHandoff([session("gone", "Gone"), session("ok", "Ok")], "limit");

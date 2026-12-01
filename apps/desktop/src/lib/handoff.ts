@@ -3,6 +3,7 @@ import {
   agentGetSnapshot,
   agentQueue,
   agentQueueSetPaused,
+  agentSaveHandoff,
   EMPTY_QUEUE,
   type ChatItem,
   type ChatMessage,
@@ -41,7 +42,7 @@ export function wasWorking(input: Pick<HandoffInput, "status" | "subagents" | "q
   return (
     BUSY.includes(input.status) ||
     input.subagents.some((item) => item.status === "running") ||
-    input.queue.items.length > 0
+    (input.queue.items.length > 0 && !input.queue.paused)
   );
 }
 
@@ -115,6 +116,9 @@ export type StoppedChat = {
   handoff: string;
 };
 
+const stopping = new Map<SessionId, Promise<StoppedChat | null>>();
+const stoppedTurns = new Map<SessionId, string>();
+
 /**
  * Stops everything running in `sessions` (their turns and subagents; queued messages are held, so
  * stopping does not send the next one) and writes a handoff for each chat that was working. Chats
@@ -126,30 +130,54 @@ export async function stopAllAndHandoff(
   reason: string,
   options: { resetsAt?: number | null } = {},
 ): Promise<StoppedChat[]> {
-  const settled = await Promise.all(
-    sessions.map(async (session): Promise<StoppedChat | null> => {
-      const [snapshot, queue] = await Promise.all([
-        agentGetSnapshot(session.id).catch(() => null),
-        agentQueue(session.id).catch(() => EMPTY_QUEUE),
-      ]);
-      if (!snapshot || !wasWorking({ status: snapshot.status, subagents: snapshot.subagents, queue })) {
-        return null;
-      }
-      const handoff = buildHandoff({
-        title: session.title,
-        status: snapshot.status,
-        items: snapshot.items,
-        subagents: snapshot.subagents,
-        queue,
-        pendingPermission: snapshot.pendingPermission,
-        reason,
-        resetsAt: options.resetsAt ?? null,
-      });
-      // The queue is held before the cancel, or the cancel would let the next message go out.
-      await agentQueueSetPaused(session.id, true).catch(() => undefined);
-      await agentCancel(session.id).catch(() => undefined);
-      return { sessionId: session.id, title: session.title, handoff };
+  const settled = await Promise.allSettled(
+    sessions.map((session): Promise<StoppedChat | null> => {
+      const pending = stopping.get(session.id);
+      if (pending) return pending;
+      const work = stopSession(session, reason, options).finally(() => stopping.delete(session.id));
+      stopping.set(session.id, work);
+      return work;
     }),
   );
-  return settled.filter((item): item is StoppedChat => item !== null);
+  const failures = settled.flatMap((item) => item.status === "rejected" ? [String(item.reason)] : []);
+  if (failures.length > 0) throw new Error(failures.join("; "));
+  return settled.flatMap((item) => item.status === "fulfilled" && item.value ? [item.value] : []);
+}
+
+async function stopSession(
+  session: ChatSession,
+  reason: string,
+  options: { resetsAt?: number | null },
+): Promise<StoppedChat | null> {
+  const [snapshot, queue] = await Promise.all([
+    agentGetSnapshot(session.id).catch(() => null),
+    agentQueue(session.id).catch(() => EMPTY_QUEUE),
+  ]);
+  if (!snapshot || !wasWorking({ status: snapshot.status, subagents: snapshot.subagents, queue })) {
+    return null;
+  }
+  const turn = snapshot.items.at(-1)?.turnId;
+  // Cancel acknowledgement can arrive after the next usage report.
+  if (turn && queue.paused && stoppedTurns.get(session.id) === turn) {
+    return null;
+  }
+  const handoff = buildHandoff({
+    title: session.title,
+    status: snapshot.status,
+    items: snapshot.items,
+    subagents: snapshot.subagents,
+    queue,
+    pendingPermission: snapshot.pendingPermission,
+    reason,
+    resetsAt: options.resetsAt ?? null,
+  });
+  // The queue is held before the cancel, or the cancel would let the next message go out.
+  await agentQueueSetPaused(session.id, true);
+  try {
+    await agentSaveHandoff(session.id, handoff);
+  } finally {
+    await agentCancel(session.id);
+  }
+  if (turn) stoppedTurns.set(session.id, turn);
+  return { sessionId: session.id, title: session.title, handoff };
 }

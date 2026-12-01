@@ -880,6 +880,13 @@ fn each_agent_is_told_how_the_run_works_once_and_after_that_only_what_is_new() {
     spawn(&desk, "Alice", "task a").unwrap();
     spawn(&desk, "Bob", "task b").unwrap();
     let (alice, bob) = (chat(&desk, "Alice"), chat(&desk, "Bob"));
+    // The fake provider parks at approval asynchronously. Test the digest at that known state
+    // rather than racing the brief window before the permission request arrives.
+    let until = Instant::now() + Duration::from_secs(5);
+    while desk.engine.runtime.status(&bob.id).unwrap() != SessionStatus::WaitingPermission {
+        assert!(Instant::now() < until, "Bob never asked for approval");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     // The first message of each worker already carried its briefing.
     let second = desk.engine.workbench_preface(alice.id);
     assert!(second.is_none(), "{second:?}");
@@ -901,7 +908,7 @@ fn each_agent_is_told_how_the_run_works_once_and_after_that_only_what_is_new() {
         news.contains("You are \"Alice\", a worker of \"Lead\"."),
         "{news}"
     );
-    assert!(news.contains("Bob (working)"));
+    assert!(news.contains("Bob (waiting for approval)"), "{news}");
     assert!(news.contains("keys are prefixed with the tenant"));
     assert!(news.contains("do you cache by tenant?"));
     // The question for it comes before the decision.
@@ -1094,4 +1101,279 @@ fn the_screen_reads_the_run_as_a_chat_oldest_first_with_who_said_what_to_whom() 
         .unwrap();
     assert_eq!(crew.members.len(), 1);
     assert_eq!(crew.entries[2].entry.author_label, "Alice");
+}
+
+// ---------------------------------------------------------------- ending a run and clearing it away
+
+use crate::app::workbench::Fate;
+
+/// Three workers, all idle. "cache" made a commit and the manager merged it; "docs" made one that
+/// was not merged; "tests" left a file nobody committed.
+fn three_idle_workers(desk: &Desk) -> (ChatSession, ChatSession, ChatSession) {
+    started(desk);
+    for name in ["cache", "docs", "tests"] {
+        spawn(desk, name, "do it").unwrap();
+    }
+    let (cache, docs, tests) = (chat(desk, "cache"), chat(desk, "docs"), chat(desk, "tests"));
+    for worker in [&cache, &docs, &tests] {
+        settle(desk, worker);
+    }
+    let commit = |who: &ChatSession, file: &str| {
+        let dir = dir_of(desk, who);
+        std::fs::write(dir.join(file), "made\n").unwrap();
+        git(&dir, &["add", "."]);
+        git(&dir, &["commit", "-q", "-m", file]);
+    };
+    commit(&cache, "cache.rs");
+    commit(&docs, "docs.md");
+    std::fs::write(dir_of(desk, &tests).join("wip.rs"), "not committed\n").unwrap();
+    git(
+        &desk.main,
+        &[
+            "merge",
+            "--no-ff",
+            "-q",
+            "-m",
+            "merge cache",
+            "multitask/cache",
+        ],
+    );
+    (cache, docs, tests)
+}
+
+fn titles(desk: &Desk) -> Vec<String> {
+    desk.db
+        .list_workspace_sessions(desk.workspace)
+        .unwrap()
+        .into_iter()
+        .map(|session| session.title)
+        .collect()
+}
+
+fn branches(desk: &Desk) -> String {
+    git(&desk.main, &["branch", "--list", "multitask/*"])
+}
+
+#[test]
+fn each_worker_is_judged_by_what_git_says_of_its_branch_and_its_folder() {
+    let desk = desk();
+    three_idle_workers(&desk);
+    let plan = desk.engine.multitask_cleanup_plan(desk.lead.id).unwrap();
+    let of = |name: &str| plan.iter().find(|worker| worker.name == name).unwrap();
+    assert_eq!(of("cache").fate, Fate::Merged);
+    assert_eq!(of("cache").note, None);
+    assert_eq!(of("docs").fate, Fate::Unmerged);
+    assert_eq!(of("docs").note.as_deref(), Some("commits not in main"));
+    assert_eq!(of("tests").fate, Fate::Uncommitted);
+    assert_eq!(
+        of("tests").note.as_deref(),
+        Some("changes nobody committed")
+    );
+    // Looking costs nothing: all of it is still there.
+    assert_eq!(titles(&desk).len(), 4);
+
+    // Only the manager asks.
+    let error = desk
+        .engine
+        .multitask_cleanup_plan(chat(&desk, "docs").id)
+        .unwrap_err();
+    assert!(error.message.contains("only the chat that started the run"));
+}
+
+#[test]
+fn ending_a_run_clears_away_only_what_is_merged_and_says_what_stayed() {
+    let desk = desk();
+    let (cache, docs, tests) = three_idle_workers(&desk);
+    let cache_dir = dir_of(&desk, &cache);
+    let (docs_dir, tests_dir) = (dir_of(&desk, &docs), dir_of(&desk, &tests));
+    assert!(cache_dir.exists());
+
+    let report = desk.engine.multitask_end(desk.lead.id, true).unwrap();
+    assert_eq!(report.removed, vec!["cache"]);
+    let kept: Vec<(&str, Fate)> = report
+        .kept
+        .iter()
+        .map(|worker| (worker.name.as_str(), worker.fate))
+        .collect();
+    assert_eq!(
+        kept,
+        vec![("docs", Fate::Unmerged), ("tests", Fate::Uncommitted)]
+    );
+
+    // The merged worker is gone: its folder, its chat, its branch and its place in the database.
+    assert!(!cache_dir.exists());
+    assert!(desk.db.get_worktree(cache.worktree_id).unwrap().is_none());
+    assert!(desk.db.get_session(cache.id).unwrap().is_none());
+    assert!(!titles(&desk).contains(&"cache".to_string()));
+    assert!(!branches(&desk).contains("multitask/cache"));
+    // What was not merged is untouched: the work, the folder, the chat, the branch.
+    assert!(docs_dir.join("docs.md").exists());
+    assert!(tests_dir.join("wip.rs").exists());
+    assert!(titles(&desk).contains(&"docs".to_string()));
+    assert!(titles(&desk).contains(&"tests".to_string()));
+    assert!(branches(&desk).contains("multitask/docs"));
+    assert!(branches(&desk).contains("multitask/tests"));
+    // The merge itself is in the manager's history.
+    assert!(git(&desk.main, &["log", "--oneline"]).contains("merge cache"));
+
+    // The run is over, and the board says what became of each worker.
+    assert!(desk.engine.multitask_state(desk.lead.id).unwrap().is_none());
+    let said = entries(&desk).last().unwrap().entry.text.clone();
+    assert!(said.contains("Cleaned up 1 worker"), "{said}");
+    assert!(said.contains("cache"), "{said}");
+    assert!(said.contains("docs (commits not in main)"), "{said}");
+    assert!(said.contains("tests (changes nobody committed)"), "{said}");
+}
+
+#[test]
+fn ending_a_run_without_cleaning_removes_nothing() {
+    let desk = desk();
+    let (cache, ..) = three_idle_workers(&desk);
+    let report = desk.engine.multitask_end(desk.lead.id, false).unwrap();
+    assert!(report.removed.is_empty() && report.kept.is_empty());
+    assert!(dir_of(&desk, &cache).exists());
+    assert!(titles(&desk).contains(&"cache".to_string()));
+    assert!(branches(&desk).contains("multitask/cache"));
+    assert!(desk.engine.multitask_state(desk.lead.id).unwrap().is_none());
+}
+
+#[test]
+fn a_worker_in_the_middle_of_a_turn_is_never_removed_and_finishing_waits_for_it() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    let cache_dir = dir_of(&desk, &cache);
+
+    // The manager is told to wait: nothing was ended.
+    let error = desk.engine.workbench_finish_by(desk.lead.id).unwrap_err();
+    assert!(
+        error.message.contains("\"cache\" is still working"),
+        "{error}"
+    );
+    assert!(desk.engine.multitask_state(desk.lead.id).unwrap().is_some());
+
+    // The developer ending the run by hand leaves it as an ordinary chat, as before.
+    let report = desk.engine.multitask_end(desk.lead.id, true).unwrap();
+    assert!(report.removed.is_empty());
+    assert_eq!(report.kept[0].fate, Fate::Working);
+    assert!(cache_dir.exists());
+    assert!(titles(&desk).contains(&"cache".to_string()));
+}
+
+#[test]
+fn a_worker_that_made_nothing_is_merged_by_definition_and_the_manager_can_finish_once_it_is_idle() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    settle(&desk, &cache);
+    let cache_dir = dir_of(&desk, &cache);
+
+    let told = desk.engine.workbench_finish_by(desk.lead.id).unwrap();
+    assert_eq!(told["ended"], true);
+    assert_eq!(told["removed"], json!(["cache"]));
+    assert_eq!(told["kept"], json!([]));
+    assert!(!cache_dir.exists());
+    assert!(!titles(&desk).contains(&"cache".to_string()));
+    // Finishing twice is the manager's mistake, and it is told so.
+    let error = desk.engine.workbench_finish_by(desk.lead.id).unwrap_err();
+    assert!(error.message.contains("/multitask"), "{error}");
+}
+
+#[test]
+fn a_chat_that_shares_the_folder_keeps_the_worker_where_it_is() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    settle(&desk, &cache);
+    // The developer opened a chat of their own in the worker's folder.
+    let mine = ChatSession {
+        id: SessionId::new(),
+        title: "My own".into(),
+        ..cache.clone()
+    };
+    desk.db.create_session(&mine).unwrap();
+
+    let report = desk.engine.multitask_end(desk.lead.id, true).unwrap();
+    assert!(report.removed.is_empty());
+    assert_eq!(report.kept[0].fate, Fate::Kept);
+    assert_eq!(
+        report.kept[0].note.as_deref(),
+        Some("another chat works in its folder")
+    );
+    assert!(dir_of(&desk, &cache).exists());
+    assert!(titles(&desk).contains(&"My own".to_string()));
+}
+
+#[test]
+fn only_the_manager_can_end_the_run_and_a_worker_cannot() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    let error = desk.engine.multitask_end(cache.id, true).unwrap_err();
+    assert!(
+        error.message.contains("only the chat that started the run"),
+        "{error}"
+    );
+    let error = desk.engine.workbench_finish_by(cache.id).unwrap_err();
+    assert!(
+        error.message.contains("only the chat that started the run"),
+        "{error}"
+    );
+    assert!(desk.engine.multitask_state(desk.lead.id).unwrap().is_some());
+}
+
+#[test]
+fn the_roster_lists_who_is_on_a_run_that_goes_on_and_nobody_once_it_ended() {
+    let desk = desk();
+    assert!(
+        desk.engine
+            .multitask_roster(desk.workspace)
+            .unwrap()
+            .is_empty()
+    );
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+
+    let roster = desk.engine.multitask_roster(desk.workspace).unwrap();
+    assert_eq!(roster.len(), 2);
+    let manager = roster
+        .iter()
+        .find(|entry| entry.role == Role::Manager)
+        .unwrap();
+    assert_eq!(manager.session_id, desk.lead.id);
+    assert_eq!(manager.manager, desk.lead.id);
+    let worker = roster
+        .iter()
+        .find(|entry| entry.role == Role::Worker)
+        .unwrap();
+    assert_eq!(worker.session_id, cache.id);
+    assert_eq!(worker.manager, desk.lead.id);
+    assert!(!worker.reported);
+
+    // A worker that says it is done is marked so.
+    post(
+        &desk,
+        &cache,
+        json!({ "kind": "done", "text": "branch multitask/cache, all there" }),
+    )
+    .unwrap();
+    let roster = desk.engine.multitask_roster(desk.workspace).unwrap();
+    assert!(
+        roster
+            .iter()
+            .any(|entry| entry.session_id == cache.id && entry.reported)
+    );
+
+    desk.engine.multitask_stop(desk.lead.id).unwrap();
+    assert!(
+        desk.engine
+            .multitask_roster(desk.workspace)
+            .unwrap()
+            .is_empty()
+    );
 }
