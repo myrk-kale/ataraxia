@@ -6,6 +6,32 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Automations: Settings > Automations lets you write IF/THEN rules. Conditions cover the 5-hour and weekly
+  limits, the conversation context (percent and tokens), the number of queued messages, how long the agent has
+  worked or been idle and the time of day, joined with AND or OR. Actions send a message, run a skill, ask the
+  agent to call an MCP tool, run a shell command, or stop all work and write a handoff. Rules can be turned
+  off, edited, deleted and reordered. A rule acts once when its conditions start to hold and again only after
+  they stopped holding (with a one-minute cooldown, and not on what already held when the app opened); a notice
+  and a recent-activity log say what ran or failed. A shell command runs only from the text of an enabled saved
+  rule, in the chat's own folder, with a one-minute limit.
+- Usage limit guard: when the 5-hour or weekly limit reaches a level you set in Settings (95% by default, 50 to
+  100, can be turned off), Ataraxia stops every running chat, subagent and queue and writes a handoff for each
+  from its conversation, with no model call. It acts once per crossing and re-arms when the limit drops or
+  resets.
+- The message queue can be reordered: drag a queued message, or use the arrows on its handle.
+- The Skills and MCP lists have a search bar that filters by name and description.
+
+### Fixed
+
+- Pressing the right arrow in the composer no longer inserts blank characters: a completion is accepted only
+  when it is visible and the caret is at the end, and private-use and zero-width characters are stripped from
+  the draft.
+- A file put back the way it was no longer keeps showing as changed in the review: the default review lists only
+  what still differs from the agent turn's base, recomputes the queue from that, and clears the open diff when
+  its file leaves the list.
+
 ## [0.28.0] - 2026-11-30
 
 ### Added

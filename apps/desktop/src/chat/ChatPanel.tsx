@@ -22,6 +22,7 @@ import {
   agentGetSnapshot,
   agentMessageSubagent,
   agentPrompt,
+  agentQueueMove,
   agentQueueRemove,
   agentQueueSetPaused,
   agentQueueSendNow,
@@ -50,7 +51,7 @@ import type { ConversationJump } from "../lib/search";
 import { workspaceCreateSession } from "../lib/workspace";
 import { play } from "../app/sound/sound";
 import { toRows, withDecisionRows } from "./rows";
-import { useSuggestion } from "./autocomplete";
+import { useSuggestion, withoutUnshown } from "./autocomplete";
 import { AsciiMark } from "./AsciiMark";
 import {
   type Attachment,
@@ -173,7 +174,7 @@ export function ChatPanel({
   draftRef.current = draft;
   const setDraft = useCallback(
     (value: string | ((current: string) => string)) => {
-      const next = typeof value === "function" ? value(draftRef.current) : value;
+      const next = withoutUnshown(typeof value === "function" ? value(draftRef.current) : value);
       draftRef.current = next;
       saveDraft(sessionId, next);
       setDraftState({ id: sessionId, text: next });
@@ -847,6 +848,12 @@ export function ChatPanel({
     );
   }
 
+  function moveQueued(id: string, to: number) {
+    void agentQueueMove(sessionId, id, to).then(setQueue, (err: unknown) =>
+      dispatch({ type: "failed", message: errorText(err) }),
+    );
+  }
+
   function setQueuePaused(paused: boolean) {
     void agentQueueSetPaused(sessionId, paused).catch((err: unknown) =>
       dispatch({ type: "failed", message: errorText(err) }),
@@ -927,6 +934,10 @@ export function ChatPanel({
     }
   }, [completion, draft]);
 
+  function caretAtEnd(field: HTMLTextAreaElement) {
+    return field.selectionStart === field.value.length && field.selectionEnd === field.value.length;
+  }
+
   function acceptCompletion(text: string) {
     const next = draft + text;
     setDraft(next);
@@ -947,7 +958,7 @@ export function ChatPanel({
       }
       return;
     }
-    if (completion && plain && event.key === "ArrowRight") {
+    if (completion && plain && event.key === "ArrowRight" && caretAtEnd(event.currentTarget)) {
       event.preventDefault();
       acceptCompletion(completion);
       return;
@@ -1366,7 +1377,7 @@ export function ChatPanel({
                 void scheduleCancel(sessionId, id).catch(() => {});
               }}
             />
-            <QueuedMessages queue={shownQueue} onRemove={removeQueued} onSendNow={sendQueuedNow} onSetPaused={setQueuePaused} />
+            <QueuedMessages queue={shownQueue} onRemove={removeQueued} onMove={moveQueued} onSendNow={sendQueuedNow} onSetPaused={setQueuePaused} />
           </>
         )}
         <div className="cg-field relative rounded-cg-lg bg-cg-tint px-4 py-3.5">

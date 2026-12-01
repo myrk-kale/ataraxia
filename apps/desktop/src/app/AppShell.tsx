@@ -89,6 +89,8 @@ import { SessionsPanel } from "./SessionsPanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
+import { UsageLimitNotice, useUsageLimitStop, type LimitStop } from "./UsageLimitGuard";
+import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
 import { isSearchKey, isSpaceKey, resolveShortcut } from "./shortcuts";
@@ -253,6 +255,9 @@ export function AppShell() {
   const [preferredProvider, setPreferredProvider] = useState<ProviderKind | null>(readStoredProvider);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [limitStop, setLimitStop] = useState<LimitStop | null>(null);
+  const allSessions = useMemo(() => [...workspace.sessions, ...(workspace.other_sessions ?? [])], [workspace.sessions, workspace.other_sessions]);
+  useUsageLimitStop(allSessions, setLimitStop);
   const { kind: theme, toggleKind: toggleTheme } = useAppearance();
   // The header is the window's title bar on macOS: it makes room for the window buttons.
   const titlebarInset = useTitlebarInset();
@@ -1449,7 +1454,16 @@ export function AppShell() {
         onSaved={setWorkspace}
       />
       <UpdatePrompt />
+      <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
+      <UsageLimitNotice
+        stop={limitStop}
+        onClose={() => setLimitStop(null)}
+        onOpenSession={(id) => {
+          setLimitStop(null);
+          openChat(id);
+        }}
+      />
       <BrowserNotice inBrowser={space === "browser" || space === "chat"} onWatch={() => setSpace("browser")} />
     </div>
   );
