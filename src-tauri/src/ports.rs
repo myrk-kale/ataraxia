@@ -53,6 +53,41 @@ pub trait PromptPreface: Send + Sync {
     fn preface(&self, session_id: SessionId) -> Option<String>;
 }
 
+/// A new git worktree an agent is to work in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeRequest {
+    /// Any folder of the worktree to copy: the new one starts from what is checked out there.
+    pub source: PathBuf,
+    /// Where the new worktree goes. Its parent folder exists and nothing is there yet.
+    pub destination: PathBuf,
+    /// The branch the new worktree creates and checks out.
+    pub branch: String,
+    /// A commit, tag or branch to start from; `None` is the commit `source` is on.
+    pub start: Option<String>,
+    /// Carry the source's uncommitted changes along. Only the developer decides that.
+    pub allow_dirty: bool,
+}
+
+/// What came of a [`WorktreeRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeMade {
+    /// The worktree, as git has it registered.
+    pub path: PathBuf,
+    /// What the tool said was wrong without failing: files that still name the source path.
+    pub warnings: Vec<String>,
+    /// Whether the repository's ignored files (dependencies, build output) came along.
+    pub copied_ignored: bool,
+}
+
+/// Makes the worktrees of the agents that work side by side. The real one is `git parhel`, built
+/// into the app: it copies what the repository ignores the cheap way the filesystem allows, so a
+/// new worktree can build and test at once.
+pub trait Worktrees: Send + Sync {
+    fn add(&self, request: &WorktreeRequest) -> Result<WorktreeMade>;
+    /// Whether the worktrees it makes carry the repository's ignored files.
+    fn copies_ignored(&self) -> bool;
+}
+
 /// Hands out the tokens agent processes use against the local API, one per process.
 pub trait ApiGateway: Send + Sync {
     /// A fresh token bound to one chat session, read-write or read-only.
@@ -650,20 +685,37 @@ pub trait Store: Send + Sync {
 
     // ---- the workbench
 
+    fn workbench_crew(
+        &self,
+        _id: crate::domain::ids::CrewId,
+    ) -> Result<Option<crate::domain::Crew>> {
+        Ok(None)
+    }
+    /// The runs of a workspace, the newest first.
+    fn workbench_crews(&self, _workspace: WorkspaceId) -> Result<Vec<crate::domain::Crew>> {
+        Ok(Vec::new())
+    }
+    /// Starts a run, or replaces what is stored about it (its goal, when it ended).
+    fn workbench_crew_put(&self, _crew: &crate::domain::Crew) -> Result<()> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "the workbench is not available here",
+        ))
+    }
     fn workbench_member(
         &self,
         _session: SessionId,
     ) -> Result<Option<crate::domain::WorkbenchMember>> {
         Ok(None)
     }
-    /// The chats on a workspace's workbench, in the order they joined.
+    /// The chats of a run, in the order they joined.
     fn workbench_members(
         &self,
-        _workspace: WorkspaceId,
+        _crew: crate::domain::ids::CrewId,
     ) -> Result<Vec<crate::domain::WorkbenchMember>> {
         Ok(Vec::new())
     }
-    /// Adds a chat to the workbench, or replaces what is stored about it.
+    /// Puts a chat on a run, or replaces what is stored about it.
     fn workbench_member_put(&self, _member: &crate::domain::WorkbenchMember) -> Result<()> {
         Err(Error::new(
             ErrorCode::Invalid,
@@ -674,7 +726,7 @@ pub trait Store: Send + Sync {
         Ok(false)
     }
     /// What the agent of a member has been handed: the newest entry, when, and whether it has
-    /// been told how the board works.
+    /// been told how the run works.
     fn workbench_member_progress(
         &self,
         _session: SessionId,
@@ -697,23 +749,19 @@ pub trait Store: Send + Sync {
     fn workbench_entry(&self, _id: &str) -> Result<Option<crate::domain::WorkbenchEntry>> {
         Ok(None)
     }
-    /// The entries of a workspace, oldest first (the newest few thousand).
+    /// The entries of a run, oldest first (the newest few thousand).
     fn workbench_entries(
         &self,
-        _workspace: WorkspaceId,
+        _crew: crate::domain::ids::CrewId,
     ) -> Result<Vec<crate::domain::WorkbenchEntry>> {
         Ok(Vec::new())
     }
-    /// Rewrites what an entry says and where it stands (a claim renewed, a decision superseded).
+    /// Changes what can change of an entry: its state, who it is for, when it was updated.
     fn workbench_entry_update(&self, _entry: &crate::domain::WorkbenchEntry) -> Result<()> {
         Err(Error::new(
             ErrorCode::Invalid,
             "the workbench is not available here",
         ))
-    }
-    /// Empties a workspace's board; how many entries went.
-    fn workbench_clear(&self, _workspace: WorkspaceId) -> Result<usize> {
-        Ok(0)
     }
 }
 

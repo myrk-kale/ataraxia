@@ -322,6 +322,7 @@ export type InsightEvent =
   | { type: "schedules"; sessionId: SessionId; schedules: Schedule[] }
   | { type: "memories" }
   | { type: "workbench"; workspaceId: WorkspaceId }
+  | { type: "sessions"; workspaceId: WorkspaceId }
   | { type: "sessionTitle"; sessionId: SessionId; title: string }
   | { type: "decisionThread"; decisionId: DecisionId }
   | { type: "btw"; taskId: BtwTaskId; parentSessionId: SessionId; status: ArtifactStatus };

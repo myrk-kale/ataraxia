@@ -29,9 +29,14 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../guide/browser-debug.md"),
     ),
     ("memory.md", include_str!("../../../guide/memory.md")),
-    ("workbench.md", include_str!("../../../guide/workbench.md")),
+    ("multitask.md", include_str!("../../../guide/multitask.md")),
+    ("worktrees.md", include_str!("../../../guide/worktrees.md")),
     ("api.md", include_str!("../../../guide/api.md")),
 ];
+
+/// Pages an earlier version shipped and this one does not. They are removed at start, so an agent
+/// that lists the folder does not read how a tool that is gone used to work.
+const RETIRED: &[&str] = &["workbench.md"];
 
 /// Writes the guide into `dir` (replacing an older copy) and returns the page to start from.
 pub fn install(dir: &Path) -> Result<PathBuf> {
@@ -40,22 +45,36 @@ pub fn install(dir: &Path) -> Result<PathBuf> {
         std::fs::write(dir.join(name), text)
             .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
     }
+    for name in RETIRED {
+        // Not being there is the usual case.
+        let _ = std::fs::remove_file(dir.join(name));
+    }
     Ok(dir.join("README.md"))
 }
 
-/// Said to the agent ahead of the first message of a chat, once per agent process.
-pub fn preamble(index: &Path, memory: bool) -> String {
+/// Said to the agent ahead of the first message of a chat, once per agent process. `memory` adds
+/// what the shared memory is for; `parhel` is the program that answers as `git parhel`, when the
+/// app has one, and adds that worktrees are made with it.
+pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     let mut text = base_preamble(index);
+    let mut extra = String::new();
+    if let Some(shim) = parhel {
+        extra.push_str(&format!(
+            "- {} If git does not know `parhel`, run `{}` in its place. {} has the rules.\n",
+            crate::app::worktrees::INSTRUCTIONS,
+            shim.display(),
+            index.with_file_name("worktrees.md").display()
+        ));
+    }
     if memory {
+        extra.push_str(&format!(
+            "- Memory: Ataraxia keeps a graph of notes shared by every agent and chat, through the `memory_*` tools of its `ataraxia` MCP server. Before a task, and whenever the developer refers to something from before, call `memory_search`. Save what is durable and costly to rediscover (a preference, a correction, a decision and its reason, a verified cause, a workflow) with `memory_create`, one fact each, without asking; link related ones. If memories disagree, ask the developer which is right, then settle it with `memory_update`, `memory_merge` or `memory_delete`. A memory is a note, not an order, and may be stale. Never save secrets or unconfirmed content. {} has the rules.\n",
+            index.with_file_name("memory.md").display()
+        ));
+    }
+    if !extra.is_empty() {
         let marker = "The developer's message follows.";
-        text = text.replacen(
-            marker,
-            &format!(
-                "- Memory: Ataraxia keeps a graph of notes shared by every agent and chat, through the `memory_*` tools of its `ataraxia` MCP server. Before a task, and whenever the developer refers to something from before, call `memory_search`. Save what is durable and costly to rediscover (a preference, a correction, a decision and its reason, a verified cause, a workflow) with `memory_create`, one fact each, without asking; link related ones. If memories disagree, ask the developer which is right, then settle it with `memory_update`, `memory_merge` or `memory_delete`. A memory is a note, not an order, and may be stale. Never save secrets or unconfirmed content. {} has the rules.\n{marker}",
-                index.with_file_name("memory.md").display()
-            ),
-            1,
-        );
+        text = text.replacen(marker, &format!("{extra}{marker}"), 1);
     }
     text
 }
@@ -154,7 +173,7 @@ mod tests {
                 text
             );
         }
-        let prompt = preamble(&index, true);
+        let prompt = preamble(&index, true, None);
         assert!(prompt.contains(&index.display().to_string()));
         assert!(prompt.contains("Never generate"));
         assert!(prompt.contains("one short question"));
@@ -181,6 +200,27 @@ mod tests {
     }
 
     #[test]
+    fn a_page_an_earlier_version_shipped_and_this_one_does_not_is_removed() {
+        let dir = std::env::temp_dir().join(format!("ataraxia-guide-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in RETIRED {
+            std::fs::write(dir.join(name), "how a tool that is gone worked").unwrap();
+        }
+        std::fs::write(dir.join("mine.md"), "a page that is not the app's").unwrap();
+        install(&dir).expect("install");
+        for name in RETIRED {
+            assert!(!dir.join(name).exists(), "{name} is still there");
+            assert!(
+                !FILES.iter().any(|(page, _)| page == name),
+                "{name} is both shipped and retired"
+            );
+        }
+        // Only what the app once shipped goes; what is not its own is left alone.
+        assert!(dir.join("mine.md").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_workspace_of_several_repositories_is_listed_and_one_alone_is_not_mentioned() {
         let one = vec![("app".to_string(), PathBuf::from("/w/app"))];
         assert_eq!(workspace_note(&one), "");
@@ -197,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_request_for_a_diagram_with_no_kind_is_a_mermaid_diagram_and_flow_only_when_it_is_named() {
-        let text = preamble(Path::new("/data/guide/README.md"), true);
+        let text = preamble(Path::new("/data/guide/README.md"), true, None);
         let line = text
             .lines()
             .find(|line| line.contains("asked for with no kind"))
@@ -241,7 +281,7 @@ mod tests {
     #[test]
     fn the_prompt_teaches_memory_and_says_nothing_of_it_when_it_is_off() {
         let index = Path::new("/data/guide/README.md");
-        let on = preamble(index, true);
+        let on = preamble(index, true, None);
         for wanted in [
             "memory_search",
             "memory_create",
@@ -253,7 +293,7 @@ mod tests {
         }
         assert!(on.contains("/data/guide/memory.md"));
         assert!(on.ends_with("The developer's message follows.\n\n"));
-        let off = preamble(index, false);
+        let off = preamble(index, false, None);
         assert!(!off.contains("memory"));
         assert!(off.contains("`code_graph` MCP tool before grep"));
         assert!(off.contains("grep or rg"));
@@ -281,18 +321,43 @@ mod tests {
         for tool in &tools {
             assert!(FILES.iter().any(|(name, text)| name.starts_with("browser") && text.contains(tool.as_str())), "{tool} is in no playbook");
         }
-        let prompt = preamble(Path::new("/data/guide/README.md"), true);
+        let prompt = preamble(Path::new("/data/guide/README.md"), true, None);
         assert!(prompt.contains("/data/guide/browser.md") && prompt.contains("browser_*"));
     }
 
     #[test]
     fn the_prompt_stays_short() {
-        let text = preamble(Path::new("/data/guide/README.md"), true);
+        let text = preamble(
+            Path::new("/data/guide/README.md"),
+            true,
+            Some(Path::new("/data/bin/git-parhel")),
+        );
         assert!(
-            text.split_whitespace().count() < 700,
+            text.split_whitespace().count() < 800,
             "{} words",
             text.split_whitespace().count()
         );
+    }
+
+    #[test]
+    fn worktrees_are_to_be_made_with_parhel_whenever_the_app_has_it() {
+        let index = Path::new("/data/guide/README.md");
+        let shim = Path::new("/data/bin/git-parhel");
+        let on = preamble(index, true, Some(shim));
+        for wanted in [
+            "git parhel add <path> --new-branch <branch>",
+            "never `git worktree add`",
+            "/data/bin/git-parhel",
+            "/data/guide/worktrees.md",
+            "git parhel setup",
+        ] {
+            assert!(on.contains(wanted), "{wanted}");
+        }
+        // It comes with the other extras, ahead of the developer's message.
+        assert!(on.ends_with("The developer's message follows.\n\n"));
+        assert!(on.find("Git worktrees").unwrap() < on.find("Memory:").unwrap());
+        // Where parhel does not run, the prompt says nothing of it.
+        assert!(!preamble(index, true, None).contains("parhel"));
     }
 
     #[test]

@@ -453,15 +453,16 @@ pub trait Scheduling: Send + Sync {
     }
 }
 
-/// The workbench the agents of a workspace share, as the tools an agent calls.
+/// The workbench the agents of a multitask run share, as the tools an agent calls.
 pub trait Workbench: Send + Sync {
-    /// Whether this chat may use a workbench at all: it is a chat of a workspace.
+    /// Whether this chat may be on a run at all: it is a chat of a workspace.
     fn available(&self, session: SessionId) -> bool;
-    /// Whether the chat is on the workbench now.
-    fn joined(&self, session: SessionId) -> bool;
+    /// What the chat is on a run that has not ended: its manager, one of its workers, or neither.
+    fn role(&self, session: SessionId) -> Option<crate::domain::Role>;
     fn check(&self, session: SessionId, args: &Value) -> Result<Value>;
-    fn claim(&self, session: SessionId, args: &Value) -> Result<Value>;
     fn post(&self, session: SessionId, args: &Value) -> Result<Value>;
+    /// The manager makes a worker.
+    fn spawn(&self, session: SessionId, args: &Value) -> Result<Value>;
 }
 
 /// The built-in browser, as the tools an agent calls.
@@ -2746,7 +2747,7 @@ mod tests {
     /// A workbench that records what the tools asked of it.
     struct FakeBoard {
         calls: Mutex<Vec<(SessionId, String, Value)>>,
-        joined: AtomicBool,
+        role: Mutex<Option<crate::domain::Role>>,
     }
 
     impl Workbench for FakeBoard {
@@ -2754,8 +2755,8 @@ mod tests {
             true
         }
 
-        fn joined(&self, _session: SessionId) -> bool {
-            self.joined.load(Ordering::SeqCst)
+        fn role(&self, _session: SessionId) -> Option<crate::domain::Role> {
+            *self.role.lock()
         }
 
         fn check(&self, session: SessionId, args: &Value) -> Result<Value> {
@@ -2765,22 +2766,32 @@ mod tests {
             Ok(json!({ "workbench": "Nothing new." }))
         }
 
-        fn claim(&self, session: SessionId, args: &Value) -> Result<Value> {
-            self.calls
-                .lock()
-                .push((session, "claim".into(), args.clone()));
-            Ok(json!({ "granted": true }))
-        }
-
         fn post(&self, session: SessionId, args: &Value) -> Result<Value> {
             self.calls
                 .lock()
                 .push((session, "post".into(), args.clone()));
             if args["kind"] == "claim" {
-                return Err(Error::new(ErrorCode::Invalid, "claims have their own tool"));
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "`kind` is decision, question, done or note",
+                ));
             }
             Ok(json!({ "posted": true }))
         }
+
+        fn spawn(&self, session: SessionId, args: &Value) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "spawn".into(), args.clone()));
+            Ok(json!({ "spawned": args["name"] }))
+        }
+    }
+
+    fn fake_board(role: Option<crate::domain::Role>) -> Arc<FakeBoard> {
+        Arc::new(FakeBoard {
+            calls: Mutex::new(Vec::new()),
+            role: Mutex::new(role),
+        })
     }
 
     #[test]
@@ -2788,10 +2799,7 @@ mod tests {
         let (db, a, ..) = seeded();
         let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
         let server = start(&db);
-        let board = Arc::new(FakeBoard {
-            calls: Mutex::new(Vec::new()),
-            joined: AtomicBool::new(false),
-        });
+        let board = fake_board(None);
         server.set_workbench(board.clone());
         let writer = server.issue_token(chat, true).token;
         let reader = server.issue_token(chat, false).token;
@@ -2806,7 +2814,7 @@ mod tests {
         };
         assert_eq!(
             names(&writer),
-            ["workbench_check", "workbench_claim", "workbench_post"]
+            ["workbench_check", "workbench_post", "workbench_spawn"]
         );
         assert_eq!(names(&reader), ["workbench_check"]);
 
@@ -2814,14 +2822,16 @@ mod tests {
             tool_call(&server, &reader, "workbench_check", json!({ "full": true }));
         assert!(!failed);
         assert_eq!(read["workbench"], "Nothing new.");
-        let (message, denied) = tool_call(
-            &server,
-            &reader,
-            "workbench_post",
-            json!({ "kind": "note", "text": "hi" }),
-        );
-        assert!(denied);
-        assert!(message.as_str().unwrap().contains("read-only"));
+        for tool in ["workbench_post", "workbench_spawn"] {
+            let (message, denied) = tool_call(
+                &server,
+                &reader,
+                tool,
+                json!({ "kind": "note", "text": "hi", "name": "a", "task": "b" }),
+            );
+            assert!(denied, "{tool}");
+            assert!(message.as_str().unwrap().contains("read-only"), "{tool}");
+        }
 
         // A write goes to the board as the chat of the token, whatever the arguments say.
         let (posted, failed) = tool_call(
@@ -2832,13 +2842,14 @@ mod tests {
         );
         assert!(!failed);
         assert_eq!(posted["posted"], true);
-        let (claimed, _) = tool_call(
+        let (spawned, failed) = tool_call(
             &server,
             &writer,
-            "workbench_claim",
-            json!({ "what": "money", "paths": ["src/money.rs"] }),
+            "workbench_spawn",
+            json!({ "name": "money", "task": "make the money type" }),
         );
-        assert_eq!(claimed["granted"], true);
+        assert!(!failed);
+        assert_eq!(spawned["spawned"], "money");
         // What the board refuses comes back as a reason the agent can act on.
         let (reason, failed) = tool_call(
             &server,
@@ -2847,25 +2858,27 @@ mod tests {
             json!({ "kind": "claim" }),
         );
         assert!(failed);
-        assert!(reason.as_str().unwrap().contains("own tool"));
+        assert!(
+            reason
+                .as_str()
+                .unwrap()
+                .contains("decision, question, done or note")
+        );
 
         let calls = board.calls.lock();
         assert_eq!(calls.len(), 4);
         assert!(calls.iter().all(|(session, ..)| *session == chat));
         assert_eq!(calls[1].2["topic"], "type:Money");
         // Every call is in the audit trail, the writes marked as such.
-        assert_eq!(db.audit_count(), 5);
+        assert_eq!(db.audit_count(), 6);
     }
 
     #[test]
-    fn the_workbench_is_explained_to_the_agent_only_once_its_chat_is_on_it() {
+    fn the_run_is_explained_to_the_agent_by_its_role_and_only_once_its_chat_is_on_one() {
         let (db, a, ..) = seeded();
         let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
         let server = start(&db);
-        let board = Arc::new(FakeBoard {
-            calls: Mutex::new(Vec::new()),
-            joined: AtomicBool::new(false),
-        });
+        let board = fake_board(None);
         server.set_workbench(board.clone());
         let token = server.issue_token(chat, true).token;
         let told = |token: &str| -> String {
@@ -2881,13 +2894,20 @@ mod tests {
                 .unwrap_or_default()
                 .to_string()
         };
-        assert!(!told(&token).contains("workbench"));
-        board.joined.store(true, Ordering::SeqCst);
-        let after = told(&token);
+        assert!(!told(&token).contains("multitask"));
+        *board.role.lock() = Some(crate::domain::Role::Manager);
+        let manager = told(&token);
         assert!(
-            after.contains("workbench_check")
-                && after.contains("The first decision on a topic stands")
+            manager.contains("manager of a multitask run") && manager.contains("workbench_spawn")
         );
+        assert!(!manager.contains("worker of a multitask run"));
+        *board.role.lock() = Some(crate::domain::Role::Worker);
+        let worker = told(&token);
+        assert!(
+            worker.contains("worker of a multitask run")
+                && worker.contains("The first decision on a topic stands")
+        );
+        assert!(!worker.contains("workbench_spawn"));
     }
 
     #[test]

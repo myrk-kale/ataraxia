@@ -14,12 +14,13 @@ const worktrees = [
   { id: "w2", repository_id: "r1", path: "/Users/dev/archipelago-backend", branch: "main", head: "a1b2c3d4", created_at: now, updated_at: now },
   { id: "w3", repository_id: "r2", path: "/Users/dev/ataraxia-ui", branch: "main", head: "9f8e7d6c", created_at: now, updated_at: now },
 ];
-const session = { id: "s1", repository_id: "r1", worktree_id: "w1", provider: "codex", title: "Refactor document generation", status: "ready", model: null as string | null, effort: null as string | null, agent: null as string | null, created_at: now, updated_at: now, last_opened_at: now };
+const session = { id: "s1", repository_id: "r1", worktree_id: "w1", provider: "claude", title: "Add caching and tests", status: "ready", model: null as string | null, effort: null as string | null, agent: null as string | null, created_at: now, updated_at: now, last_opened_at: now };
 
 const sessions = [
   session,
-  { ...session, id: "s2", worktree_id: "w1", provider: "claude", title: "Add retry to the dispatcher" },
-  { ...session, id: "s3", worktree_id: "w2", provider: "opencode", title: "Explain the worker lifecycle" },
+  { ...session, id: "s2", worktree_id: "w1", title: "Redis cache" },
+  { ...session, id: "s3", worktree_id: "w2", title: "Service tests" },
+  { ...session, id: "s4", worktree_id: "w2", title: "API docs" },
 ];
 
 // The developer's tasks, kept in memory for the browser preview.

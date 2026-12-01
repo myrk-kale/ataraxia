@@ -1,14 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ProviderKind, SessionId, SessionStatus, WorkspaceId } from "./workspace";
 
-/** What an entry on the board is. */
-export type EntryKind = "decision" | "claim" | "question" | "done" | "note" | "directive";
+/** One multitask run: the chat where `/multitask` was typed, and the workers it made. */
+export type CrewId = string;
+
+/**
+ * What an entry on the board is. `assign` is the manager giving a worker its task; `event` is the
+ * app itself (a run began or ended).
+ */
+export type EntryKind = "decision" | "question" | "done" | "note" | "assign" | "event";
 
 /**
  * Where an entry stands. A `contested` decision is a proposal against the one that stands: it binds
- * nobody until the developer settles it.
+ * nobody until the manager settles it.
  */
-export type EntryState = "active" | "superseded" | "contested" | "released" | "answered" | "dismissed";
+export type EntryState = "active" | "superseded" | "contested" | "answered";
+
+export type Role = "manager" | "worker";
 
 /** A place in the code an entry is about. */
 export type Anchor = { path: string; rev: string | null; startLine: number | null; endLine: number | null };
@@ -16,8 +24,8 @@ export type Anchor = { path: string; rev: string | null; startLine: number | nul
 export type WorkbenchEntry = {
   id: string;
   seq: number;
-  workspaceId: WorkspaceId;
-  /** `null` is the developer. */
+  crewId: CrewId;
+  /** `null` is the app itself. */
   author: SessionId | null;
   authorLabel: string;
   kind: EntryKind;
@@ -28,54 +36,35 @@ export type WorkbenchEntry = {
   why: string | null;
   paths: string[];
   anchor: Anchor | null;
-  /** `developer`, or the id of the agent it is for; `null` is everyone. */
+  /** The id of the agent it is for; `null` is everyone. */
   to: string | null;
   replyTo: string | null;
-  /** When a claim lapses. */
-  expiresAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
 
 export type EntryView = WorkbenchEntry & {
   shortId: string;
-  /** Still in force: active, and for a claim not lapsed. */
-  live: boolean;
+  /** The name of the agent it is for. */
   toLabel: string | null;
 };
 
-/** A chat on the board. */
+/** A chat of the run. */
 export type MemberView = {
   sessionId: SessionId;
   title: string;
+  role: Role;
   provider: ProviderKind;
   status: SessionStatus;
   branch: string | null;
-  joinedAt: string;
-  /** What it said it is doing: its newest live claim. */
-  now: string | null;
-  /** What its live claims hold: paths and topics. */
-  holds: string[];
+  worktree: string | null;
   filesChanged: number;
   additions: number;
   deletions: number;
-  /** Posts by others its agent has not been handed yet. */
-  unseen: number;
   lastPostAt: string | null;
-  /** Its newest post is a `done`. */
-  finished: boolean;
+  /** A worker whose last word is `done`. */
+  reported: boolean;
   problem: string | null;
-};
-
-/** What stands on a topic, what is proposed against it, what holds it and what is asked. */
-export type TopicView = {
-  topic: string;
-  standing: EntryView | null;
-  proposals: EntryView[];
-  heldBy: EntryView[];
-  openQuestions: EntryView[];
-  history: number;
-  updatedAt: string;
 };
 
 export type FileChange = "added" | "modified" | "deleted" | "renamed";
@@ -98,52 +87,65 @@ export type FileRow = {
   repositoryId: string;
   repository: string;
   path: string;
-  /** A lockfile or the like: regenerate it when the work is joined, do not merge it by hand. */
+  /** A lockfile or the like: regenerated when the work is joined, not merged by hand. */
   generated: boolean;
   severity: Severity;
   /** One agent deleted it, or it is binary: git cannot merge what several did to it. */
   destructive: boolean;
   touchers: Toucher[];
-  /** The agent that holds a live claim over the path. */
-  heldBy: SessionId | null;
 };
 
-export type NeedKind = "question" | "disagreement" | "collision" | "approval";
+/** `running`: some worker has not reported. `finished`: all have. `ended`: the developer ended it. */
+export type CrewState = "running" | "finished" | "ended";
 
-export type NeedView = {
-  kind: NeedKind;
-  entryId: string | null;
-  sessionIds: SessionId[];
-  title: string;
-  detail: string;
-  path: string | null;
+export type CrewSummary = {
+  id: CrewId;
+  manager: SessionId;
+  managerTitle: string;
+  /** What the developer asked for when they started it; empty when they only typed the command. */
+  goal: string;
+  createdAt: string;
+  closedAt: string | null;
+  workers: number;
+  state: CrewState;
+};
+
+export type CrewDetail = CrewSummary & {
+  members: MemberView[];
+  /** Oldest first: it is read as a chat. */
+  entries: EntryView[];
+  /** Files more than one worker changed. */
+  shared: FileRow[];
+  latestSeq: number;
 };
 
 export type WorkbenchView = {
   workspaceId: WorkspaceId;
-  members: MemberView[];
-  /** Newest first. */
-  entries: EntryView[];
-  topics: TopicView[];
-  files: FileRow[];
-  needsYou: NeedView[];
-  latestSeq: number;
+  /** Every run of the workspace, the newest first. */
+  crews: CrewSummary[];
+  /** The one asked for, else the one that goes on, else the latest. */
+  crew: CrewDetail | null;
 };
 
-/** What the developer does to an entry. */
-export type Resolution = "adopt" | "dismiss" | "release";
+/** Where a chat stands on multitask. */
+export type MultitaskState = {
+  crewId: CrewId;
+  role: Role;
+  /** The chat that started the run. */
+  manager: SessionId;
+  goal: string;
+  workers: number;
+};
 
-export const workbenchView = (workspaceId: WorkspaceId) => invoke<WorkbenchView>("workbench_view", { workspaceId });
-export const workbenchJoin = (sessionId: SessionId) => invoke<void>("workbench_join", { sessionId });
-export const workbenchLeave = (sessionId: SessionId) => invoke<void>("workbench_leave", { sessionId });
-export const workbenchClear = (workspaceId: WorkspaceId) => invoke<void>("workbench_clear", { workspaceId });
+export const workbenchView = (workspaceId: WorkspaceId, crewId: CrewId | null = null) =>
+  invoke<WorkbenchView>("workbench_view", { workspaceId, crewId });
 
-/** The developer says something to every agent on the board, or to one. With a topic it becomes the decision there. */
-export const workbenchDirect = (workspaceId: WorkspaceId, text: string, to: SessionId | null = null, topic: string | null = null) =>
-  invoke<WorkbenchEntry>("workbench_direct", { workspaceId, text, to, topic });
+/** `/multitask`: the chat becomes the manager of a run. `goal` is what was typed after the command. */
+export const multitaskStart = (sessionId: SessionId, goal: string | null = null) =>
+  invoke<MultitaskState>("multitask_start", { sessionId, goal });
 
-/** Answers an entry; the answer goes to its author. */
-export const workbenchReply = (entryId: string, text: string) => invoke<WorkbenchEntry>("workbench_reply", { entryId, text });
+/** `/multitask off`: the manager ends its run. */
+export const multitaskStop = (sessionId: SessionId) => invoke<void>("multitask_stop", { sessionId });
 
-export const workbenchResolve = (entryId: string, resolution: Resolution) =>
-  invoke<void>("workbench_resolve", { entryId, resolution });
+/** The manager of a run, a worker of one, or neither (`null`). */
+export const multitaskState = (sessionId: SessionId) => invoke<MultitaskState | null>("multitask_state", { sessionId });

@@ -541,10 +541,14 @@ pub enum InsightEvent {
     },
     /// An agent changed what is remembered: an open memory view reloads.
     Memories,
-    /// Something changed on a workspace's workbench: an entry was posted or settled, or a chat
-    /// joined or left. An open workbench reads it again.
+    /// Something changed on a workspace's workbench: a run began or ended, a worker was made, or
+    /// an entry was posted. An open workbench reads it again.
     #[serde(rename_all = "camelCase")]
     Workbench { workspace_id: WorkspaceId },
+    /// Chats were made by the app, not by the developer (the workers of a multitask run): the
+    /// window reads the list of a workspace's chats again.
+    #[serde(rename_all = "camelCase")]
+    Sessions { workspace_id: WorkspaceId },
     /// A chat was given a title once its first exchange was over.
     #[serde(rename_all = "camelCase")]
     SessionTitle {

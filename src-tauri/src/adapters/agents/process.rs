@@ -63,9 +63,15 @@ fn well_known_dirs() -> Vec<PathBuf> {
 }
 
 fn search_dirs() -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|path| std::env::split_paths(&path).collect())
-        .unwrap_or_default();
+    // The app's own tools (`git-parhel`) come first, so `git parhel` is the one built into the app
+    // whatever else the machine has.
+    let mut dirs: Vec<PathBuf> = crate::adapters::worktrees::tools_dir()
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
     for dir in well_known_dirs() {
         if !dirs.contains(&dir) {
             dirs.push(dir);

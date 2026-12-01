@@ -28,6 +28,7 @@ pub mod units;
 pub mod wake;
 pub mod workbench;
 pub mod workspace;
+pub mod worktrees;
 
 pub use engine::Engine;
 pub use health::core_status_message;

@@ -847,6 +847,21 @@ impl Store for SqliteStore {
         self.with_conn(|conn| memory::merge(conn, into, absorbed))
     }
 
+    fn workbench_crew(
+        &self,
+        id: crate::domain::ids::CrewId,
+    ) -> Result<Option<crate::domain::Crew>> {
+        self.with_conn(|conn| workbench::crew(conn, id))
+    }
+
+    fn workbench_crews(&self, workspace: WorkspaceId) -> Result<Vec<crate::domain::Crew>> {
+        self.with_conn(|conn| workbench::crews(conn, workspace))
+    }
+
+    fn workbench_crew_put(&self, crew: &crate::domain::Crew) -> Result<()> {
+        self.with_conn(|conn| workbench::crew_put(conn, crew))
+    }
+
     fn workbench_member(
         &self,
         session: SessionId,
@@ -856,9 +871,9 @@ impl Store for SqliteStore {
 
     fn workbench_members(
         &self,
-        workspace: WorkspaceId,
+        crew: crate::domain::ids::CrewId,
     ) -> Result<Vec<crate::domain::WorkbenchMember>> {
-        self.with_conn(|conn| workbench::members(conn, workspace))
+        self.with_conn(|conn| workbench::members(conn, crew))
     }
 
     fn workbench_member_put(&self, member: &crate::domain::WorkbenchMember) -> Result<()> {
@@ -892,17 +907,13 @@ impl Store for SqliteStore {
 
     fn workbench_entries(
         &self,
-        workspace: WorkspaceId,
+        crew: crate::domain::ids::CrewId,
     ) -> Result<Vec<crate::domain::WorkbenchEntry>> {
-        self.with_conn(|conn| workbench::entries(conn, workspace))
+        self.with_conn(|conn| workbench::entries(conn, crew))
     }
 
     fn workbench_entry_update(&self, entry: &crate::domain::WorkbenchEntry) -> Result<()> {
         self.with_conn(|conn| workbench::entry_update(conn, entry))
-    }
-
-    fn workbench_clear(&self, workspace: WorkspaceId) -> Result<usize> {
-        self.with_conn(|conn| workbench::clear(conn, workspace))
     }
 
     fn autocomplete_load(&self, scope: &str) -> Result<Vec<GramRow>> {

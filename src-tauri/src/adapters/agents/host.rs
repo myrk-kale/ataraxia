@@ -1158,6 +1158,7 @@ impl AgentHost {
                 sent.push_str(&guide::preamble(
                     index,
                     crate::app::memory::enabled(self.inner.store.as_ref()),
+                    crate::adapters::worktrees::shim_path().as_deref(),
                 ));
                 sent.push_str(&guide::workspace_note(&self.workspace_members(session_id)));
                 sent.push_str(&guide::chats_note(&self.other_chat_titles(session_id)));
