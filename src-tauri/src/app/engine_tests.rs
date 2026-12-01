@@ -3223,3 +3223,48 @@ fn stopping_an_automation_during_launch_never_starts_it_later() {
     assert!(!w.engine.is_working(session));
     assert!(w.engine.queue(session).paused);
 }
+
+#[test]
+fn a_usage_stop_during_automation_start_holds_its_first_prompt() {
+    struct GatedStart {
+        entered: Arc<std::sync::Barrier>,
+        release: Arc<std::sync::Barrier>,
+    }
+    impl AgentBackend for GatedStart {
+        fn start(
+            &self,
+            context: crate::adapters::agents::backend::BackendContext,
+        ) -> crate::domain::Result<Arc<dyn crate::adapters::agents::backend::BackendSession>>
+        {
+            self.entered.wait();
+            self.release.wait();
+            FakeBackend::new(Duration::ZERO).start(context)
+        }
+    }
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let release = Arc::new(std::sync::Barrier::new(2));
+    let w = world_on(
+        ProviderKind::Fake,
+        Arc::new(GatedStart {
+            entered: entered.clone(),
+            release: release.clone(),
+        }),
+    );
+    let job = w
+        .engine
+        .automation_save(None, job_draft(&w, super::automations::JobKind::Automation))
+        .unwrap();
+    let session = w.engine.automation_run(&job.id).unwrap();
+    entered.wait();
+    w.engine.queue_set_paused(session, true).unwrap();
+    release.wait();
+    wait_for("held launch", || {
+        let job = &w.engine.automations().unwrap()[0];
+        (job.runs[0].status == "failed").then_some(())
+    });
+    assert!(
+        w.host.snapshot(&session).unwrap().items.is_empty(),
+        "no prompt sent after stop"
+    );
+    assert!(!w.engine.automations().unwrap()[0].draft.enabled);
+}

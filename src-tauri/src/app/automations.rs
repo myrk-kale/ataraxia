@@ -330,6 +330,9 @@ impl Engine {
                 return;
             }
             let start = engine.runtime.start_session(&session).and_then(|()| {
+                if engine.queue(session.id).paused {
+                    return Err(invalid("The queue was held while the agent was starting. Inspect its chat before resuming."));
+                }
                 engine.turn_started(session.id);
                 engine.runtime.prompt(&session.id, &prompt)
             });
