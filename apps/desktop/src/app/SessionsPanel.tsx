@@ -1,6 +1,8 @@
-import { Check, Trash2, X } from "lucide-react";
+import { Check, Columns2, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PROVIDER_LABELS } from "../lib/agent";
+import type { RosterEntry } from "../lib/workbench";
+import type { SessionStatus } from "../lib/workspace";
 import type { ChatSession, RepositoryId, SessionId, Workspace, WorkspaceId, Worktree } from "../lib/workspace";
 
 /** Where a chat runs, for its second line: the repository (when the workspace has several) and the branch. */
@@ -40,6 +42,9 @@ export function groupByWorkspace(
 
 export function SessionsPanel({
   sessions,
+  statuses,
+  roster = [],
+  onOpenBeside,
   otherSessions = [],
   workspaces = [],
   currentWorkspaceId = null,
@@ -50,6 +55,9 @@ export function SessionsPanel({
   onDelete,
   onClose,
 }: {
+  statuses?: ReadonlyMap<SessionId, SessionStatus>;
+  roster?: readonly RosterEntry[];
+  onOpenBeside?: (id: SessionId) => void;
   /** The chats of the workspace on screen. */
   sessions: ChatSession[];
   /** The chats of every other workspace. Choosing one moves to its workspace. */
@@ -134,13 +142,17 @@ export function SessionsPanel({
                 <p className="px-3 py-2 text-small text-cg-muted">No chats in this workspace yet.</p>
               ) : null}
               {group.sessions
+                .filter((session) => !roster.some((entry) => entry.sessionId === session.id && entry.role === "worker" && group.sessions.some((manager) => manager.id === entry.manager)))
+                .flatMap((session) => [session, ...group.sessions.filter((worker) => roster.some((entry) => entry.sessionId === worker.id && entry.role === "worker" && entry.manager === session.id))])
                 .map((session) => {
+                  const member = roster.find((entry) => entry.sessionId === session.id);
+                  const status = statuses?.get(session.id) ?? session.status;
                   const selected = session.id === selectedId;
                   const asking = confirming === session.id;
                   return (
                     <div
                       key={session.id}
-                      className={`group flex items-start gap-1 rounded-cg-md hover:bg-cg-tint focus-within:bg-cg-tint ${
+                      className={`group ${member?.role === "worker" ? "ml-5 border-l border-cg-line" : ""} flex items-start gap-1 rounded-cg-md hover:bg-cg-tint focus-within:bg-cg-tint ${
                         selected ? "bg-cg-tint" : ""
                       }`}
                     >
@@ -164,6 +176,8 @@ export function SessionsPanel({
                               ? "Its messages, decisions and diagrams are deleted. The code is not touched."
                               : [
                                   PROVIDER_LABELS[session.provider],
+                                  member?.role === "worker" ? "worker" : member?.role === "manager" ? "manager" : null,
+                                  status === "working" ? "working" : status === "waiting-permission" ? "needs approval" : status === "failed" ? "failed" : null,
                                   group.current ? placeLabel(worktrees.find((item) => item.id === session.worktree_id), repositoryNames) : null,
                                 ]
                                   .filter(Boolean)
@@ -171,6 +185,10 @@ export function SessionsPanel({
                           </small>
                         </span>
                       </button>
+                      {onOpenBeside && !selected && !asking ? <button
+                        aria-label={`Open beside: ${session.title}`} title="Open this chat beside the current one"
+                        className="mt-2.5 grid h-7 w-7 flex-none place-items-center rounded-cg-sm text-cg-muted hover:bg-cg-line hover:text-cg-ink"
+                        type="button" onClick={() => onOpenBeside(session.id)}><Columns2 aria-hidden="true" size={14} /></button> : null}
                       {asking ? (
                         <div className="flex flex-none items-center gap-1 py-2.5 pr-2">
                           <button

@@ -1,6 +1,7 @@
 //! Tauri commands: the driving adapter at the UI edge.
 
 mod autocomplete;
+mod automations;
 mod browser;
 mod events;
 mod insights;
@@ -30,6 +31,7 @@ use crate::domain::{
 use crate::ports::{PtyEnsureResponse, PtySpawnRequest};
 
 pub use autocomplete::*;
+pub use automations::*;
 pub use browser::*;
 pub use insights::*;
 pub use lsp::*;
@@ -729,6 +731,18 @@ pub fn agent_queue_send_now(
     state
         .engine
         .queue_send_now(session_id, &id)
+        .map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn agent_save_handoff(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+    summary: String,
+) -> std::result::Result<(), String> {
+    state
+        .agents
+        .save_handoff(&session_id, &summary)
         .map_err(map_error)
 }
 

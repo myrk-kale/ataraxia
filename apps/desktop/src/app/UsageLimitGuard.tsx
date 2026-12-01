@@ -1,14 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { CopyButton } from "../chat/CopyButton";
+import { useEffect, useRef } from "react";
 import { listenAgentEvents, PROVIDER_LABELS } from "../lib/agent";
-import { stopAllAndHandoff, type StoppedChat } from "../lib/handoff";
+import { stopAllAndHandoff } from "../lib/handoff";
 import { agentUsage } from "../lib/usage";
 import { createLimitGuard, readUsageLimit, type LimitCrossing } from "../lib/usageLimit";
-import type { ChatSession, SessionId } from "../lib/workspace";
-import { Button } from "../ui/Button";
-import { Dialog } from "../ui/Overlay";
-
-export type LimitStop = { crossings: LimitCrossing[]; stopped: StoppedChat[] };
+import { workspaceBootstrap, type ChatSession } from "../lib/workspace";
 
 /** "Claude's 5-hour limit is at 96%", for the several limits that crossed together. */
 export function describeCrossings(crossings: readonly LimitCrossing[]): string {
@@ -22,11 +17,11 @@ export function describeCrossings(crossings: readonly LimitCrossing[]): string {
  * set in Settings it stops all work and writes a handoff, once for that crossing; the limit has
  * to drop under the threshold before it can act again.
  */
-export function useUsageLimitStop(sessions: readonly ChatSession[], onStop: (stop: LimitStop) => void) {
+export function useUsageLimitStop(sessions: readonly ChatSession[], onError: (message: string) => void) {
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
-  const onStopRef = useRef(onStop);
-  onStopRef.current = onStop;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
 
   useEffect(() => {
     const guard = createLimitGuard();
@@ -36,11 +31,18 @@ export function useUsageLimitStop(sessions: readonly ChatSession[], onStop: (sto
     async function act(crossings: LimitCrossing[]) {
       const resets = crossings.map((item) => item.resetsAt).filter((at): at is number => at !== null);
       const reason = `usage limit reached (${describeCrossings(crossings)}).`;
-      const stopped = await stopAllAndHandoff(sessionsRef.current, reason, {
-        resetsAt: resets.length > 0 ? Math.max(...resets) : null,
-      });
-      if (!disposed) {
-        onStopRef.current({ crossings, stopped });
+      try {
+        // A scheduled job may have just created a chat in another workspace.
+        const snapshot = await workspaceBootstrap().catch(() => null);
+        const sessions = new Map(sessionsRef.current.map((session) => [session.id, session]));
+        for (const session of [...(snapshot?.sessions ?? []), ...(snapshot?.other_sessions ?? [])]) sessions.set(session.id, session);
+        await stopAllAndHandoff([...sessions.values()], reason, {
+          resetsAt: resets.length > 0 ? Math.max(...resets) : null,
+        });
+      } catch (error) {
+        if (!disposed) {
+          onErrorRef.current(`Could not save the usage-limit handoff: ${String(error)}`);
+        }
       }
     }
 
@@ -78,63 +80,4 @@ export function useUsageLimitStop(sessions: readonly ChatSession[], onStop: (sto
       unlisten?.();
     };
   }, []);
-}
-
-/** What the person is told when the limit stopped everything, with each chat's handoff to take. */
-export function UsageLimitNotice({
-  stop,
-  onOpenSession,
-  onClose,
-}: {
-  stop: LimitStop | null;
-  onOpenSession: (id: SessionId) => void;
-  onClose: () => void;
-}) {
-  const [shown, setShown] = useState<LimitStop | null>(stop);
-  useEffect(() => {
-    if (stop) {
-      setShown(stop);
-    }
-  }, [stop]);
-  const current = stop ?? shown;
-  if (!current) {
-    return null;
-  }
-  const { crossings, stopped } = current;
-  return (
-    <Dialog isOpen={stop !== null} label="Usage limit reached" size="lg" onClose={onClose}>
-      <div className="flex max-h-[80vh] flex-col gap-4 p-6">
-        <header className="flex flex-col gap-1">
-          <h2 className="text-heading font-semibold text-cg-ink">Usage limit reached</h2>
-          <p className="text-ui text-cg-muted-strong">{describeCrossings(crossings)}.</p>
-          <p className="text-small text-cg-muted">
-            {stopped.length === 0
-              ? "Nothing was running, so there was nothing to stop."
-              : `${stopped.length === 1 ? "The chat that was working was stopped and its queue held" : `${stopped.length} chats that were working were stopped and their queues held`}. Each has a handoff to continue from once the limit resets.`}
-          </p>
-        </header>
-        <ul className="flex min-h-0 flex-col gap-3 overflow-y-auto">
-          {stopped.map((item) => (
-            <li key={item.sessionId} className="flex flex-col gap-2 rounded-cg-md border border-cg-line p-3">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="min-w-0 truncate text-ui font-medium text-cg-ink">{item.title}</h3>
-                <div className="flex flex-none items-center gap-2">
-                  <CopyButton inline label="Copy handoff" read={() => ({ text: item.handoff })} what={`handoff of ${item.title}`} />
-                  <Button size="sm" onClick={() => onOpenSession(item.sessionId)}>
-                    Open chat
-                  </Button>
-                </div>
-              </div>
-              <pre className="max-h-48 overflow-y-auto text-small leading-5 whitespace-pre-wrap text-cg-muted-strong">{item.handoff}</pre>
-            </li>
-          ))}
-        </ul>
-        <footer className="flex justify-end">
-          <Button variant="primary" onClick={onClose}>
-            Got it
-          </Button>
-        </footer>
-      </div>
-    </Dialog>
-  );
 }

@@ -1,5 +1,5 @@
 import { formatAge } from "../chat/usageView";
-import type { Anchor, CrewDetail, EntryKind, EntryView, MemberView } from "../lib/workbench";
+import type { Anchor, Cleanup, CrewDetail, EntryKind, EntryView, MemberView, WorkerFate } from "../lib/workbench";
 
 /** What a kind is called on a message. A note is plain talk and an event is the app: no label. */
 export const KIND_LABEL: Record<EntryKind, string> = {
@@ -81,6 +81,35 @@ export function statusOf(member: Pick<MemberView, "status" | "reported" | "role"
     default:
       return { word: member.role === "manager" ? "Waiting" : "Idle", tone: "idle" };
   }
+}
+
+/** What ending the run does with a worker, in a few words: it goes, or it stays and why. */
+export function fateLine(worker: Pick<WorkerFate, "fate" | "note">): string {
+  switch (worker.fate) {
+    case "merged":
+      return "merged: its chat, worktree and branch are cleared away";
+    case "working":
+      return "still working: it finishes as an ordinary chat";
+    case "unmerged":
+      return `${worker.note ?? "commits that are not merged"}: it stays`;
+    case "uncommitted":
+      return `${worker.note ?? "changes nobody committed"}: it stays`;
+    default:
+      return `${worker.note ?? "left as it is"}: it stays`;
+  }
+}
+
+/** What the chat says once a run has ended, with what was cleared away and what stayed. */
+export function endNotice(report: Cleanup): string {
+  const parts = ["Multitask ended."];
+  if (report.removed.length > 0) {
+    parts.push(`Cleared away ${plural(report.removed.length, "worker")} that ${report.removed.length === 1 ? "was" : "were"} merged: ${report.removed.join(", ")}.`);
+  }
+  if (report.kept.length > 0) {
+    parts.push(`Left as they are: ${report.kept.map((worker) => (worker.note ? `${worker.name} (${worker.note})` : worker.name)).join("; ")}.`);
+  }
+  parts.push("What the agents said stays on the workbench.");
+  return parts.join(" ");
 }
 
 export function plural(count: number, one: string, many = `${one}s`): string {

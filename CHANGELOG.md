@@ -8,10 +8,25 @@ are the section of this file for its version.
 
 ### Added
 
+- Settings > Scheduled work creates named automations and persistent bots. Automations start fresh chats;
+  bots keep their objective and conversation between checks. Both support manual runs,
+  pause/stop, editing and a persistent run history. Automations may run once; bots require a recurring interval.
+  They run locally while Ataraxia is open; missed intervals run once, interrupted work is held for
+  inspection, and failed runs pause instead of repeating unattended. New schedules start paused.
+- Open a chat beside the current one from the Sessions list to follow two agents at once. Workers are
+  grouped under their manager, with live working and approval states. Less-used controls share More.
+- End a multitask run with a preview of the workers that can be cleared away. Only clean, merged
+  workers are removed; unmerged commits, uncommitted edits and work in progress are kept.
 - `/compact` works in Antigravity chats (it is `agy`'s own command).
 
 ### Fixed
 
+- Dragging messages in the queue now reaches the webview's drop handler instead of being captured by
+  the native file-drop handler on macOS and Windows. Clipboard and file-picker image attachments remain available.
+- Usage-limit handoffs are saved internally and supplied to the next prompt, without a copy dialog or
+  a model call. Overlapping five-hour and weekly crossings share the stop, including late cancel acknowledgements.
+- A scheduled run and opening its chat cannot launch two agent processes for the same conversation.
+- Homebrew checksum rendering fails before producing output when a checksum is missing or invalid.
 - A remote MCP server you signed in to (Notion, Metabase, Figma and the like) no longer asks you to sign
   in again in the middle of a chat. The agent used to be handed the access token when its process started,
   so a token that ran out (most last an hour) made every call fail for the rest of the chat, and signing

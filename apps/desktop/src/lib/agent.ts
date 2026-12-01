@@ -505,6 +505,10 @@ export function agentCancel(sessionId: SessionId) {
   return invoke<void>("agent_cancel", { sessionId, turnId: null });
 }
 
+export function agentSaveHandoff(sessionId: SessionId, summary: string): Promise<void> {
+  return invoke("agent_save_handoff", { sessionId, summary });
+}
+
 export function agentResolvePermission(
   sessionId: SessionId,
   requestId: string,

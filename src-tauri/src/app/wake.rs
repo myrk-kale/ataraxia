@@ -29,6 +29,12 @@ impl Engine {
         if live {
             return Some("an agent is working");
         }
+        if self
+            .automations()
+            .is_ok_and(|jobs| jobs.iter().any(|job| job.draft.enabled))
+        {
+            return Some("an automation is waiting to run");
+        }
         // A schedule only fires while its chat's agent is alive, so an idle chat holds the
         // machine awake only if it has something scheduled.
         let schedule_pending = self.schedule_chats().into_iter().any(|id| {

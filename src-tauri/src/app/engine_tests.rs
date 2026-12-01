@@ -3016,3 +3016,210 @@ fn the_permission_reviewer_of_a_chat_is_one_helper_that_stays_until_the_chat_clo
     reviewer.close(w.session.id);
     let _ = std::fs::remove_dir_all(&w.repo);
 }
+
+fn job_draft(w: &World, kind: super::automations::JobKind) -> super::automations::JobDraft {
+    super::automations::JobDraft {
+        name: "Triage".into(),
+        prompt: "Review current blockers".into(),
+        template: w.session.id,
+        kind,
+        enabled: false,
+        next_run: super::schedule::unix_now() - 1,
+        every_secs: Some(3600),
+    }
+}
+
+fn finish_job_turn(w: &World, session: SessionId) {
+    let permission = wait_for("job permission", || {
+        w.host.snapshot(&session).ok()?.pending_permission
+    });
+    w.host
+        .resolve_permission(
+            &session,
+            crate::domain::PermissionDecision {
+                request_id: permission.request_id,
+                allow: true,
+                remember: false,
+                answers: Default::default(),
+            },
+        )
+        .unwrap();
+    wait_for("job completion", || {
+        let jobs = w.engine.automations().unwrap();
+        jobs.iter()
+            .filter_map(|job| job.runs.last())
+            .find(|run| run.session == session && run.status == "succeeded")
+            .cloned()
+    });
+}
+
+#[test]
+fn scheduled_automations_run_fresh_chats_and_keep_history() {
+    use super::automations::JobKind;
+    let w = world();
+    let job = w
+        .engine
+        .automation_save(None, job_draft(&w, JobKind::Automation))
+        .unwrap();
+    let first = w.engine.automation_run(&job.id).unwrap();
+    assert_ne!(first, w.session.id);
+    assert!(
+        w.engine.automation_run(&job.id).is_err(),
+        "no overlapping runs"
+    );
+    finish_job_turn(&w, first);
+    let second = w.engine.automation_run(&job.id).unwrap();
+    assert_ne!(first, second);
+    finish_job_turn(&w, second);
+    let saved = w.engine.automations().unwrap();
+    assert_eq!(saved[0].runs.len(), 2);
+    assert!(
+        !saved[0].draft.enabled,
+        "run now does not enable a paused schedule"
+    );
+}
+
+#[test]
+fn persistent_bots_reuse_their_conversation_and_stop_pauses_them() {
+    use super::automations::JobKind;
+    let w = world();
+    let mut draft = job_draft(&w, JobKind::Bot);
+    draft.enabled = true;
+    let job = w.engine.automation_save(None, draft).unwrap();
+    w.engine.automations_tick();
+    w.engine.automations_tick();
+    let session = w.engine.automations().unwrap()[0].bot_session.unwrap();
+    finish_job_turn(&w, session);
+    let second = w.engine.automation_run(&job.id).unwrap();
+    assert_eq!(session, second);
+    wait_for("second bot permission", || {
+        w.host.snapshot(&second).ok()?.pending_permission
+    });
+    w.engine.automation_stop(&job.id).unwrap();
+    let saved = w.engine.automations().unwrap();
+    assert!(!saved[0].draft.enabled);
+    assert_eq!(saved[0].runs.len(), 2);
+    assert_eq!(saved[0].runs[1].status, "stopped");
+    assert!(w.engine.queue(session).paused);
+    w.engine.automations_tick();
+    assert_eq!(w.engine.automations().unwrap()[0].runs.len(), 2);
+}
+
+#[test]
+fn an_old_bot_turn_cannot_complete_its_next_run_and_restart_does_not_replay_it() {
+    use super::automations::JobKind;
+    let w = world();
+    let job = w
+        .engine
+        .automation_save(None, job_draft(&w, JobKind::Bot))
+        .unwrap();
+    let session = w.engine.automation_run(&job.id).unwrap();
+    finish_job_turn(&w, session);
+    let old_turn = w.engine.automations().unwrap()[0].runs[0]
+        .turn
+        .clone()
+        .unwrap();
+    w.engine.automation_run(&job.id).unwrap();
+    wait_for("new turn bound", || {
+        w.engine.automations().unwrap()[0].runs[1].turn.clone()
+    });
+    w.engine.automation_turn_done(session, &old_turn, true);
+    assert_eq!(w.engine.automations().unwrap()[0].runs[1].status, "running");
+    w.engine.automations_recover().unwrap();
+    let saved = w.engine.automations().unwrap();
+    assert!(!saved[0].draft.enabled);
+    assert_eq!(saved[0].runs[1].status, "interrupted");
+    w.engine.automations_tick();
+    assert_eq!(w.engine.automations().unwrap()[0].runs.len(), 2);
+    w.host.cancel(&session, None).unwrap();
+}
+
+#[test]
+fn automation_input_and_bot_intervals_are_validated() {
+    use super::automations::JobKind;
+    let w = world();
+    let mut draft = job_draft(&w, JobKind::Bot);
+    draft.every_secs = None;
+    assert!(w.engine.automation_save(None, draft.clone()).is_err());
+    draft.every_secs = Some(1);
+    assert!(w.engine.automation_save(None, draft.clone()).is_err());
+    draft.every_secs = Some(60);
+    draft.name.clear();
+    assert!(w.engine.automation_save(None, draft).is_err());
+}
+
+#[test]
+fn a_bot_can_recreate_a_deleted_chat_and_does_not_depend_on_its_template_surviving() {
+    use super::automations::JobKind;
+    let w = world();
+    let job = w
+        .engine
+        .automation_save(None, job_draft(&w, JobKind::Bot))
+        .unwrap();
+    let first = w.engine.automation_run(&job.id).unwrap();
+    finish_job_turn(&w, first);
+    w.host.stop_session(&first);
+    w.db.delete_session(first).unwrap();
+    w.db.delete_session(w.session.id).unwrap();
+    let second = w.engine.automation_run(&job.id).unwrap();
+    assert_ne!(first, second);
+    finish_job_turn(&w, second);
+    assert_eq!(w.engine.automations().unwrap()[0].bot_session, Some(second));
+}
+
+#[test]
+fn scheduled_bots_with_a_held_queue_pause_with_a_reason() {
+    use super::automations::JobKind;
+    let w = world();
+    let mut draft = job_draft(&w, JobKind::Bot);
+    draft.enabled = true;
+    let job = w.engine.automation_save(None, draft.clone()).unwrap();
+    let session = w.engine.automation_run(&job.id).unwrap();
+    finish_job_turn(&w, session);
+    w.engine.queue_set_paused(session, true).unwrap();
+    draft.next_run = super::schedule::unix_now() - 1;
+    w.engine.automation_save(Some(&job.id), draft).unwrap();
+    w.engine.automations_tick();
+    let saved = w.engine.automations().unwrap();
+    assert!(!saved[0].draft.enabled);
+    assert!(
+        saved[0]
+            .last_error
+            .as_ref()
+            .unwrap()
+            .contains("queue is held")
+    );
+    assert_eq!(saved[0].runs.len(), 1);
+}
+
+#[test]
+fn enabled_automations_keep_the_machine_awake_and_pause_releases_it() {
+    use super::automations::JobKind;
+    let w = world();
+    let mut draft = job_draft(&w, JobKind::Automation);
+    draft.enabled = true;
+    let job = w.engine.automation_save(None, draft).unwrap();
+    assert_eq!(
+        w.engine.pending_work(),
+        Some("an automation is waiting to run")
+    );
+    w.engine.automation_stop(&job.id).unwrap();
+    assert_eq!(w.engine.pending_work(), None);
+}
+
+#[test]
+fn stopping_an_automation_during_launch_never_starts_it_later() {
+    use super::automations::JobKind;
+    let w = world();
+    let job = w
+        .engine
+        .automation_save(None, job_draft(&w, JobKind::Automation))
+        .unwrap();
+    let session = w.engine.automation_run(&job.id).unwrap();
+    w.engine.automation_stop(&job.id).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let saved = w.engine.automations().unwrap();
+    assert_eq!(saved[0].runs[0].status, "stopped");
+    assert!(!w.engine.is_working(session));
+    assert!(w.engine.queue(session).paused);
+}

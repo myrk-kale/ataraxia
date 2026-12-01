@@ -144,8 +144,48 @@ export const workbenchView = (workspaceId: WorkspaceId, crewId: CrewId | null = 
 export const multitaskStart = (sessionId: SessionId, goal: string | null = null) =>
   invoke<MultitaskState>("multitask_start", { sessionId, goal });
 
-/** `/multitask off`: the manager ends its run. */
+/** `/multitask off`: the manager ends its run, and keeps everything. */
 export const multitaskStop = (sessionId: SessionId) => invoke<void>("multitask_stop", { sessionId });
+
+/**
+ * What becomes of a worker when its run ends. `merged` goes (its chat, worktree and branch); the
+ * others stay: still `working`, `unmerged` commits, `uncommitted` changes, or `kept` for the reason
+ * in `note`.
+ */
+export type Fate = "merged" | "working" | "unmerged" | "uncommitted" | "kept";
+
+export type WorkerFate = {
+  sessionId: SessionId;
+  name: string;
+  branch: string | null;
+  fate: Fate;
+  /** Why it stays, in a few words. */
+  note: string | null;
+};
+
+/** What ending a run took away and what it left. */
+export type Cleanup = { removed: string[]; kept: WorkerFate[] };
+
+/** What ending the run would do with each worker, for the manager to decide knowing it. */
+export const multitaskCleanupPlan = (sessionId: SessionId) =>
+  invoke<WorkerFate[]>("multitask_cleanup_plan", { sessionId });
+
+/** The manager ends its run; with `cleanup`, the workers that are merged are cleared away. */
+export const multitaskEnd = (sessionId: SessionId, cleanup: boolean) =>
+  invoke<Cleanup>("multitask_end", { sessionId, cleanup });
+
+/** A chat that is on a run that goes on: the list of chats puts a worker under its manager. */
+export type RosterEntry = {
+  sessionId: SessionId;
+  crewId: CrewId;
+  /** The chat that started the run. */
+  manager: SessionId;
+  role: Role;
+  /** A worker whose last word is `done`. */
+  reported: boolean;
+};
+
+export const multitaskRoster = (workspaceId: WorkspaceId) => invoke<RosterEntry[]>("multitask_roster", { workspaceId });
 
 /** The manager of a run, a worker of one, or neither (`null`). */
 export const multitaskState = (sessionId: SessionId) => invoke<MultitaskState | null>("multitask_state", { sessionId });
