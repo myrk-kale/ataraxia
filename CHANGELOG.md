@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-11-30
+
 ### Added
 
 - `/multitask`: type it in a chat and ask for a big change, or several. That chat becomes the manager: it
