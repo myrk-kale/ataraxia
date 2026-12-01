@@ -89,6 +89,7 @@ import { SessionsPanel } from "./SessionsPanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
+import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
 import { isSearchKey, isSpaceKey, resolveShortcut } from "./shortcuts";
@@ -1449,6 +1450,7 @@ export function AppShell() {
         onSaved={setWorkspace}
       />
       <UpdatePrompt />
+      <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
       <BrowserNotice inBrowser={space === "browser" || space === "chat"} onWatch={() => setSpace("browser")} />
     </div>
