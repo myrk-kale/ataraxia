@@ -61,8 +61,16 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     let guide = guide::install(&data_dir.join("guide"))
         .map_err(|error| eprintln!("ataraxia: could not write the agent guide: {error}"))
         .ok();
+    // `git parhel` for the agents: a link to this program that git finds first on their path. Where
+    // there is none (Windows, or a folder that cannot be written) they are not told of it, and the
+    // worktrees the app makes are plain ones.
+    if let Err(error) = crate::adapters::worktrees::install(&data_dir.join("bin")) {
+        if error.code != crate::domain::ErrorCode::Unsupported {
+            eprintln!("ataraxia: no git parhel for the agents: {error}");
+        }
+    }
     let mut host = AgentHost::new(Arc::clone(&store), tee.clone());
-    if let Some(index) = guide {
+    if let Some(index) = guide.clone() {
         host = host.with_guide(index);
     }
     if let Some(api) = &api {
@@ -93,6 +101,10 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         tauri_sink.clone(),
     );
     tee.attach(&engine);
+    engine.set_worktrees(Arc::new(crate::adapters::worktrees::GitWorktrees::new()));
+    if let Some(index) = &guide {
+        engine.set_workbench_guide(index.clone());
+    }
     agents.set_reviewer(Arc::new(
         crate::app::permission_review::EngineReviewer::new(&engine),
     ));

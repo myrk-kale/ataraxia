@@ -6,6 +6,41 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- `/multitask`: type it in a chat and ask for a big change, or several. That chat becomes the manager: it
+  splits the request and creates an agent for each part with a new `workbench_spawn` tool, each one a chat of
+  its own in a worktree of its own, all working at the same time. The workers do not wait for one another (two
+  may even try the same thing): they tell each other and the manager what they decided, ask and finished with
+  `workbench_post`, and an agent that is not working is woken when something is for it. A worker that ends its
+  turn without a word is asked once where it stands. The manager is woken when a worker finishes or asks
+  something, settles the disagreements (its decision on a topic stands over theirs) and, when every worker is
+  done, merges their branches, runs the checks and reports to you in its chat. `/multitask off` ends the run,
+  and a bar above the composer says where the chat stands.
+- `git parhel` is built into Ataraxia (parhel 0.4.1, on macOS and Linux): the app answers as `git-parhel` and
+  puts a link with that name first on the path of every agent and terminal it starts, so there is nothing to
+  install. Every agent is told, in the instructions of the app's MCP server and in the first message of each
+  chat, to make worktrees with `git parhel add` (dependencies and build output come along with copy-on-write,
+  so a worktree builds and tests at once) and to stop and tell you when it refuses (a dirty checkout,
+  `not-cow`) instead of reaching for `--copy`, `--fallback`, `--allow-dirty`, `sudo` or `git parhel setup`. The
+  workers of a run are made the same way, next to the repository. A new guide page, `worktrees.md`, has the
+  rules; where parhel does not run (Windows) the workers get plain worktrees.
+
+### Changed
+
+- The Workbench is now read-only and reads like a chat: everything the agents said to each other, oldest first,
+  each agent's messages together and the manager's tasks as messages to the worker they are for, with who is on
+  the run (what each is doing, its branch, how much it changed), the files more than one worker changed, and a
+  way into any chat. You speak only to the manager. The space dot and the header button count the workers
+  waiting for your approval.
+- A run is kept apart from the others: a new `/multitask` starts on an empty board, and an earlier run can still
+  be read from the picker.
+
+### Removed
+
+- Putting chats on the board by hand, claims, the developer's directives, replies and resolutions, and the
+  decisions-by-topic, who-touches-which-file and needs-you views. Boards of 0.27.0 are not carried over.
+
 ## [0.27.0] - 2026-11-27
 
 ### Added

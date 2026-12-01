@@ -114,6 +114,10 @@ objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfigura
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 rustix = { version = "1.1", features = ["fs"] }
+# `git parhel`, built in: the app answers as `git-parhel` when it is started under that name (see
+# `main.rs`), so the agents get copy-on-write worktrees with nothing to install. It supports macOS
+# and Linux only; pinned because it is 0.x and its command line may still change before 1.0.
+parhel = "=0.4.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

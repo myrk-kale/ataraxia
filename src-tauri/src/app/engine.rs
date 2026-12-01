@@ -309,6 +309,8 @@ impl Engine {
                 }
                 // The next message waits behind a continuation when a limit stopped this turn.
                 self.queue_advance(session_id, ok);
+                // On a multitask run, what came for this agent while it worked reaches it now.
+                self.workbench_turn_finished(session_id, ok);
                 if ok {
                     self.title_chat(&session);
                 }

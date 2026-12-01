@@ -29,6 +29,11 @@ pub struct TurnId(pub Uuid);
 #[serde(transparent)]
 pub struct PtySessionId(pub Uuid);
 
+/// One multitask run: a manager chat and the workers it created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CrewId(pub Uuid);
+
 impl RepositoryId {
     pub fn new() -> Self {
         Self(Uuid::new_v4())
@@ -68,6 +73,18 @@ impl TurnId {
 impl PtySessionId {
     pub fn new() -> Self {
         Self(Uuid::new_v4())
+    }
+}
+
+impl CrewId {
+    pub fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+impl Default for CrewId {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

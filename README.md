@@ -102,6 +102,16 @@ You still look at one repository at a time, with its own branch, comparison, fil
 tells you when the agent left unreviewed changes in one you are not looking at. A repository on its own is a
 workspace of one, so nothing changes until you make a second one.
 
+## Hand a big change to agents that work in parallel
+
+Type `/multitask` in a chat and ask for a big change, or several. That chat becomes the manager: it splits
+the request and creates an agent for each part, every one a chat of its own in a worktree of its own. The
+worktrees are made with [parhel](https://github.com/myrk-kale/parhel), which is built into Ataraxia, so the
+dependencies and build output of your project come along with copy-on-write: a worker builds and tests at
+once, and nothing is installed. The agents work at the same time, even on the same files, and tell each other
+what they decide and finish. When all are done, the manager merges their branches, runs the checks and reports
+to you. You follow it on the Workbench, which reads like a chat and is read-only: you speak only to the manager.
+
 ## Use the agent you like, and change your mind
 
 Claude Code, Codex, OpenCode and Cursor run behind the same chat, with streaming, tool cards, permission

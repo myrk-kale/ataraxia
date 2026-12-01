@@ -30,6 +30,7 @@ import { ChatPanel } from "../chat/ChatPanel";
 import { CodeSpace } from "../code/CodeSpace";
 import { DecisionsReview } from "../decisions/DecisionsReview";
 import { FlowSpace } from "../flow/FlowSpace";
+import { waitingForApproval } from "../workbench/model";
 import { useWorkbench } from "../workbench/useWorkbench";
 import { WorkbenchSpace } from "../workbench/WorkbenchSpace";
 import { BrowserNotice } from "../browser/BrowserNotice";
@@ -239,13 +240,14 @@ export function AppShell() {
     () => [...workspace.sessions.filter((item) => !drafts.has(item.id)), ...(workspace.other_sessions ?? [])].map((item) => ({ id: item.id, title: item.title })),
     [workspace.sessions, workspace.other_sessions, drafts],
   );
-  // The agents on the workbench, read here so the nav can say when something waits for the developer.
-  const board = useWorkbench(workspace.selected_workspace_id, space === "workbench");
-  const workbenchNeeds = board.view?.needsYou.length ?? 0;
-  const workbenchChats = useMemo(
-    () => workspace.sessions.filter((item) => (item.kind ?? "chat") === "chat"),
-    [workspace.sessions],
-  );
+  // The multitask run of the workspace, read here so the nav can say when a worker waits for the
+  // developer's approval. `crewPick` is the run chosen on the screen; none is the one that goes on.
+  const [crewPick, setCrewPick] = useState<string | null>(null);
+  const board = useWorkbench(workspace.selected_workspace_id, space === "workbench", crewPick);
+  const workbenchNeeds = waitingForApproval(board.view?.crew);
+  useEffect(() => {
+    setCrewPick(null);
+  }, [workspace.selected_workspace_id]);
   const [boot, setBoot] = useState<LoadState>({ kind: "loading" });
   const [providers, setProviders] = useState<ProviderDescriptor[] | null>(null);
   const [preferredProvider, setPreferredProvider] = useState<ProviderKind | null>(readStoredProvider);
@@ -581,6 +583,13 @@ export function AppShell() {
   useInsightEvents((event) => {
     if (event.type === "checkpoint" && event.sessionId === selectedSession?.id) {
       refreshChanges();
+    }
+    // The app made chats (the workers of a multitask run): read the list again, with nothing
+    // shown loading and the developer's own selection left where it is.
+    if (event.type === "sessions" && event.workspaceId === workspace.selected_workspace_id) {
+      void workspaceBootstrap()
+        .then((snapshot) => setWorkspace(snapshot))
+        .catch(() => {});
     }
     // A new chat is named once its first exchange is over.
     if (event.type === "sessionTitle") {
@@ -940,6 +949,7 @@ export function AppShell() {
             setDecisionsOpen(true);
           }}
           onOpenFile={openCite}
+          onOpenWorkbench={() => setSpace("workbench")}
           onPreviousWorkspace={workspacePreviousWorkspace}
           onSessionChange={(updated) =>
             setWorkspace((current) => ({
@@ -1160,9 +1170,9 @@ export function AppShell() {
               <Network aria-hidden="true" size={16} />
             </Button>
           </Tip>
-          <Tip label={workbenchNeeds > 0 ? `Workbench, ${workbenchNeeds} waiting for you (Ctrl/⌘ Shift E)` : "Workbench: agents side by side (Ctrl/⌘ Shift E)"}>
+          <Tip label={workbenchNeeds > 0 ? `Workbench, ${workbenchNeeds} waiting for your approval (Ctrl/⌘ Shift E)` : "Workbench: follow the agents of /multitask (Ctrl/⌘ Shift E)"}>
             <Button
-              aria-label={workbenchNeeds > 0 ? `Workbench, ${workbenchNeeds} waiting for you` : "Workbench"}
+              aria-label={workbenchNeeds > 0 ? `Workbench, ${workbenchNeeds} waiting for your approval` : "Workbench"}
               aria-pressed={space === "workbench"}
               className="relative"
               disabled={!workspace.selected_workspace_id}
@@ -1248,14 +1258,11 @@ export function AppShell() {
             <ErrorBoundary label="Workbench">
               <WorkbenchSpace
                 board={board}
-                chats={workbenchChats}
+                crewId={crewPick}
                 visible={space === "workbench"}
-                workspaceId={workspace.selected_workspace_id}
-                workspaceName={inWorkspace?.workspace.name ?? ""}
-                worktrees={workspace.worktrees}
-                onError={setError}
                 onOpenChat={openChat}
                 onOpenFile={(path, line, endLine) => void openInCode(path, line, endLine)}
+                onPickCrew={setCrewPick}
               />
             </ErrorBoundary>
           </div>
