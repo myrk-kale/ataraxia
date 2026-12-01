@@ -90,6 +90,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
 import { UsageLimitNotice, useUsageLimitStop, type LimitStop } from "./UsageLimitGuard";
+import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
 import { isSearchKey, isSpaceKey, resolveShortcut } from "./shortcuts";
@@ -1453,6 +1454,7 @@ export function AppShell() {
         onSaved={setWorkspace}
       />
       <UpdatePrompt />
+      <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
       <UsageLimitNotice
         stop={limitStop}
