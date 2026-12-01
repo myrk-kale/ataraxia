@@ -9,7 +9,13 @@ const ITEMS = [
 
 function render(items = ITEMS, paused = false) {
   return renderToStaticMarkup(
-    <QueuedMessages queue={{ items, paused }} onRemove={() => {}} onSendNow={() => {}} onSetPaused={() => {}} />,
+    <QueuedMessages
+      queue={{ items, paused }}
+      onMove={() => {}}
+      onRemove={() => {}}
+      onSendNow={() => {}}
+      onSetPaused={() => {}}
+    />,
   );
 }
 
@@ -43,6 +49,7 @@ describe("QueuedMessages", () => {
     const html = renderToStaticMarkup(
       <QueuedMessages
         queue={{ items: ITEMS, paused: true, reason: "The deploy needs a token." }}
+        onMove={() => {}}
         onRemove={() => {}}
         onSendNow={() => {}}
         onSetPaused={() => {}}
@@ -56,6 +63,7 @@ describe("QueuedMessages", () => {
     const html = renderToStaticMarkup(
       <QueuedMessages
         queue={{ items: [{ id: "pending:1", text: "just sent", images: [], pending: true }], paused: false }}
+        onMove={() => {}}
         onRemove={() => {}}
         onSendNow={() => {}}
         onSetPaused={() => {}}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_MCP_FORM, formatPairs, markSummary, mcpConfigFromForm, mcpFormFromConfig, parsePairs } from "./resources";
+import { EMPTY_MCP_FORM, filterResources, formatPairs, markSummary, mcpConfigFromForm, mcpFormFromConfig, parsePairs } from "./resources";
 
 describe("MCP server forms", () => {
   it("builds a command server with arguments and environment, leaving out what is empty", () => {
@@ -43,5 +43,29 @@ describe("what a mark says", () => {
     expect(markSummary({ state: "inherit", effective: false, inherited: false, inheritedFrom: "workspace" })).toBe("Off (workspace says so)");
     expect(markSummary({ ...base, state: "on" })).toBe("On here");
     expect(markSummary({ ...base, state: "off", effective: false })).toBe("Off here");
+  });
+});
+
+describe("searching skills and servers", () => {
+  const items = [
+    { id: "code-review", description: "Reviews the diff of a branch" },
+    { id: "deploy", description: "Ships the Release to production" },
+    { id: "Notion", description: "https://mcp.notion.com/mcp" },
+  ];
+
+  it("keeps everything for an empty or blank query", () => {
+    expect(filterResources(items, "")).toEqual(items);
+    expect(filterResources(items, "   ")).toEqual(items);
+  });
+
+  it("matches the name or the description, in any case", () => {
+    expect(filterResources(items, "REVIEW").map((item) => item.id)).toEqual(["code-review"]);
+    expect(filterResources(items, "release").map((item) => item.id)).toEqual(["deploy"]);
+    expect(filterResources(items, "notion").map((item) => item.id)).toEqual(["Notion"]);
+  });
+
+  it("needs every word of the query, wherever each one is", () => {
+    expect(filterResources(items, "branch review").map((item) => item.id)).toEqual(["code-review"]);
+    expect(filterResources(items, "branch production")).toEqual([]);
   });
 });
