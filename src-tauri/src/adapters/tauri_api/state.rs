@@ -76,6 +76,11 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     }
     if let Some(api) = &api {
         host = host.with_api(Arc::clone(api) as Arc<dyn ApiGateway>);
+        // The remote MCP servers the app signs in to are reached through it, so the agents hold
+        // no token that can expire.
+        let proxy = Arc::new(crate::adapters::agents::McpProxy::new(data_dir.clone()));
+        api.set_remote_mcp(Arc::clone(&proxy) as Arc<dyn crate::ports::RemoteMcp>);
+        host = host.with_mcp_proxy(proxy);
     }
     let agents = Arc::new(
         host.with_insights(sqlite.clone())

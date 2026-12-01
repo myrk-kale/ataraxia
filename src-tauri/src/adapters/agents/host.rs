@@ -109,6 +109,8 @@ struct Inner {
     guide: Mutex<Option<PathBuf>>,
     /// Issues the local API tokens that agent processes start with.
     api: Mutex<Option<Arc<dyn ApiGateway>>>,
+    /// Reaches the remote MCP servers Ataraxia signs in to, for the chats that run (see `mcp_proxy`).
+    mcp_proxy: std::sync::OnceLock<Arc<super::mcp_proxy::McpProxy>>,
     /// Reviews permission requests for the harnesses that cannot (set once the engine exists).
     reviewer: std::sync::OnceLock<Arc<dyn crate::ports::PermissionReviewer>>,
     /// What is put in front of a chat's message: the news of the workbench it is on.
@@ -138,6 +140,7 @@ impl AgentHost {
                 handoffs: Mutex::new(HashMap::new()),
                 guide: Mutex::new(None),
                 api: Mutex::new(None),
+                mcp_proxy: std::sync::OnceLock::new(),
                 reviewer: std::sync::OnceLock::new(),
                 preface: std::sync::OnceLock::new(),
                 usage: Mutex::new(HashMap::new()),
@@ -155,6 +158,13 @@ impl AgentHost {
     /// Gives every agent process a token for the local API, revoked when the process goes.
     pub fn with_api(self, api: Arc<dyn ApiGateway>) -> Self {
         *self.inner.api.lock() = Some(api);
+        self
+    }
+
+    /// Puts the remote MCP servers Ataraxia signs in to behind the app: an agent is given a local
+    /// address, and the sign-in is presented as it stands at each call (needs the local API).
+    pub fn with_mcp_proxy(self, proxy: Arc<super::mcp_proxy::McpProxy>) -> Self {
+        let _ = self.inner.mcp_proxy.set(proxy);
         self
     }
 
@@ -704,6 +714,11 @@ impl Inner {
                             && split_command(&message.text).is_some_and(|(command, _)| command == "compact")
                 ));
                 if compacted {
+                    // The harness now holds a summary, not the message that told it about Ataraxia
+                    // (the guide, the MCP tools, the skills, AGENTS.md): the next message says it
+                    // again, so the agent keeps using what it was given.
+                    live.introduced = false;
+                    live.config_introduced = false;
                     let text = "Conversation compacted.";
                     append_text(&mut live.transcript, ChatRole::System, turn_id, text);
                     self.sink.emit_agent(AgentEvent::Delta {
@@ -1777,11 +1792,14 @@ impl AgentRuntime for AgentHost {
         let agent_config = match config_root.as_deref() {
             Some(root) => {
                 // What the user switched off, and the skills and servers of the chat's workspace.
-                let policy = super::resources::ResourceManager::new(
+                let mut policy = super::resources::ResourceManager::new(
                     Arc::clone(&self.inner.store),
                     root.to_path_buf(),
                 )
                 .policy_for(session.workspace_id, session.repository_id);
+                // The proxy needs the chat's API token to be reached by.
+                policy.proxy_oauth =
+                    self.inner.mcp_proxy.get().is_some() && self.inner.api.lock().is_some();
                 AgentConfiguration::load_with(
                     &worktree.path,
                     session.id,
@@ -1833,6 +1851,11 @@ impl AgentRuntime for AgentHost {
             .as_ref()
             .map(|gateway| gateway.issue(session_id, !session.kind.read_only()));
         let api_token = api.as_ref().map(|access| access.token.clone());
+        // The remote servers Ataraxia signs in to are reached through the app, so a token that
+        // runs out, or a sign-in made later, needs no restart of the agent.
+        if let (Some(access), Some(proxy)) = (&api, self.inner.mcp_proxy.get()) {
+            agent_config.route_through_proxy(session_id, access, proxy);
+        }
         // The app's own MCP server uses the same token as the chat's local API.
         if let Some(access) = &api
             && let Err(error) = agent_config.attach_ataraxia_server(access)
@@ -2800,11 +2823,22 @@ mod tests {
                 let mut sessions = h.host.inner.sessions.lock();
                 let live = sessions.get_mut(&h.session.id).unwrap();
                 live.active_turn = Some(turn);
+                live.introduced = true;
+                live.config_introduced = true;
                 append_user_message(&mut live.transcript, turn, prompt, Vec::new());
             }
             h.host
                 .inner
                 .handle_event(h.session.id, BackendEvent::TurnDone { turn_id: turn, ok });
+            // A compaction leaves the agent with a summary: it is told about Ataraxia again.
+            {
+                let sessions = h.host.inner.sessions.lock();
+                let live = sessions.get(&h.session.id).unwrap();
+                assert_eq!(
+                    (live.introduced, live.config_introduced),
+                    (!expected, !expected)
+                );
+            }
             let items = h
                 .store
                 .list_chat_items(h.session.id)

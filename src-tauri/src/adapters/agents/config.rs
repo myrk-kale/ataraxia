@@ -32,6 +32,10 @@ pub struct ResourcePolicy {
     pub workspace_dir: Option<PathBuf>,
     pub disabled_skills: std::collections::HashSet<String>,
     pub disabled_mcps: std::collections::HashSet<String>,
+    /// The remote servers Ataraxia signs in to are reached through the app (see `mcp_proxy`), so
+    /// their access token is not written into the chat's config: the caller points them at the
+    /// proxy with [`AgentConfiguration::route_through_proxy`].
+    pub proxy_oauth: bool,
 }
 
 /// The folder of the user's Ataraxia configuration (`~/.config/ataraxia` or under `XDG_CONFIG_HOME`).
@@ -122,6 +126,19 @@ pub struct AgentConfiguration {
     pub skill_roots: Vec<PathBuf>,
 }
 
+/// A server name as one segment of a URL path.
+fn path_segment(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 /// The name of the MCP server Ataraxia adds to every chat: its tools reach the app itself.
 pub const ATARAXIA_MCP: &str = "ataraxia";
 
@@ -141,6 +158,31 @@ impl AgentConfiguration {
             write_mcp_config(path, &self.mcp_servers)?;
         }
         Ok(())
+    }
+
+    /// Points the remote servers Ataraxia signs in to at the app's own proxy, with the chat's token:
+    /// the agent holds an address and a token that do not expire, and the app presents the
+    /// server's sign-in as it stands at each call. Returns the names it routed. Call it before
+    /// [`Self::attach_ataraxia_server`], which writes the file.
+    pub fn route_through_proxy(
+        &mut self,
+        session_id: SessionId,
+        access: &crate::ports::ApiAccess,
+        proxy: &super::mcp_proxy::McpProxy,
+    ) -> Vec<String> {
+        proxy.forget(session_id);
+        let mut routed = Vec::new();
+        for (name, server) in self.mcp_servers.iter_mut() {
+            if !proxy.register(session_id, name, server) {
+                continue;
+            }
+            *server = json!({
+                "url": format!("{}/mcp-proxy/{}", access.url, path_segment(name)),
+                "headers": { "Authorization": format!("Bearer {}", access.token) }
+            });
+            routed.push(name.clone());
+        }
+        routed
     }
 
     pub fn load(
@@ -259,7 +301,9 @@ impl AgentConfiguration {
         });
         if let (Some(root), Some(path)) = (data_dir, &mcp_config_path) {
             for server in servers.values_mut() {
-                super::mcp_oauth::apply(root, server);
+                if !(policy.proxy_oauth && super::mcp_proxy::McpProxy::handles(server)) {
+                    super::mcp_oauth::apply(root, server);
+                }
             }
             write_mcp_config(path, &servers)?;
         }
