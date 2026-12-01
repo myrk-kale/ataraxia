@@ -104,6 +104,8 @@ const removed = new Set<string>();
 export function removeFile(path: string) {
   removed.add(path);
 }
+// What is pending in the working tree against HEAD is the whole review; any other comparison shows a part of it.
+let pendingCompare = false;
 // `?review=none` previews a chat with no checkpoint: nothing is compared until one is picked.
 const noReview = new URLSearchParams(globalThis.location?.search ?? "").get("review") === "none";
 
@@ -287,8 +289,8 @@ export function handleInsights(cmd: string, args: Record<string, unknown> | unde
       if (noReview && !args?.checkpointId) {
         return ok({ checkpoints: [], checkpoint: null, priority: null, marks: [], comments: [], artifacts: [] });
       }
-      const target = args?.checkpointId === "cp1" ? earlier : args?.checkpointId === "cp-compare" ? { ...checkpoint, id: "cp-compare", seq: 3, source: "compare", base_label: "main (merge base)", head_label: "feature/x", head_live: false } : checkpoint;
-      return ok({ checkpoints: target.id === "cp-compare" ? [earlier, checkpoint, target] : [earlier, checkpoint], checkpoint: target, priority: target === checkpoint ? priority : { files: fileScores.slice(2, 4), components: priority.components.slice(1, 3) }, marks: [{ checkpoint_id: "cp2", path: "src/studio/documents/service.py", state: "approved", updated_at: now }], comments: [{ id: "c1", checkpoint_id: "cp2", path: "src/studio/auth/tokens.py", line: 9, side: "head", text: "Should the hash be salted per user?", created_at: now }], artifacts: artifactList().filter((a) => a.checkpoint_id === target.id) });
+      const target = args?.checkpointId === "cp1" ? earlier : args?.checkpointId === "cp-compare" ? { ...checkpoint, id: "cp-compare", seq: 3, source: "compare", base_label: pendingCompare ? "HEAD" : "main (merge base)", head_label: pendingCompare ? "working tree" : "feature/x", head_live: pendingCompare } : checkpoint;
+      return ok({ checkpoints: target.id === "cp-compare" ? [earlier, checkpoint, target] : [earlier, checkpoint], checkpoint: target, priority: target === checkpoint || (target.id === "cp-compare" && pendingCompare) ? priority : { ...priority, files: fileScores.slice(2, 4), components: priority.components.slice(1, 3) }, marks: [{ checkpoint_id: "cp2", path: "src/studio/documents/service.py", state: "approved", updated_at: now }], comments: [{ id: "c1", checkpoint_id: "cp2", path: "src/studio/auth/tokens.py", line: 9, side: "head", text: "Should the hash be salted per user?", created_at: now }], artifacts: artifactList().filter((a) => a.checkpoint_id === target.id) });
     }
     case "code_refresh_checkpoint": return ok(checkpoint);
     case "code_refs": return ok({
@@ -304,7 +306,7 @@ export function handleInsights(cmd: string, args: Record<string, unknown> | unde
         { rev: "b3c4d5e6bbbb", short: "b3c4d5e", subject: "Fix retry backoff", date: now },
       ],
     });
-    case "code_compare": return ok({ ...checkpoint, id: "cp-compare", seq: 3, source: "compare", base_label: args?.mergeBase ? `${String(args?.base)} (merge base)` : args?.base, head_label: args?.head ?? "working tree", head_live: args?.head === null, turn_id: null });
+    case "code_compare": pendingCompare = !args?.mergeBase && args?.base === "HEAD"; return ok({ ...checkpoint, id: "cp-compare", seq: 3, source: "compare", base_label: args?.mergeBase ? `${String(args?.base)} (merge base)` : args?.base, head_label: args?.head ?? "working tree", head_live: args?.head === null, turn_id: null });
     case "code_set_review_mark": return ok({ checkpoint_id: args?.checkpointId, path: args?.path, state: args?.reviewState, updated_at: now });
     case "code_add_comment": return ok({ id: crypto.randomUUID(), checkpoint_id: args?.checkpointId, path: args?.path, line: args?.line ?? null, side: args?.side, text: args?.text, created_at: now });
     case "checkpoints_list": return ok([earlier, checkpoint]);
