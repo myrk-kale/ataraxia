@@ -2394,6 +2394,41 @@ fn queued_messages_can_be_removed_and_empty_ones_are_refused() {
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
+#[test]
+fn a_queued_message_can_be_moved_to_go_out_earlier_or_later() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    w.host.prompt(&w.session.id, "first").unwrap();
+    next_request(&w, None);
+    for text in ["a", "b", "c"] {
+        w.engine.enqueue(w.session.id, text, Vec::new()).unwrap();
+    }
+    let id = |at: usize| w.engine.queue(w.session.id).items[at].id.clone();
+
+    let c = id(2);
+    w.engine.queue_move(w.session.id, &c, 0);
+    assert_eq!(queued_texts(&w), ["c", "a", "b"]);
+    let c = id(0);
+    w.engine.queue_move(w.session.id, &c, 99);
+    assert_eq!(queued_texts(&w), ["a", "b", "c"]);
+
+    let announced = |w: &World| {
+        w.events
+            .0
+            .lock()
+            .iter()
+            .filter(|event| matches!(event, InsightEvent::Queue { .. }))
+            .count()
+    };
+    let before = announced(&w);
+    let a = id(0);
+    w.engine.queue_move(w.session.id, &a, 0);
+    w.engine.queue_move(w.session.id, "gone", 1);
+    assert_eq!(queued_texts(&w), ["a", "b", "c"]);
+    assert_eq!(announced(&w), before);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
 // ---------------------------------------------------------------- deleting a chat
 
 #[test]

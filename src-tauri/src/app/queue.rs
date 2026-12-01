@@ -167,6 +167,30 @@ impl Engine {
         view
     }
 
+    /// Moves a queued message to `to` (0 is the next to go out). A message asked for by name is
+    /// first and stays first; a message that is gone, or already where it is asked to be, changes
+    /// nothing.
+    pub fn queue_move(&self, session_id: SessionId, id: &str, to: usize) -> MessageQueue {
+        let view = {
+            let mut queues = self.queues.lock();
+            let Some(state) = queues.get_mut(&session_id) else {
+                return MessageQueue::default();
+            };
+            let locked = usize::from(state.force);
+            let from = state.items.iter().position(|item| item.id == id);
+            let to = to.clamp(locked, state.items.len().saturating_sub(1));
+            let Some(from) = from.filter(|from| *from >= locked && *from != to) else {
+                return state.view();
+            };
+            if let Some(item) = state.items.remove(from) {
+                state.items.insert(to, item);
+            }
+            state.view()
+        };
+        self.emit_queue(session_id, view.clone());
+        view
+    }
+
     pub fn redirect_permission(
         &self,
         session_id: SessionId,

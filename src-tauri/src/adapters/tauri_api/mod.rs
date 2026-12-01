@@ -671,6 +671,17 @@ pub fn agent_queue_remove(
     Ok(state.engine.queue_remove(session_id, &id))
 }
 
+/// Moves a queued message to another place in the line; 0 is the next one to go out.
+#[tauri::command]
+pub fn agent_queue_move(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+    id: String,
+    to: usize,
+) -> std::result::Result<MessageQueue, String> {
+    Ok(state.engine.queue_move(session_id, &id, to))
+}
+
 /// Holds the chat's queue so it does not go on by itself, or lets it go on again.
 #[tauri::command(async)]
 pub fn agent_queue_set_paused(
