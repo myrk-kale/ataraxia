@@ -26,6 +26,8 @@ are the section of this file for its version.
 - Usage-limit handoffs are saved internally and supplied to the next prompt, without a copy dialog or
   a model call. Overlapping five-hour and weekly crossings share the stop, including late cancel acknowledgements.
 - A scheduled run and opening its chat cannot launch two agent processes for the same conversation.
+- The Changed sidebar labels a saved agent turn when git status is clean, so refreshing it no longer
+  makes committed files look like pending changes (issue #84).
 - Homebrew checksum rendering fails before producing output when a checksum is missing or invalid.
 - A remote MCP server you signed in to (Notion, Metabase, Figma and the like) no longer asks you to sign
   in again in the middle of a chat. The agent used to be handed the access token when its process started,
