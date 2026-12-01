@@ -41,4 +41,4 @@ pub use schedule::{SCHEDULED_PREFIX, Schedule};
 pub use session::{ChatSession, SessionKind, SessionStatus};
 pub use task::{Task, TaskPatch, TaskStatus};
 pub use usage::{ProviderUsage, UsageWindow, UsageWindowKind};
-pub use workbench::{Anchor, EntryKind, EntryState, WorkbenchEntry, WorkbenchMember};
+pub use workbench::{Anchor, Crew, EntryKind, EntryState, Role, WorkbenchEntry, WorkbenchMember};

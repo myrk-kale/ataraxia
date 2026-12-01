@@ -70,6 +70,10 @@ import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
 import { ProfileMark } from "./ProfileMark";
 import { ProfileSelect } from "./ProfileSelect";
+import { multitaskStart, multitaskStop } from "../lib/workbench";
+import { MultitaskBar } from "../workbench/MultitaskBar";
+import { parseMultitask } from "../workbench/multitaskCommand";
+import { useMultitask } from "../workbench/useMultitask";
 import { QueuedMessages } from "./QueuedMessages";
 import { ScheduledTasks } from "./ScheduledTasks";
 import { SessionSettings } from "./SessionSettings";
@@ -134,6 +138,7 @@ export function ChatPanel({
   ownRoot = null,
   onOpenFile,
   onOpenDecisions,
+  onOpenWorkbench,
   jumpTo,
   browserPreview,
 }: {
@@ -153,6 +158,8 @@ export function ChatPanel({
   /** Opens a file the chat named in the editor. Without it, files named in messages are plain text. */
   onOpenFile?: (cite: FileCite) => void;
   onOpenDecisions?: () => void;
+  /** Goes to the workbench, where a multitask run is followed. */
+  onOpenWorkbench?: () => void;
   jumpTo?: ConversationJump;
   browserPreview?: ReactNode;
 }) {
@@ -202,6 +209,8 @@ export function ChatPanel({
   const preparingSend = useRef(false);
   const [queue, setQueue] = useMessageQueue(sessionId);
   const schedules = useSchedules(sessionId);
+  // Whether this chat is the manager of a multitask run, or a worker of one.
+  const multitask = useMultitask(sessionId);
   // What was sent to the queue and is not in the app's list yet.
   const [queuedHere, setQueuedHere] = useState<QueuedLocally[]>([]);
   const shownQueue = useMemo(() => withLocal(queue, queuedHere), [queue, queuedHere]);
@@ -550,7 +559,7 @@ export function ChatPanel({
     const input = draftRef.current;
     let text = input.trim();
     const sending = activeSubagent ? [] : attachments;
-    const commandName = /^\/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=$|\s)/.exec(text)?.[1];
+    let commandName = /^\/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=$|\s)/.exec(text)?.[1];
     if (commandName && activeSubagent !== null) {
       setAttachNotice("Slash commands are available only in the main chat.");
       return;
@@ -569,6 +578,7 @@ export function ChatPanel({
           `/compact${provider?.capabilities.compact_instructions ? " [instructions]" : ""} — compact this conversation (${provider?.capabilities.compact ? "available" : "unavailable"})`,
           `/stop — stop the current run (${busy ? "available" : "no run active"})`,
           "/pet — show or hide the pet (available)",
+          `/multitask [request | off] — hand a big change to agents that work in parallel (${onOpenWorkbench ? "available" : "unavailable here"})`,
         ].join("\n"),
       );
       return;
@@ -581,6 +591,41 @@ export function ChatPanel({
       setDraft("");
       setAttachNotice(togglePet() === "off" ? "The pet is tucked away. Type /pet to bring it back." : "The pet is back.");
       return;
+    }
+    const multitaskCommand = commandName === "multitask" ? parseMultitask(text) : null;
+    if (multitaskCommand?.kind === "off") {
+      setDraft("");
+      if (!multitask.state) {
+        setAttachNotice("Multitask is not on in this chat.");
+        return;
+      }
+      try {
+        await multitaskStop(sessionId);
+        multitask.set(null);
+        setAttachNotice("Multitask ended. What the agents said stays on the workbench.");
+      } catch (err) {
+        setAttachNotice(errorText(err));
+      }
+      return;
+    }
+    if (multitaskCommand?.kind === "start") {
+      // The command alone starts a run; what follows it is the request, which goes to the agent like
+      // any other message.
+      try {
+        multitask.set(await multitaskStart(sessionId, multitaskCommand.request || null));
+      } catch (err) {
+        setAttachNotice(errorText(err));
+        return;
+      }
+      if (!multitaskCommand.request) {
+        setDraft("");
+        setAttachNotice(
+          "Multitask is on. Say what you want done: this chat splits it among agents that work in parallel, each in a worktree of its own. Follow them on the Workbench (Ctrl/⌘ Shift E).",
+        );
+        return;
+      }
+      text = multitaskCommand.request;
+      commandName = undefined;
     }
     if (commandName === "workspace") {
       if (text !== "/workspace") {
@@ -1303,6 +1348,18 @@ export function ChatPanel({
       >
         {activeSubagent ? null : (
           <>
+            <MultitaskBar
+              state={multitask.state}
+              onOpenWorkbench={onOpenWorkbench}
+              onStop={() => {
+                void multitaskStop(sessionId)
+                  .then(() => {
+                    multitask.set(null);
+                    setAttachNotice("Multitask ended. What the agents said stays on the workbench.");
+                  })
+                  .catch((err: unknown) => setAttachNotice(errorText(err)));
+              }}
+            />
             <ScheduledTasks
               schedules={schedules}
               onCancel={(id) => {

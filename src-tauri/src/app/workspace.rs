@@ -1238,7 +1238,7 @@ impl<'a> WorkspaceService<'a> {
         self.bootstrap()
     }
 
-    fn sync_worktrees(
+    pub(crate) fn sync_worktrees(
         &self,
         repository_id: RepositoryId,
         repo_root: &Path,
