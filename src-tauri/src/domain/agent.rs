@@ -57,6 +57,7 @@ pub enum ProviderKind {
     Claude,
     Codex,
     Cursor,
+    Antigravity,
 }
 
 impl ProviderKind {
@@ -77,6 +78,7 @@ impl ProviderKind {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -87,6 +89,7 @@ impl ProviderKind {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
             "cursor" => Some(Self::Cursor),
+            "antigravity" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -290,12 +293,13 @@ pub struct ProviderDescriptor {
 mod tests {
     use super::*;
 
-    const ALL: [ProviderKind; 5] = [
+    const ALL: [ProviderKind; 6] = [
         ProviderKind::Fake,
         ProviderKind::OpenCode,
         ProviderKind::Claude,
         ProviderKind::Codex,
         ProviderKind::Cursor,
+        ProviderKind::Antigravity,
     ];
 
     #[test]

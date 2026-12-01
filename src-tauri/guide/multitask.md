@@ -3,7 +3,7 @@
 The developer types `/multitask` in a chat to hand a big change, or several, to a team of agents that
 work at the same time. There are two roles. You know yours by the message that starts with
 `[Multitask]` and by the `workbench_*` tools, which are real tools of the `ataraxia` MCP server
-(nothing to call with curl). The same holds for every agent (Claude, Codex, OpenCode, Cursor).
+(nothing to call with curl). The same holds for every agent (Claude, Codex, OpenCode, Cursor, Antigravity).
 
 The developer follows the team on the workbench, which reads like a chat: everything the agents post
 to each other, in order. It is read-only. They talk only to the manager.

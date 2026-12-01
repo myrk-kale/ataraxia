@@ -4,7 +4,7 @@ Ataraxia has a task list that belongs to the developer. They jot a task down wit
 add notes and mark it ready for development. Every task has a number that never changes and is never
 reused. The developer names it in the chat as `#12`, `task 12` or just `12` after the word task.
 
-This is the same for every agent (Claude, Codex, OpenCode). Read `api.md` first for the environment
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Read `api.md` first for the environment
 variables and how to call the API.
 
 ## When to read a task
