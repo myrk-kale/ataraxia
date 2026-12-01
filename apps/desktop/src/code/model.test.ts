@@ -128,6 +128,9 @@ describe("diff target and unit queue", () => {
     expect(shownLabel(cp({ source: "turn" }), null, "feature/x")).toBe("Last agent turn");
     expect(shownLabel(cp({ source: "manual" }), null, "feature/x")).toBe("Edits since the last check");
     expect(shownLabel(null, null, null)).toBe("Pending since the last commit");
+    // A turn kept after its changes were committed says the tree is clean, so it is not read as pending.
+    expect(shownLabel(cp({ source: "turn" }), null, "feature/x", true)).toBe("Last agent turn \u00b7 tree is clean");
+    expect(shownLabel(cp({ source: "turn" }), "main", "feature/x", true)).toBe("feature/x against main");
     // A comparison that is no longer chosen is never presented as something else.
     expect(shownLabel(cp({ source: "compare" }), null, "feature/x")).toBe("Pending since the last commit");
   });

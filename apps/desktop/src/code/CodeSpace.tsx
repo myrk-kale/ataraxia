@@ -204,6 +204,8 @@ export function CodeSpace({
   const [lspServer, setLspServer] = useState<string | null>(null);
   const [lspFound, setLspFound] = useState<Record<string, Diagnostic[]>>({});
   const [compareProblem, setCompareProblem] = useState<string | null>(null);
+  // The working tree has nothing pending (git said so), so a turn on screen is a saved snapshot.
+  const [treeClean, setTreeClean] = useState(false);
   const [activeUnit, setActiveUnit] = useState<string | null>(null);
   // The review triage: a subagent orders the queue and leaves out what needs no person's eyes.
   // When it began, while it runs: the bar says how long it has been going.
@@ -286,6 +288,7 @@ export function CodeSpace({
     async (quiet = false) => {
       if (searchCheckpointId) {
         setCompareProblem(null);
+        setTreeClean(false);
         await loadReview(searchCheckpointId, quiet);
         return;
       }
@@ -293,11 +296,21 @@ export function CodeSpace({
         try {
           const pending = await codeCompare(sessionId, "HEAD", null, false, repositoryId);
           setCompareProblem(null);
+          setTreeClean(false);
           await loadReview(pending.id, quiet);
           return;
-        } catch {
-          // Clean tree, unborn HEAD or git busy: fall back to the agent's last turn below.
+        } catch (err) {
+          // Clean tree, unborn HEAD or git busy: fall back to the agent's last turn below. Only
+          // "no differences" says the tree is clean; a busy git says nothing about it.
+          if (errorCode(err) === "invalid") {
+            setTreeClean(true);
+          } else if (!quiet) {
+            setTreeClean(false);
+          }
         }
+      }
+      if (reference) {
+        setTreeClean(false);
       }
       if (reference && sessionId) {
         try {
@@ -1270,10 +1283,18 @@ export function CodeSpace({
               hint={
                 reference
                   ? "The current branch against the reference picked in Compare with, from where they split"
-                  : "What is pending since the last commit. With nothing pending, what the agent changed last."
+                  : treeClean
+                    ? "The working tree has nothing pending: git status is clean, so these are the files of the agent's last turn, a saved snapshot, not what is pending now."
+                    : "What is pending since the last commit. With nothing pending, what the agent changed last."
               }
-              refreshHint={reference ? "Compare again with the working tree as it is now" : "Record the working tree as a new checkpoint"}
-              text={shownLabel(checkpoint, reference, worktree?.branch ?? null)}
+              refreshHint={
+                reference
+                  ? "Compare again with the working tree as it is now"
+                  : treeClean
+                    ? "Read git again. The working tree is clean, so the agent's last turn stays on screen"
+                    : "Record the working tree as a new checkpoint"
+              }
+              text={shownLabel(checkpoint, reference, worktree?.branch ?? null, treeClean)}
               onRefresh={() => void refreshCheckpoint()}
             />
           ) : null}
