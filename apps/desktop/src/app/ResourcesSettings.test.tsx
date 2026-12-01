@@ -71,3 +71,60 @@ it("signs in to a remote MCP from Settings and shows the shared authorization", 
     else Reflect.deleteProperty(Element.prototype, "getAnimations");
   }
 });
+
+it("filters the skills while typing and says so when none match", async () => {
+  const skill = (id: string, description: string) => ({
+    id,
+    kind: "skill" as const,
+    description,
+    definedIn: "global" as const,
+    state: "on" as const,
+    effective: true,
+    inherited: true,
+    inheritedFrom: null,
+  });
+  const list: ResourceList = {
+    skills: [skill("code-review", "Reviews a branch"), skill("deploy", "Ships to production")],
+    mcps: [],
+    problems: [],
+  };
+  invoke.mockReset();
+  invoke.mockImplementation((command: string) => {
+    if (command === "resources_list") return Promise.resolve(list);
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  const animations = Object.getOwnPropertyDescriptor(Element.prototype, "getAnimations");
+  Object.defineProperty(Element.prototype, "getAnimations", { configurable: true, value: () => [] });
+  const names = () => [...host.querySelectorAll("li .font-mono")].map((node) => node.textContent);
+  const type = (value: string) => {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Search skills"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  try {
+    await act(async () => root.render(<ResourcesSettings workspace={null} repository={null} />));
+    expect(names()).toEqual(["code-review", "deploy"]);
+    type("prod");
+    expect(names()).toEqual(["deploy"]);
+    type("nothing like it");
+    expect(names()).toEqual([]);
+    expect(host.textContent).toContain("No skills match “nothing like it”.");
+    act(() => host.querySelector<HTMLButtonElement>("p button")!.click());
+    expect(names()).toEqual(["code-review", "deploy"]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    if (animations) Object.defineProperty(Element.prototype, "getAnimations", animations);
+    else delete (Element.prototype as { getAnimations?: unknown }).getAnimations;
+  }
+});

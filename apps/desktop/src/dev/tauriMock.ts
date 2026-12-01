@@ -797,6 +797,17 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
       announceQueue(sessionId);
       return queueOf(sessionId);
     }
+    case "agent_queue_move": {
+      const sessionId = (args?.sessionId as string) ?? "s1";
+      const queue = stateOf(sessionId);
+      const from = queue.items.findIndex((item) => item.id === args?.id);
+      if (from >= 0) {
+        const [item] = queue.items.splice(from, 1);
+        queue.items.splice(Math.min(Number(args?.to), queue.items.length), 0, item);
+        announceQueue(sessionId);
+      }
+      return queueOf(sessionId);
+    }
     case "agent_queue_set_paused": {
       const sessionId = (args?.sessionId as string) ?? "s1";
       const queue = stateOf(sessionId);
