@@ -6,6 +6,16 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Antigravity (Google's Gemini coding agent) is a fifth agent behind the chat. It runs as `agy acp` over the
+  same Agent Client Protocol engine OpenCode and Cursor use, so it has streaming, tool cards, permission
+  prompts, cancel, images, queued messages, the context meter and the MCP servers and skills Ataraxia hands
+  to every agent. The model, the thinking level and the mode (default, accept-edits, auto, plan) are the ones
+  `agy` offers, and a read-only chat runs in its plan mode. It signs in the way `agy` does (`agy acp --login`),
+  and Ataraxia keeps no credential of its own. Settings > Agent profiles accepts profiles for it, and
+  `ATARAXIA_ANTIGRAVITY_BIN` points at a CLI that is not on the `PATH`.
+
 ## [0.29.1] - 2026-12-01
 
 ### Fixed

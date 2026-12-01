@@ -1,5 +1,6 @@
 //! Agent provider adapters (host, backends, registry).
 
+pub mod antigravity;
 pub mod attachments;
 pub mod autoreview;
 pub mod backend;
@@ -22,6 +23,7 @@ pub mod resources;
 pub mod rpc;
 pub mod subagent_tail;
 
+pub use antigravity::AntigravityBackend;
 pub use claude::ClaudeBackend;
 pub use codex::CodexBackend;
 pub use cursor::CursorBackend;
