@@ -11,6 +11,7 @@ import { PetSettings } from "../pet/PetSettings";
 import { AutocompletePanel } from "./AutocompleteSettings";
 import { VoicePanel } from "./VoiceSettings";
 import { WakePanel } from "./WakeSettings";
+import { UsageLimitPanel } from "./UsageLimitSettings";
 import { ResourcesSettings } from "./ResourcesSettings";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import type { WorkspaceName } from "../memory/MemoryEditor";
@@ -26,6 +27,7 @@ const TABS = [
   { id: "voice", label: "Voice" },
   { id: "sound", label: "Sound" },
   { id: "power", label: "Power" },
+  { id: "usage", label: "Usage limit" },
   { id: "privacy", label: "Privacy" },
 ] as const;
 
@@ -186,6 +188,8 @@ export function SettingsDialog({
             ) : null}
 
             {tab === "power" ? <WakePanel /> : null}
+
+            {tab === "usage" ? <UsageLimitPanel /> : null}
 
             {tab === "privacy" ? (
               <SettingRow
