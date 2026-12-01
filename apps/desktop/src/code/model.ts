@@ -232,6 +232,7 @@ export function shownLabel(
   checkpoint: Pick<Checkpoint, "source"> | null,
   reference: string | null,
   branch: string | null,
+  treeClean = false,
 ): string {
   if (reference) {
     return `${branch ?? "Working tree"} against ${reference}`;
@@ -239,7 +240,11 @@ export function shownLabel(
   if (!checkpoint || checkpoint.source === "compare") {
     return "Pending since the last commit";
   }
-  return checkpoint.source === "turn" ? "Last agent turn" : "Edits since the last check";
+  if (checkpoint.source === "turn") {
+    // The turn is a saved snapshot: once its changes are committed it no longer says what is pending.
+    return treeClean ? "Last agent turn \u00b7 tree is clean" : "Last agent turn";
+  }
+  return "Edits since the last check";
 }
 
 /**
