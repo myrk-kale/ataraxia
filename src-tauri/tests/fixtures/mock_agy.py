@@ -6,6 +6,7 @@ as `thought_level`, the modes default / accept-edits / auto / plan, `usage_updat
 `end_turn` stop reason. The prompt text selects the scenario:
   state -> says the model, thinking level and mode of the session
   env   -> says whether the process was started with agy's updater switched off
+  mcp   -> says the MCP servers `session/new` carried, as name:type
   other -> short streamed reply
 `--no-plan` leaves the plan mode out. `--signed-out` answers `session/new` with the error agy
 gives without a login.
@@ -15,7 +16,7 @@ import os
 import sys
 
 SESSION = "agy-mock-session"
-STATE = {"model": "gemini-4-hydrogen", "thought_level": "high", "mode": "default"}
+STATE = {"model": "gemini-4-hydrogen", "thought_level": "high", "mode": "default", "mcp": []}
 NO_PLAN = "--no-plan" in sys.argv
 SIGNED_OUT = "--signed-out" in sys.argv
 
@@ -74,6 +75,8 @@ def main():
             if SIGNED_OUT:
                 send({"id": ident, "error": {"code": -32000, "message": "Authentication required"}})
                 continue
+            STATE["mcp"] = ["%s:%s" % (server.get("name"), server.get("type", "stdio"))
+                            for server in params.get("mcpServers", [])]
             send({"id": ident, "result": {"sessionId": SESSION, "configOptions": config_options()}})
         elif method == "session/resume":
             if params.get("sessionId") != SESSION:
@@ -92,6 +95,8 @@ def main():
             if "state" in text:
                 say("model=%s thinking=%s mode=%s" % (
                     STATE["model"], STATE["thought_level"], STATE["mode"]))
+            elif "mcp" in text:
+                say("mcp=%s" % ",".join(STATE["mcp"]))
             elif "env" in text:
                 say("updater_off=%s" % str(os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE") == "true").lower())
             else:
