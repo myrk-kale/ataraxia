@@ -42,8 +42,10 @@ jobs:
           version="${TAG#v}"
           sha() {
             file="ataraxia-${TAG}-$1"
-            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "${file}.sha256" -D checksums --clobber
-            cut -d' ' -f1 "checksums/${file}.sha256"
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "${file}.sha256" -D checksums --clobber || return 1
+            hash=$(cut -d' ' -f1 "checksums/${file}.sha256") || return 1
+            [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || return 1
+            echo "$hash"
           }
           mkdir -p tap/Formula tap/Casks
           packaging/render.sh formula "$version" \

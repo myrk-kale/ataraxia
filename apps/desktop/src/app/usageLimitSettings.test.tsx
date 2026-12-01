@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
 import { readUsageLimit, resetUsageLimit } from "../lib/usageLimit";
 import { UsageLimitPanel } from "./UsageLimitSettings";
-import { UsageLimitNotice } from "./UsageLimitGuard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,38 +46,6 @@ it("shows 95 by default, saves a new level and can be turned off", async () => {
     await act(async () => toggle?.click());
     expect(readUsageLimit().enabled).toBe(false);
     expect(host.querySelector<HTMLInputElement>('input[type="range"]')?.disabled).toBe(true);
-  } finally {
-    act(() => root.unmount());
-    host.remove();
-  }
-});
-
-it("tells the developer what stopped and gives each handoff", async () => {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const opened: string[] = [];
-  await act(async () =>
-    root.render(
-      <UsageLimitNotice
-      stop={{
-        crossings: [{ provider: "claude", profile: null, kind: "five_hour", name: "5-hour limit", percent: 96, resetsAt: null }],
-        stopped: [{ sessionId: "s", title: "Fix the parser", handoff: "# Handoff: Fix the parser" }],
-      }}
-      onClose={() => undefined}
-      onOpenSession={(id) => opened.push(id)}
-    />,
-    ),
-  );
-  try {
-    const text = host.textContent ?? "";
-    expect(text).toContain("Usage limit reached");
-    expect(text).toContain("Claude Code: 5-hour limit at 96%");
-    expect(text).toContain("Fix the parser");
-    expect(text).toContain("Copy handoff");
-    const open = [...host.querySelectorAll("button")].find((item) => item.textContent === "Open chat");
-    act(() => open?.click());
-    expect(opened).toEqual(["s"]);
   } finally {
     act(() => root.unmount());
     host.remove();

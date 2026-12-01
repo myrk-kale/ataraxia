@@ -149,6 +149,9 @@ impl Engine {
 
     /// Starts the clock: from now on what falls due is sent to its chat.
     pub fn start_scheduler(self: &Arc<Self>) {
+        if let Err(error) = self.automations_recover() {
+            eprintln!("ataraxia: automation recovery failed: {error}");
+        }
         let engine: Weak<Engine> = Arc::downgrade(self);
         std::thread::spawn(move || {
             loop {
@@ -158,6 +161,7 @@ impl Engine {
                 };
                 let now = unix_now();
                 engine.schedules_tick(now);
+                engine.automations_tick();
                 engine.rate_limit_tick(now);
             }
         });
