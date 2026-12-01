@@ -146,3 +146,15 @@ export function markSummary(item: Pick<ResourceItem, "state" | "effective" | "in
   }
   return item.state === "on" ? "On here" : "Off here";
 }
+
+/** The items whose name or description holds every word of `query`, in any case; all of them for an empty query. */
+export function filterResources<T extends Pick<ResourceItem, "id" | "description">>(items: readonly T[], query: string): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    return [...items];
+  }
+  return items.filter((item) => {
+    const text = `${item.id} ${item.description}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+}
