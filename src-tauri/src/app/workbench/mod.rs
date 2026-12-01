@@ -13,6 +13,7 @@
 //! digest in front of each message sent to a chat on a run, and every tool answers with what is
 //! new.
 
+mod cleanup;
 mod crew;
 mod talk;
 mod tell;
@@ -38,8 +39,11 @@ use crate::domain::{
 };
 use crate::ports::{PromptPreface, Worktrees};
 
+pub use cleanup::{Cleanup, Fate, WorkerFate};
 pub use crew::MultitaskState;
-pub use view::{CrewDetail, CrewState, CrewSummary, EntryView, MemberView, WorkbenchView};
+pub use view::{
+    CrewDetail, CrewState, CrewSummary, EntryView, MemberView, RosterEntry, WorkbenchView,
+};
 pub use watch::{FileRow, Severity, Toucher};
 
 use watch::Activity;
@@ -624,5 +628,9 @@ impl crate::api::Workbench for Engine {
 
     fn spawn(&self, session_id: SessionId, args: &Value) -> Result<Value> {
         self.workbench_spawn_by(session_id, args)
+    }
+
+    fn finish(&self, session_id: SessionId, _args: &Value) -> Result<Value> {
+        self.workbench_finish_by(session_id)
     }
 }

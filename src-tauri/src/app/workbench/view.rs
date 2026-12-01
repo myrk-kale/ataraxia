@@ -54,6 +54,19 @@ pub struct MemberView {
     pub problem: Option<String>,
 }
 
+/// A chat that is on a run that goes on, for the list of chats to show a worker under its manager.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RosterEntry {
+    pub session_id: SessionId,
+    pub crew_id: CrewId,
+    /// The chat that started the run.
+    pub manager: SessionId,
+    pub role: Role,
+    /// A worker whose last word is `done`.
+    pub reported: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntryView {
@@ -117,6 +130,29 @@ impl Engine {
             workers,
             state,
         }
+    }
+
+    /// Who is on a run that goes on in the workspace. Cheap: it reads the board, not the worktrees.
+    pub fn multitask_roster(&self, workspace_id: WorkspaceId) -> Result<Vec<RosterEntry>> {
+        let mut roster = Vec::new();
+        for crew in self
+            .db
+            .workbench_crews(workspace_id)?
+            .into_iter()
+            .filter(Crew::is_open)
+        {
+            let board = self.board(crew.id)?;
+            for seat in &board.seats {
+                roster.push(RosterEntry {
+                    session_id: seat.session.id,
+                    crew_id: crew.id,
+                    manager: crew.manager,
+                    role: seat.member.role,
+                    reported: !seat.is_manager() && board.reported(seat.session.id),
+                });
+            }
+        }
+        Ok(roster)
     }
 
     pub fn workbench_view(
