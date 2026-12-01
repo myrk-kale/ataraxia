@@ -1461,6 +1461,60 @@ fn a_chat_with_no_checkpoint_shows_no_diff_until_one_is_asked_for() {
 }
 
 #[test]
+fn a_turn_stops_listing_the_files_that_were_put_back_the_way_they_were() {
+    let w = world();
+    w.engine.turn_started(w.session.id);
+    std::fs::write(w.repo.join("README.md"), "# demo\nturn edit\n").unwrap();
+    std::fs::write(w.repo.join("notes.md"), "new file\n").unwrap();
+    w.engine.on_agent_event(&AgentEvent::TurnDone {
+        session_id: w.session.id,
+        turn_id: TurnId::new(),
+        ok: true,
+    });
+    let turn = wait_for("turn checkpoint", || {
+        w.db.latest_checkpoint(w.session.id).unwrap()
+    });
+    assert_eq!(turn.files.len(), 2);
+    wait_for("review queue", || {
+        w.db.list_artifacts(w.session.id, Some(ArtifactKind::ReviewPriority))
+            .unwrap()
+            .into_iter()
+            .next()
+    });
+
+    // One file goes back to what it was: only the other is still a change.
+    std::fs::write(w.repo.join("README.md"), "# demo\nline two\nline three\n").unwrap();
+    let view = w.engine.review(w.session.id, None).unwrap();
+    let shown = view.checkpoint.unwrap();
+    assert_eq!(shown.id, turn.id);
+    let paths: Vec<&str> = shown.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["notes.md"]);
+    let queue = view.priority.unwrap();
+    assert!(queue.files.iter().all(|file| file.path == "notes.md"));
+    assert!(queue.units.iter().all(|unit| unit.path == "notes.md"));
+    assert_eq!(w.engine.repo_changes(w.session.id).unwrap()[0].files, 1);
+
+    // The other is removed: nothing is left to review, and nothing stale stands in for it.
+    std::fs::remove_file(w.repo.join("notes.md")).unwrap();
+    let view = w.engine.review(w.session.id, None).unwrap();
+    assert!(view.checkpoint.is_none() && view.priority.is_none());
+    assert_eq!(w.engine.repo_changes(w.session.id).unwrap()[0].files, 0);
+
+    // Edited again, it is a change again.
+    std::fs::write(w.repo.join("README.md"), "# demo\nagain\n").unwrap();
+    let view = w.engine.review(w.session.id, None).unwrap();
+    let paths: Vec<String> = view
+        .checkpoint
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|file| file.path)
+        .collect();
+    assert_eq!(paths, ["README.md"]);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
 fn a_comparison_is_shown_only_while_it_is_chosen_and_never_stands_in_for_the_agents_turns() {
     let w = world();
     git(&w.repo, &["checkout", "-q", "-b", "feature"]);
