@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-01
+
 ### Added
 
 - Antigravity (Google's Gemini coding agent) is a fifth agent behind the chat. It runs as `agy acp` over the
