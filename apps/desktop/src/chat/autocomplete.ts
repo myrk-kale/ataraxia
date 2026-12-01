@@ -8,11 +8,28 @@ const WAIT_MS = 40;
 type Known = { draft: string; suggestion: AutocompleteSuggestion | null };
 
 /**
+ * Characters that take a place in the field and show nothing, or a box where the font has no glyph:
+ * controls, zero-width marks, private-use code points (macOS writes its arrow keys as U+F700..U+F703)
+ * and the object and replacement marks.
+ */
+const UNSHOWN = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}\u2028\u2029\ufffc\ufffd]/gu;
+
+/** Whether a suggestion is worth showing and accepting: it has something to read and nothing unshown. */
+export function isShowable(text: string): boolean {
+  return text.trim() !== "" && !new RegExp(UNSHOWN.source, "u").test(text);
+}
+
+/** What was typed or pasted without the characters that show as blanks or boxes; line breaks and tabs stay. */
+export function withoutUnshown(text: string): string {
+  return text.replace(UNSHOWN, (mark) => (mark === "\n" || mark === "\t" || mark === "\r" ? mark : ""));
+}
+
+/**
  * The suggestion that still holds once more has been typed: typing what it suggested shortens it
  * instead of making it vanish until the next answer arrives.
  */
 export function advance(known: Known | null, draft: string): AutocompleteSuggestion | null {
-  if (!known?.suggestion) {
+  if (!known?.suggestion || !isShowable(known.suggestion.text)) {
     return null;
   }
   if (draft === known.draft) {

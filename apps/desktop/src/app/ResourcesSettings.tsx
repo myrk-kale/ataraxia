@@ -1,8 +1,10 @@
+import { Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorText } from "../lib/useInsightEvents";
 import {
   EMPTY_MCP_FORM,
   SCOPE_LABEL,
+  filterResources,
   markSummary,
   mcpConfigFromForm,
   mcpFormFromConfig,
@@ -58,6 +60,7 @@ export function ResourcesSettings({
   const [problem, setProblem] = useState<string | null>(null);
   const [form, setForm] = useState<{ kind: ResourceKind; editing: string | null } | null>(null);
   const [deleting, setDeleting] = useState<ResourceItem | null>(null);
+  const [query, setQuery] = useState("");
 
   // A scope that has nothing to point at (no workspace, no repository) falls back to a broader one.
   const available: ResourceScope[] = useMemo(
@@ -97,7 +100,9 @@ export function ResourcesSettings({
     await reload();
   }
 
-  const items = (kind === "skill" ? list?.skills : list?.mcps) ?? [];
+  const all = (kind === "skill" ? list?.skills : list?.mcps) ?? [];
+  const items = filterResources(all, query);
+  const noun = kind === "skill" ? "skills" : "MCP servers";
   const scopeOptions = available.map((id) => ({
     id,
     label: id === "workspace" ? `Workspace: ${workspace?.name ?? ""}` : id === "project" ? `Project: ${repository?.name ?? ""}` : "Global",
@@ -119,7 +124,15 @@ export function ResourcesSettings({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented label="Kind" options={KINDS} value={kind} onChange={setKind} />
+        <Segmented
+          label="Kind"
+          options={KINDS}
+          value={kind}
+          onChange={(next) => {
+            setKind(next);
+            setQuery("");
+          }}
+        />
         <Button variant="quiet" onClick={() => setForm({ kind, editing: null })}>
           {kind === "skill" ? "New skill…" : "Add MCP server…"}
         </Button>
@@ -142,8 +155,29 @@ export function ResourcesSettings({
         </p>
       ) : null}
 
+      {all.length > 0 ? (
+        <label className="flex items-center gap-1.5 rounded-cg-md border border-cg-control bg-cg-panel px-2 py-1.5">
+          <Search aria-hidden="true" className="flex-none text-cg-muted-strong" size={13} />
+          <input
+            aria-label={`Search ${noun}`}
+            className="min-w-0 flex-1 border-0 bg-transparent text-ui text-cg-ink outline-none placeholder:text-cg-muted"
+            placeholder={`Search ${noun}`}
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      ) : null}
+
       {list === null && !problem ? (
         <p className="text-small text-cg-muted-strong">Reading…</p>
+      ) : all.length > 0 && items.length === 0 ? (
+        <p className="rounded-cg-md border border-dashed border-cg-line px-4 py-6 text-center text-small text-cg-muted-strong" role="status">
+          No {noun} match “{query.trim()}”.{" "}
+          <button className="underline hover:text-cg-ink" type="button" onClick={() => setQuery("")}>
+            Clear the search
+          </button>
+        </p>
       ) : items.length === 0 ? (
         <p className="rounded-cg-md border border-dashed border-cg-line px-4 py-6 text-center text-small text-cg-muted-strong">
           {kind === "skill" ? "No skills here yet." : "No MCP servers here yet."} {kind === "skill" ? "New skill…" : "Add MCP server…"} defines one

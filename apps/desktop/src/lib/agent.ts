@@ -448,6 +448,11 @@ export function agentQueueRemove(sessionId: SessionId, id: string) {
   return invoke<MessageQueue>("agent_queue_remove", { sessionId, id });
 }
 
+/** Moves a queued message to another place in the line; 0 is the next one to go out. */
+export function agentQueueMove(sessionId: SessionId, id: string, to: number) {
+  return invoke<MessageQueue>("agent_queue_move", { sessionId, id, to });
+}
+
 /**
  * Holds the queue so it does not go on by itself (after a /compact, say), or lets it go on again.
  * Resuming sends the next message when the agent is free.

@@ -99,6 +99,7 @@ pub fn run() {
             tauri_api::profile_check,
             tauri_api::agent_enqueue,
             tauri_api::agent_queue_remove,
+            tauri_api::agent_queue_move,
             tauri_api::agent_queue_set_paused,
             tauri_api::schedule_list,
             tauri_api::schedule_cancel,
