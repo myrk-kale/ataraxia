@@ -6,6 +6,12 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Changing the repository in the selector while a chat made with + is still empty now moves that chat to the
+  repository you picked. Before, only the view changed: the chat stayed in the repository it was made in, so
+  opening another chat and coming back put the first repository in focus again and the agent kept working there.
+
 ## [0.29.0] - 2026-12-01
 
 ### Added
