@@ -13,6 +13,7 @@ import { VoicePanel } from "./VoiceSettings";
 import { WakePanel } from "./WakeSettings";
 import { UsageLimitPanel } from "./UsageLimitSettings";
 import { ResourcesSettings } from "./ResourcesSettings";
+import { RulesSettings } from "../rules/RulesSettings";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import type { WorkspaceName } from "../memory/MemoryEditor";
 import type { RepositoryId, WorkspaceId } from "../lib/workspace";
@@ -22,6 +23,7 @@ const TABS = [
   { id: "pet", label: "Companion" },
   { id: "profiles", label: "Agent profiles" },
   { id: "resources", label: "Skills & MCP" },
+  { id: "rules", label: "Automations" },
   { id: "memory", label: "Memory" },
   { id: "autocomplete", label: "Autocomplete" },
   { id: "voice", label: "Voice" },
@@ -133,6 +135,8 @@ export function SettingsDialog({
             {tab === "profiles" ? <ProfileSettings /> : null}
 
             {tab === "resources" ? <ResourcesSettings repository={repository} workspace={workspace} /> : null}
+
+            {tab === "rules" ? <RulesSettings repository={repository} workspace={workspace} /> : null}
 
             {tab === "memory" ? (
               <MemoryPanel

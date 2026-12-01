@@ -20,6 +20,7 @@ pub mod memory;
 pub mod permission_review;
 pub mod queue;
 pub mod review;
+pub mod rules;
 pub mod schedule;
 pub mod tasks;
 pub mod titles;
