@@ -1,47 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, useInsightEvents } from "../lib/useInsightEvents";
-import { workbenchView, type WorkbenchView } from "../lib/workbench";
+import { workbenchView, type CrewId, type WorkbenchView } from "../lib/workbench";
 import { LOADING, READY, type LoadState } from "../ui/State";
 import { statusOf } from "./model";
 
-/** How often the board is read while it is on screen and an agent is working, and while nothing moves. */
+/** How often the run is read while it is on screen and an agent is working, and while nothing moves. */
 export const BUSY_EVERY_MS = 3_000;
 export const CALM_EVERY_MS = 8_000;
-/** And while it is not on screen: only to know whether something waits for the developer. */
+/** And while it is not on screen: only to know whether a worker waits for the developer's approval. */
 export const BACKGROUND_EVERY_MS = 15_000;
 
 /**
- * The board of a workspace, kept fresh: read when the app opens, again whenever the app says
- * something changed, and on a timer (what the agents did to their files is read from git, so it has
- * no event of its own). While the screen is `live` that is every few seconds; away from it, every
- * so often and only when some chat is on the board, so the nav can say that something needs the
- * developer. A board nobody is on is not read at all.
+ * The multitask run of a workspace, kept fresh: read when the app opens, again whenever the app says
+ * something changed, and on a timer (what the workers did to their files is read from git, so it has
+ * no event of its own). While the screen is `live` that is every few seconds; away from it, every so
+ * often and only while a run goes on, so the nav can say that a worker waits for the developer.
  *
- * A read that fails keeps the board that is already on screen and says so in `stale`: one hiccup
- * should not wipe what somebody is reading.
+ * A read that fails keeps what is already on screen and says so in `stale`: one hiccup should not
+ * wipe what somebody is reading.
  */
-export function useWorkbench(workspaceId: string | null, live: boolean) {
+export function useWorkbench(workspaceId: string | null, live: boolean, crewId: CrewId | null = null) {
   const [view, setView] = useState<WorkbenchView | null>(null);
   const [state, setState] = useState<LoadState>(LOADING);
   const [stale, setStale] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const current = useRef(workspaceId);
+  const current = useRef({ workspaceId, crewId });
   const busy = useRef(false);
   const inFlight = useRef(false);
   const again = useRef(false);
-  /** How many chats are on the board, once it has been read. */
-  const onBoard = useRef<number | null>(null);
+  /** Whether a run goes on, once the workspace has been read. */
+  const running = useRef<boolean | null>(null);
   const isLive = useRef(live);
   isLive.current = live;
 
   useEffect(() => {
-    current.current = workspaceId;
-    onBoard.current = null;
+    current.current = { workspaceId, crewId };
+    // Another workspace is another board; another run of the same one keeps what is shown until the next read.
+    running.current = null;
     setView(null);
     setStale(null);
     setUpdatedAt(null);
     setState(LOADING);
   }, [workspaceId]);
+
+  useEffect(() => {
+    current.current = { workspaceId, crewId };
+  }, [workspaceId, crewId]);
 
   const load = useCallback(async () => {
     if (!workspaceId) {
@@ -56,19 +60,25 @@ export function useWorkbench(workspaceId: string | null, live: boolean) {
     try {
       do {
         again.current = false;
+        const asked = current.current;
         try {
-          const next = await workbenchView(workspaceId);
-          if (current.current !== workspaceId) {
+          const next = await workbenchView(workspaceId, asked.crewId);
+          if (current.current.workspaceId !== workspaceId) {
             return;
           }
-          busy.current = next.members.some((member) => statusOf(member).tone === "working");
-          onBoard.current = next.members.length;
+          // The run was changed while this read was on its way: read again.
+          if (current.current.crewId !== asked.crewId) {
+            again.current = true;
+            continue;
+          }
+          busy.current = next.crew?.members.some((member) => statusOf(member).tone === "working") ?? false;
+          running.current = next.crew !== null && next.crew.state !== "ended";
           setView(next);
           setState(READY);
           setStale(null);
           setUpdatedAt(Date.now());
         } catch (err) {
-          if (current.current !== workspaceId) {
+          if (current.current.workspaceId !== workspaceId) {
             return;
           }
           const message = errorText(err);
@@ -81,6 +91,11 @@ export function useWorkbench(workspaceId: string | null, live: boolean) {
     }
   }, [workspaceId]);
 
+  // Another run asked for: read it now.
+  useEffect(() => {
+    void load();
+  }, [crewId, load]);
+
   useEffect(() => {
     if (!workspaceId) {
       return;
@@ -92,7 +107,7 @@ export function useWorkbench(workspaceId: string | null, live: boolean) {
       if (stopped) {
         return;
       }
-      if (!document.hidden && (live || onBoard.current !== 0)) {
+      if (!document.hidden && (live || running.current !== false)) {
         void load();
       }
       timer = window.setTimeout(tick, wait());
@@ -105,8 +120,9 @@ export function useWorkbench(workspaceId: string | null, live: boolean) {
     };
   }, [workspaceId, live, load]);
 
+  // A run that begins, a worker made, a message posted: the app says so, and it is read at once.
   useInsightEvents((event) => {
-    if (event.type === "workbench" && event.workspaceId === current.current && (isLive.current || onBoard.current !== 0)) {
+    if (event.type === "workbench" && event.workspaceId === current.current.workspaceId) {
       void load();
     }
   });

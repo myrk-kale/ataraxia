@@ -1,14 +1,15 @@
-//! The workbench: a board the agents of one workspace share. They post what they decided, what
-//! they are about to change, what they ask and what they finished; the developer watches it and
-//! posts to it too. Nothing here does I/O.
+//! The workbench: where agents that work side by side say what they decided, ask and finished.
+//! A run starts when the developer types `/multitask` in a chat: that chat is the manager, and the
+//! workers it creates each work in a worktree of their own, at the same time, and talk to one
+//! another here. The developer reads the board as a chat and does not write to it: they speak to
+//! the manager. Nothing here does I/O.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::error::{Error, ErrorCode, Result};
-use super::ids::{SessionId, WorkspaceId};
-use super::time::is_past;
+use super::ids::{CrewId, SessionId, WorkspaceId};
 
 /// What an entry's text may hold. Short on purpose: every agent reads the board.
 pub const MAX_TEXT: usize = 600;
@@ -16,53 +17,83 @@ pub const MAX_WHY: usize = 400;
 pub const MAX_TOPIC: usize = 80;
 pub const MAX_PATHS: usize = 8;
 pub const MAX_PATH: usize = 300;
-/// How long a claim holds unless it is renewed, and the longest an agent may ask for.
-pub const CLAIM_MINUTES: i64 = 45;
-pub const CLAIM_MAX_MINUTES: i64 = 240;
+/// A worker's task is written once, by the manager, for an agent that has seen nothing.
+pub const MAX_TASK: usize = 4_000;
+/// What the developer asked for when they started the run, as it is kept.
+pub const MAX_GOAL: usize = 1_500;
+/// The most workers one run may have: a runaway manager is stopped, not obeyed.
+pub const MAX_WORKERS: usize = 8;
 /// A question nobody answered in this many minutes is the asker's to settle.
 pub const QUESTION_PATIENCE_MINUTES: i64 = 5;
 /// The most posts one agent may make in a minute: a loop is stopped, not recorded.
 pub const POSTS_PER_MINUTE: usize = 12;
 
-/// `to` of an entry meant for the developer.
-pub const TO_DEVELOPER: &str = "developer";
+/// What `to` may say instead of the manager's name.
+pub const TO_MANAGER: &str = "manager";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Role {
+    /// The chat where `/multitask` was typed: it splits the request, creates the workers, settles
+    /// what they disagree on and joins their work.
+    Manager,
+    /// A chat the manager created, in a worktree of its own, for one part of the request.
+    Worker,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manager => "manager",
+            Self::Worker => "worker",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "manager" => Some(Self::Manager),
+            "worker" => Some(Self::Worker),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EntryKind {
     /// "I chose X for this topic."
     Decision,
-    /// "I am about to create or change this": a soft lock that lapses.
-    Claim,
     Question,
     /// "My part is finished, and here is where it is."
     Done,
     /// A heads-up, or an answer when it replies to something.
     Note,
-    /// The developer's word: it wins over what the agents decided.
-    Directive,
+    /// The manager gives a worker its task.
+    Assign,
+    /// What the app itself says: a run started, a worker stopped without reporting.
+    Event,
 }
 
 impl EntryKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Decision => "decision",
-            Self::Claim => "claim",
             Self::Question => "question",
             Self::Done => "done",
             Self::Note => "note",
-            Self::Directive => "directive",
+            Self::Assign => "assign",
+            Self::Event => "event",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "decision" => Some(Self::Decision),
-            "claim" => Some(Self::Claim),
             "question" => Some(Self::Question),
             "done" => Some(Self::Done),
             "note" => Some(Self::Note),
-            "directive" => Some(Self::Directive),
+            "assign" => Some(Self::Assign),
+            "event" => Some(Self::Event),
             _ => None,
         }
     }
@@ -71,18 +102,14 @@ impl EntryKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EntryState {
-    /// In force: the standing decision, a claim that holds, an open question.
+    /// In force: the standing decision, an open question.
     Active,
     /// Replaced by a newer decision.
     Superseded,
-    /// A decision that disagrees with the standing one. It binds nobody until the developer
-    /// settles it.
+    /// A decision that disagrees with the standing one. It binds nobody until the manager settles
+    /// it.
     Contested,
-    /// A claim or directive that was given up.
-    Released,
     Answered,
-    /// The developer set it aside.
-    Dismissed,
 }
 
 impl EntryState {
@@ -91,9 +118,7 @@ impl EntryState {
             Self::Active => "active",
             Self::Superseded => "superseded",
             Self::Contested => "contested",
-            Self::Released => "released",
             Self::Answered => "answered",
-            Self::Dismissed => "dismissed",
         }
     }
 
@@ -102,9 +127,7 @@ impl EntryState {
             "active" => Some(Self::Active),
             "superseded" => Some(Self::Superseded),
             "contested" => Some(Self::Contested),
-            "released" => Some(Self::Released),
             "answered" => Some(Self::Answered),
-            "dismissed" => Some(Self::Dismissed),
             _ => None,
         }
     }
@@ -124,14 +147,35 @@ pub struct Anchor {
     pub end_line: Option<u32>,
 }
 
+/// One run: a manager chat and the workers it creates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Crew {
+    pub id: CrewId,
+    pub workspace_id: WorkspaceId,
+    pub manager: SessionId,
+    /// What the developer asked for when they started it; empty when they only typed the command.
+    pub goal: String,
+    pub created_at: String,
+    /// Set when the developer ended the run.
+    #[serde(default)]
+    pub closed_at: Option<String>,
+}
+
+impl Crew {
+    pub fn is_open(&self) -> bool {
+        self.closed_at.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkbenchEntry {
     pub id: String,
     /// The order entries were posted in, across the whole app.
     pub seq: i64,
-    pub workspace_id: WorkspaceId,
-    /// `None` is the developer.
+    pub crew_id: CrewId,
+    /// `None` is the app itself.
     pub author: Option<SessionId>,
     /// What the author was called when it posted, so history reads right after a chat is renamed
     /// or deleted.
@@ -144,31 +188,24 @@ pub struct WorkbenchEntry {
     pub text: String,
     #[serde(default)]
     pub why: Option<String>,
-    /// Files or folders: what a claim holds, or what another entry is about.
+    /// Files or folders the entry is about.
     #[serde(default)]
     pub paths: Vec<String>,
     #[serde(default)]
     pub anchor: Option<Anchor>,
-    /// `developer`, or the id of the agent it is meant for. `None`: everyone.
+    /// The id of the agent it is meant for. `None`: everyone.
     #[serde(default)]
     pub to: Option<String>,
     /// The entry this one answers.
     #[serde(default)]
     pub reply_to: Option<String>,
-    /// When a claim lapses.
-    #[serde(default)]
-    pub expires_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl WorkbenchEntry {
-    pub fn by_developer(&self) -> bool {
+    pub fn by_app(&self) -> bool {
         self.author.is_none()
-    }
-
-    pub fn is_for_developer(&self) -> bool {
-        self.to.as_deref() == Some(TO_DEVELOPER)
     }
 
     pub fn is_for(&self, session: SessionId) -> bool {
@@ -179,25 +216,19 @@ impl WorkbenchEntry {
         self.author == Some(session)
     }
 
-    /// Still in force: active, and not past its time when it has one.
-    pub fn is_live(&self) -> bool {
-        self.state == EntryState::Active && !self.expires_at.as_deref().is_some_and(is_past)
-    }
-
-    /// The decision that stands on its topic: the developer's directive or an agent's decision.
+    /// The decision that stands on its topic.
     pub fn stands(&self) -> bool {
-        self.state == EntryState::Active
-            && matches!(self.kind, EntryKind::Decision | EntryKind::Directive)
-            && self.topic.is_some()
+        self.state == EntryState::Active && self.kind == EntryKind::Decision && self.topic.is_some()
     }
 }
 
-/// A chat that is on the workbench.
+/// A chat that is on a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkbenchMember {
     pub session_id: SessionId,
-    pub workspace_id: WorkspaceId,
+    pub crew_id: CrewId,
+    pub role: Role,
     pub joined_at: String,
     /// Where each repository's worktree stood when the chat joined (repository id to commit):
     /// what the agent changed is measured from there.
@@ -205,8 +236,14 @@ pub struct WorkbenchMember {
     /// The newest entry its agent was handed.
     pub cursor: i64,
     pub seen_at: Option<String>,
-    /// Whether its agent has been told how the board works.
+    /// Whether its agent has been told how the run works.
     pub briefed: bool,
+    /// A worker's branch, as made for it.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// The folder of a worker's worktree, as made for it.
+    #[serde(default)]
+    pub worktree: Option<String>,
 }
 
 // ---------------------------------------------------------------- what is accepted
@@ -351,14 +388,6 @@ pub fn looks_like_secret(text: &str) -> bool {
 
 // ---------------------------------------------------------------- how entries relate
 
-/// Whether two claimed paths hold the same ground: the same path, or one inside the other.
-pub fn paths_overlap(a: &str, b: &str) -> bool {
-    let (a, b) = (a.trim_end_matches('/'), b.trim_end_matches('/'));
-    a == b
-        || b.strip_prefix(a).is_some_and(|rest| rest.starts_with('/'))
-        || a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'))
-}
-
 /// Lockfiles and the like: they always collide and are regenerated, never merged by hand.
 pub fn is_generated(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -396,14 +425,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kinds_and_states_round_trip() {
+    fn kinds_states_and_roles_round_trip() {
         for kind in [
             EntryKind::Decision,
-            EntryKind::Claim,
             EntryKind::Question,
             EntryKind::Done,
             EntryKind::Note,
-            EntryKind::Directive,
+            EntryKind::Assign,
+            EntryKind::Event,
         ] {
             assert_eq!(EntryKind::parse(kind.as_str()), Some(kind));
         }
@@ -411,13 +440,18 @@ mod tests {
             EntryState::Active,
             EntryState::Superseded,
             EntryState::Contested,
-            EntryState::Released,
             EntryState::Answered,
-            EntryState::Dismissed,
         ] {
             assert_eq!(EntryState::parse(state.as_str()), Some(state));
         }
-        assert_eq!(EntryKind::parse("chat"), None);
+        for role in [Role::Manager, Role::Worker] {
+            assert_eq!(Role::parse(role.as_str()), Some(role));
+        }
+        // What the first design stored is gone with it.
+        for old in ["claim", "directive", "chat"] {
+            assert_eq!(EntryKind::parse(old), None);
+        }
+        assert_eq!(Role::parse("boss"), None);
     }
 
     #[test]
@@ -507,15 +541,6 @@ mod tests {
     }
 
     #[test]
-    fn two_paths_overlap_when_they_are_the_same_or_one_holds_the_other() {
-        assert!(paths_overlap("src/a.rs", "src/a.rs"));
-        assert!(paths_overlap("src", "src/a.rs"));
-        assert!(paths_overlap("src/a/", "src/a/b/c.rs"));
-        assert!(!paths_overlap("src/a", "src/ab.rs"));
-        assert!(!paths_overlap("src/a.rs", "src/b.rs"));
-    }
-
-    #[test]
     fn lockfiles_are_generated() {
         assert!(is_generated("pnpm-lock.yaml"));
         assert!(is_generated("apps/web/package-lock.json"));
@@ -532,31 +557,35 @@ mod tests {
     }
 
     #[test]
-    fn a_claim_is_live_until_it_lapses() {
+    fn a_decision_stands_only_while_it_is_active_and_has_a_topic() {
         let mut entry = WorkbenchEntry {
             id: "e".into(),
             seq: 1,
-            workspace_id: WorkspaceId::new(),
+            crew_id: CrewId::new(),
             author: Some(SessionId::new()),
             author_label: "A".into(),
-            kind: EntryKind::Claim,
+            kind: EntryKind::Decision,
             state: EntryState::Active,
-            topic: None,
+            topic: Some("type:UserDTO".into()),
             text: "x".into(),
             why: None,
             paths: Vec::new(),
             anchor: None,
             to: None,
             reply_to: None,
-            expires_at: Some("2999-01-01T00:00:00Z".into()),
             created_at: "t".into(),
             updated_at: "t".into(),
         };
-        assert!(entry.is_live());
-        entry.expires_at = Some("2000-01-01T00:00:00Z".into());
-        assert!(!entry.is_live());
-        entry.expires_at = None;
-        entry.state = EntryState::Released;
-        assert!(!entry.is_live());
+        assert!(entry.stands());
+        entry.state = EntryState::Contested;
+        assert!(!entry.stands());
+        entry.state = EntryState::Active;
+        entry.topic = None;
+        assert!(!entry.stands());
+        entry.topic = Some("t".into());
+        entry.kind = EntryKind::Note;
+        assert!(!entry.stands());
+        entry.author = None;
+        assert!(entry.by_app());
     }
 }

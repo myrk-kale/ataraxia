@@ -205,6 +205,11 @@ pub fn ataraxia_commands() -> Vec<SlashCommand> {
         ),
         ("stop", "Stop the current run", None),
         ("pet", "Show or hide the pet", None),
+        (
+            "multitask",
+            "Hand a big change to agents that work in parallel",
+            Some("[request | off]"),
+        ),
     ]
     .into_iter()
     .map(|(name, description, hint)| SlashCommand {

@@ -1,30 +1,20 @@
 import { formatAge } from "../chat/usageView";
-import type { Anchor, EntryKind, EntryView, MemberView, TopicView, Toucher, WorkbenchView } from "../lib/workbench";
-import type { SessionStatus } from "../lib/workspace";
+import type { Anchor, CrewDetail, EntryKind, EntryView, MemberView } from "../lib/workbench";
 
+/** What a kind is called on a message. A note is plain talk and an event is the app: no label. */
 export const KIND_LABEL: Record<EntryKind, string> = {
   decision: "Decision",
-  claim: "Claim",
   question: "Question",
   done: "Done",
-  note: "Note",
-  directive: "Directive",
+  note: "",
+  assign: "Task",
+  event: "",
 };
-
-export type KindFilter = "all" | "decision" | "question" | "claim" | "done";
-
-export const KIND_FILTERS: readonly { id: KindFilter; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "decision", label: "Decisions" },
-  { id: "question", label: "Questions" },
-  { id: "claim", label: "Claims" },
-  { id: "done", label: "Done" },
-];
 
 /** How many tints there are: past this many agents two share one. */
 export const TINTS = 6;
 
-/** An agent's tint, 1 to `TINTS`, by the order they joined; `null` for the developer or an agent that left. */
+/** An agent's tint, 1 to `TINTS`, by its place on the run (the manager first); `null` for the app or a chat that left. */
 export function tintOf(sessionId: string | null, members: readonly { sessionId: string }[]): number | null {
   if (!sessionId) {
     return null;
@@ -45,148 +35,79 @@ export function ageOf(iso: string, now: number = Date.now()): string {
   return Number.isNaN(then) ? "" : formatAge(then / 1000, now / 1000);
 }
 
-/** Minutes left of a claim, or `null` when it has no end or it is over. */
-export function minutesLeft(expiresAt: string | null, now: number = Date.now()): number | null {
-  if (!expiresAt) {
-    return null;
-  }
-  const end = Date.parse(expiresAt);
-  if (Number.isNaN(end) || end <= now) {
-    return null;
-  }
-  return Math.max(1, Math.round((end - now) / 60_000));
+/** "14:05" in the reader's own clock. */
+export function clockOf(iso: string): string {
+  const then = new Date(iso);
+  return Number.isNaN(then.getTime()) ? "" : then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-/** Not news any more: given up, set aside, replaced, or a claim that ran out. */
-export function isHistory(entry: EntryView): boolean {
-  return (
-    entry.state === "released" ||
-    entry.state === "dismissed" ||
-    entry.state === "superseded" ||
-    (entry.kind === "claim" && !entry.live)
-  );
+function sameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-export function matchesKind(entry: EntryView, filter: KindFilter): boolean {
-  if (filter === "all") {
-    return true;
+/** "Today", "Yesterday", or the date. */
+export function dayLabel(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) {
+    return "";
   }
-  // The developer's directives are decisions too.
-  if (filter === "decision") {
-    return entry.kind === "decision" || entry.kind === "directive";
+  const today = new Date(now);
+  if (sameDay(then, today)) {
+    return "Today";
   }
-  return entry.kind === filter;
-}
-
-export function matchesQuery(entry: EntryView, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
-    return true;
-  }
-  const haystack = [
-    entry.text,
-    entry.why ?? "",
-    entry.topic ?? "",
-    entry.authorLabel,
-    KIND_LABEL[entry.kind],
-    entry.toLabel ?? "",
-    entry.paths.join(" "),
-    entry.anchor?.path ?? "",
-  ]
-    .join(" ")
-    .toLowerCase();
-  return words.every((word) => haystack.includes(word));
-}
-
-export type Filters = {
-  kind: KindFilter;
-  query: string;
-  /** Only what this agent wrote or was told. */
-  agent: string | null;
-  /** Also what is no longer in force. */
-  history: boolean;
-};
-
-export function visibleEntries(entries: readonly EntryView[], filters: Filters): EntryView[] {
-  return entries.filter(
-    (entry) =>
-      (filters.history || !isHistory(entry)) &&
-      matchesKind(entry, filters.kind) &&
-      matchesQuery(entry, filters.query) &&
-      (filters.agent === null || entry.author === filters.agent || entry.to === filters.agent),
-  );
-}
-
-/** How many entries each kind filter would show, so a filter says what is behind it. */
-export function kindCounts(entries: readonly EntryView[], history: boolean): Record<KindFilter, number> {
-  const counts: Record<KindFilter, number> = { all: 0, decision: 0, question: 0, claim: 0, done: 0 };
-  for (const entry of entries) {
-    if (!history && isHistory(entry)) {
-      continue;
-    }
-    for (const filter of KIND_FILTERS) {
-      if (matchesKind(entry, filter.id)) {
-        counts[filter.id] += 1;
-      }
-    }
-  }
-  return counts;
-}
-
-/** Entries the agents posted after the one the developer last saw; what the developer wrote is not news to them. */
-export function newerThan(entries: readonly EntryView[], seenSeq: number): number {
-  return entries.filter((entry) => entry.seq > seenSeq && entry.author !== null).length;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  return sameDay(then, yesterday) ? "Yesterday" : then.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
 
 export type Tone = "working" | "needs" | "idle" | "done" | "bad";
 
-/** What an agent is doing, as a word and a tone: never the colour alone. */
-export function statusOf(member: Pick<MemberView, "status" | "finished">): { word: string; tone: Tone } {
-  const status: SessionStatus = member.status;
-  switch (status) {
-    case "waiting-permission":
-      return { word: "Needs approval", tone: "needs" };
+/** What an agent is doing, in a word and a tone. The word always says it: colour never has to. */
+export function statusOf(member: Pick<MemberView, "status" | "reported" | "role">): { word: string; tone: Tone } {
+  if (member.role === "worker" && member.reported) {
+    return { word: "Done", tone: "done" };
+  }
+  switch (member.status) {
     case "working":
     case "starting":
-    case "stopping":
       return { word: "Working", tone: "working" };
+    case "waiting-permission":
+      return { word: "Needs your approval", tone: "needs" };
     case "failed":
       return { word: "Failed", tone: "bad" };
     case "stopped":
-      return { word: "Stopped", tone: "bad" };
+    case "stopping":
+      return { word: "Stopped", tone: "idle" };
     default:
-      return member.finished ? { word: "Finished", tone: "done" } : { word: "Idle", tone: "idle" };
+      return { word: member.role === "manager" ? "Waiting" : "Idle", tone: "idle" };
   }
 }
 
-export function summaryOf(view: Pick<WorkbenchView, "members" | "needsYou">) {
-  const tones = view.members.map((member) => statusOf(member).tone);
-  return {
-    agents: view.members.length,
-    working: tones.filter((tone) => tone === "working").length,
-    finished: tones.filter((tone) => tone === "done").length,
-    needs: view.needsYou.length,
-  };
-}
-
-function plural(count: number, one: string, many: string = `${one}s`): string {
+export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-/** "3 agents · 2 working · 1 finished". */
-export function summaryText(view: Pick<WorkbenchView, "members" | "needsYou">): string {
-  const summary = summaryOf(view);
-  const parts = [plural(summary.agents, "agent")];
-  if (summary.working > 0) {
-    parts.push(`${summary.working} working`);
+/** Where the run stands, in a line. */
+export function summaryText(crew: Pick<CrewDetail, "state" | "workers" | "members">): string {
+  if (crew.state === "ended") {
+    return "Ended";
   }
-  if (summary.finished > 0) {
-    parts.push(`${summary.finished} finished`);
+  if (crew.workers === 0) {
+    return "No workers yet";
   }
-  return parts.join(" · ");
+  const done = crew.members.filter((member) => member.role === "worker" && member.reported).length;
+  if (crew.state === "finished") {
+    return `All ${plural(crew.workers, "worker")} done, ready to join`;
+  }
+  return `${done} of ${plural(crew.workers, "worker")} done`;
 }
 
-/** "src/a.rs:4-9 (feat/a@abc1234)". */
+/** How many workers wait for the developer to approve something: they cannot go on without it. */
+export function waitingForApproval(crew: Pick<CrewDetail, "members"> | null | undefined): number {
+  return crew ? crew.members.filter((member) => member.status === "waiting-permission").length : 0;
+}
+
+/** `path`, `path:3`, `path:3-9`, and the commit it was read at, when it has one. */
 export function anchorText(anchor: Anchor): string {
   let text = anchor.path;
   if (anchor.startLine !== null) {
@@ -195,94 +116,72 @@ export function anchorText(anchor: Anchor): string {
   return text;
 }
 
-/** "lines 10-12, 20". */
+/** `10-12, 40`: the lines an agent changed, at most three ranges. */
 export function rangesText(ranges: readonly [number, number][]): string {
-  if (ranges.length === 0) {
-    return "";
-  }
-  const shown = ranges.slice(0, 3).map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`));
-  const more = ranges.length > 3 ? ` +${ranges.length - 3}` : "";
-  return `${ranges.length === 1 && ranges[0]![0] === ranges[0]![1] ? "line" : "lines"} ${shown.join(", ")}${more}`;
+  return ranges
+    .slice(0, 3)
+    .map(([a, b]) => (a === b ? String(a) : `${a}-${b}`))
+    .join(", ");
 }
 
-/** A path as its folder and its name, so the name can be read first. */
-export function splitPath(path: string): { dir: string; name: string } {
+/** A path as its folder and its file name, so the name can be set apart. */
+export function splitPath(path: string): { folder: string; name: string } {
   const cut = path.lastIndexOf("/");
-  return cut < 0 ? { dir: "", name: path } : { dir: path.slice(0, cut + 1), name: path.slice(cut + 1) };
+  return cut < 0 ? { folder: "", name: path } : { folder: path.slice(0, cut + 1), name: path.slice(cut + 1) };
 }
 
-export type Badge = { label: string; tone: "neutral" | "attention" | "good" };
+/** Messages by the same agent to the same one, close in time, read as one speaker. */
+const SAME_SPEAKER_MS = 5 * 60_000;
 
-/** The state of an entry, when it has one worth saying. */
-export function badgeOf(entry: EntryView): Badge | null {
-  switch (entry.state) {
-    case "contested":
-      return { label: "Proposal", tone: "attention" };
-    case "superseded":
-      return { label: "Replaced", tone: "neutral" };
-    case "answered":
-      return { label: "Answered", tone: "good" };
-    case "dismissed":
-      return { label: "Set aside", tone: "neutral" };
-    case "released":
-      return { label: entry.kind === "directive" ? "Withdrawn" : "Released", tone: "neutral" };
-    default:
-      break;
-  }
-  if (entry.kind === "claim" && !entry.live) {
-    return { label: "Lapsed", tone: "neutral" };
-  }
-  if (entry.kind === "question") {
-    return entry.to === "developer" ? { label: "Needs you", tone: "attention" } : { label: "Open", tone: "neutral" };
-  }
-  return null;
-}
+export type FeedItem =
+  | { type: "day"; key: string; label: string }
+  | { type: "event"; key: string; entry: EntryView }
+  | { type: "group"; key: string; author: string | null; label: string; to: string | null; toLabel: string | null; entries: EntryView[] };
 
-/** Who an entry is for, in words; nothing when it is for everyone. */
-export function addresseeOf(entry: EntryView): string | null {
-  if (entry.to === null) {
-    return null;
-  }
-  return entry.to === "developer" ? "you" : (entry.toLabel ?? "another agent");
-}
-
-/** What the agents agreed, as Markdown to paste into a chat, a document or a pull request. */
-export function topicsMarkdown(topics: readonly TopicView[], workspaceName: string): string {
-  const settled = topics.filter((topic) => topic.standing !== null);
-  if (settled.length === 0) {
-    return "";
-  }
-  const lines = [`# Decisions on the ${workspaceName} workbench`, ""];
-  for (const topic of settled) {
-    const standing = topic.standing!;
-    lines.push(`## ${topic.topic}`, "", standing.text);
-    const meta = [standing.kind === "directive" ? "the developer" : standing.authorLabel];
-    if (standing.why) {
-      meta.push(`why: ${standing.why}`);
+/**
+ * The run as a chat reads: the app's own lines on their own, a day marker when the day changes,
+ * and each agent's consecutive messages together under one name. A task is always its own group:
+ * it is addressed to somebody, and it is long.
+ */
+export function feedOf(entries: readonly EntryView[], now: number = Date.now()): FeedItem[] {
+  const items: FeedItem[] = [];
+  let day = "";
+  for (const entry of entries) {
+    const label = dayLabel(entry.createdAt, now);
+    if (label && label !== day) {
+      day = label;
+      items.push({ type: "day", key: `day:${entry.id}`, label });
     }
-    if (standing.anchor) {
-      meta.push(anchorText(standing.anchor) + (standing.anchor.rev ? ` (${standing.anchor.rev})` : ""));
+    if (entry.kind === "event") {
+      items.push({ type: "event", key: entry.id, entry });
+      continue;
     }
-    lines.push("", `_${meta.join(" · ")}_`, "");
+    const last = items[items.length - 1];
+    const joins =
+      entry.kind !== "assign" &&
+      last?.type === "group" &&
+      last.author === entry.author &&
+      last.to === entry.to &&
+      last.entries[0].kind !== "assign" &&
+      Date.parse(entry.createdAt) - Date.parse(last.entries[last.entries.length - 1].createdAt) < SAME_SPEAKER_MS;
+    if (joins && last?.type === "group") {
+      last.entries.push(entry);
+      continue;
+    }
+    items.push({
+      type: "group",
+      key: entry.id,
+      author: entry.author,
+      label: entry.authorLabel,
+      to: entry.to,
+      toLabel: entry.toLabel,
+      entries: [entry],
+    });
   }
-  return lines.join("\n").trimEnd() + "\n";
+  return items;
 }
 
-/** The agents of a toucher list that changed a file, in the order of the members. */
-export function touchersInOrder(touchers: readonly Toucher[], members: readonly MemberView[]): (Toucher | null)[] {
-  return members.map((member) => touchers.find((toucher) => toucher.sessionId === member.sessionId) ?? null);
-}
-
-/** What a toucher did to a file, as a letter and a word. */
-export function changeWord(change: Toucher["change"]): { letter: string; word: string } {
-  switch (change) {
-    case "added":
-      return { letter: "A", word: "added" };
-    case "deleted":
-      return { letter: "D", word: "deleted" };
-    case "renamed":
-      return { letter: "R", word: "renamed" };
-    default:
-      return { letter: "M", word: "changed" };
-  }
+/** Entries after `seq`, not counting the app's own lines. */
+export function newerThan(entries: readonly EntryView[], seq: number): number {
+  return entries.filter((entry) => entry.seq > seq && entry.kind !== "event").length;
 }
