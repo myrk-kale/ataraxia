@@ -1,0 +1,130 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatItem, ChatSnapshot, MessageQueue, SubagentView } from "./agent";
+import type { ChatSession } from "./workspace";
+
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+import { buildHandoff, stopAllAndHandoff, wasWorking, type HandoffInput } from "./handoff";
+
+function message(id: string, role: "user" | "assistant", text: string): ChatItem {
+  return { kind: "message", id, role, text, turnId: "t" };
+}
+
+function input(overrides: Partial<HandoffInput> = {}): HandoffInput {
+  return {
+    title: "Fix the parser",
+    status: "working",
+    items: [
+      message("1", "user", "Make the parser accept trailing commas."),
+      message("2", "assistant", "Reading the tokenizer."),
+      message("3", "user", "Also cover arrays."),
+      message("4", "assistant", "Editing parse_list now."),
+      { kind: "tool", callId: "a", turnId: "t", name: "Read", input: "tokenizer.rs", output: "ok", status: "done" },
+      { kind: "tool", callId: "b", turnId: "t", name: "Edit", input: "parser.rs", output: null, status: "running" },
+    ],
+    subagents: [],
+    queue: { items: [], paused: false },
+    pendingPermission: null,
+    reason: "usage limit reached (Claude: 5-hour limit at 96%).",
+    resetsAt: null,
+    ...overrides,
+  };
+}
+
+describe("buildHandoff", () => {
+  it("says the goal, where it stopped and what was cut short", () => {
+    const text = buildHandoff(input());
+    expect(text).toContain("# Handoff: Fix the parser");
+    expect(text).toContain("Stopped: usage limit reached (Claude: 5-hour limit at 96%).");
+    expect(text).toContain("## Goal\nMake the parser accept trailing commas.");
+    expect(text).toContain("## Latest request\nAlso cover arrays.");
+    expect(text).toContain("Last thing the agent said: Editing parse_list now.");
+    expect(text).toContain("Cut short while running: Edit parser.rs");
+    expect(text).toContain("## Next steps");
+    expect(text).toContain("git status");
+  });
+
+  it("lists subagents, queued messages and a pending approval", () => {
+    const subagent: SubagentView = {
+      id: "s",
+      title: "Write tests",
+      status: "running",
+      items: [message("x", "assistant", "Two cases written.")],
+    };
+    const queue: MessageQueue = { items: [{ id: "q", text: "Then update the docs", images: [] }], paused: false };
+    const text = buildHandoff(
+      input({
+        subagents: [subagent],
+        queue,
+        pendingPermission: { requestId: "r", turnId: "t", toolName: "Bash", detail: "rm -rf build" },
+      }),
+    );
+    expect(text).toContain("- Write tests (stopped while running): Two cases written.");
+    expect(text).toContain("## Queued, not sent\n1. Then update the docs");
+    expect(text).toContain("Waiting for approval of Bash: rm -rf build");
+    expect(text).toContain("queued messages above");
+  });
+
+  it("says when the limit resets and copes with an empty chat", () => {
+    const text = buildHandoff(input({ items: [], resetsAt: 1_800_000_000 }));
+    expect(text).toContain("The limit starts over at");
+    expect(text).toContain("The chat had no request yet.");
+    expect(text).toContain("The agent had not answered yet.");
+  });
+});
+
+describe("wasWorking", () => {
+  const idle = { status: "ready" as const, subagents: [], queue: { items: [], paused: false } };
+  it("is true for a busy status, a running subagent or a queued message", () => {
+    expect(wasWorking(idle)).toBe(false);
+    expect(wasWorking({ ...idle, status: "waiting-permission" })).toBe(true);
+    expect(wasWorking({ ...idle, subagents: [{ id: "s", title: "t", status: "running", items: [] }] })).toBe(true);
+    expect(wasWorking({ ...idle, queue: { items: [{ id: "q", text: "x", images: [] }], paused: false } })).toBe(true);
+  });
+});
+
+describe("stopAllAndHandoff", () => {
+  const session = (id: string, title: string) => ({ id, title }) as ChatSession;
+  const snapshot = (status: ChatSnapshot["status"]): ChatSnapshot => ({
+    items: [message("1", "user", "Do it")],
+    subagents: [],
+    restoredCount: 0,
+    status,
+    pendingPermission: null,
+  });
+
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it("holds the queue and cancels the chats that were working, and leaves idle ones alone", async () => {
+    const calls: string[] = [];
+    invoke.mockImplementation((command: string, args: { sessionId: string }) => {
+      calls.push(`${command}:${args.sessionId}`);
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot(args.sessionId === "busy" ? "working" : "ready"));
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      return Promise.resolve(undefined);
+    });
+    const stopped = await stopAllAndHandoff([session("busy", "Busy chat"), session("idle", "Idle chat")], "limit");
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]).toMatchObject({ sessionId: "busy", title: "Busy chat" });
+    expect(stopped[0]?.handoff).toContain("# Handoff: Busy chat");
+    expect(calls.indexOf("agent_queue_set_paused:busy")).toBeGreaterThan(-1);
+    expect(calls.indexOf("agent_queue_set_paused:busy")).toBeLessThan(calls.indexOf("agent_cancel:busy"));
+    expect(calls).not.toContain("agent_cancel:idle");
+    expect(invoke).toHaveBeenCalledWith("agent_queue_set_paused", { sessionId: "busy", paused: true });
+  });
+
+  it("goes on when one chat cannot be read or stopped", async () => {
+    invoke.mockImplementation((command: string, args: { sessionId: string }) => {
+      if (args.sessionId === "gone") return Promise.reject(new Error("not started"));
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      if (command === "agent_cancel") return Promise.reject(new Error("no turn"));
+      return Promise.resolve(undefined);
+    });
+    const stopped = await stopAllAndHandoff([session("gone", "Gone"), session("ok", "Ok")], "limit");
+    expect(stopped.map((item) => item.sessionId)).toEqual(["ok"]);
+  });
+});
