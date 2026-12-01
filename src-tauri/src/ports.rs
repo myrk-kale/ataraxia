@@ -402,6 +402,29 @@ pub trait Git: Send + Sync {
         unsupported("head_rev")
     }
 
+    /// Whether everything in `ancestor` (a branch, tag or commit) is in the history of `rev`: a
+    /// branch that was merged into `rev` is, and so is one that never got a commit of its own.
+    fn is_ancestor(&self, _worktree: &Path, _ancestor: &str, _rev: &str) -> Result<bool> {
+        unsupported("is_ancestor")
+    }
+
+    /// Whether the worktree has nothing to commit: no change to a tracked file and no file git
+    /// does not know of yet. Files `.gitignore` leaves out do not count.
+    fn is_clean(&self, _worktree: &Path) -> Result<bool> {
+        unsupported("is_clean")
+    }
+
+    /// Removes the linked worktree at `path` of the repository `worktree` belongs to, with its
+    /// folder. Never forced: git refuses one with changes, and says so.
+    fn remove_worktree(&self, _worktree: &Path, _path: &Path) -> Result<()> {
+        unsupported("remove_worktree")
+    }
+
+    /// Deletes a local branch that is merged. Never forced: git refuses one that is not.
+    fn delete_merged_branch(&self, _worktree: &Path, _name: &str) -> Result<()> {
+        unsupported("delete_merged_branch")
+    }
+
     /// Records the working tree (tracked and untracked, ignoring `.gitignore`d files) as a
     /// commit without touching the index, the branch or the files. The commit is kept alive
     /// under `refs/ataraxia/<keep>`.
@@ -543,6 +566,9 @@ pub trait Store: Send + Sync {
     fn find_repository_by_root(&self, root: &Path) -> Result<Option<Repository>>;
 
     fn upsert_worktree(&self, worktree: &Worktree) -> Result<()>;
+    /// Forgets a worktree that is gone from the disk. The chats made in it go with it, so the
+    /// caller deletes the ones it means to keep nowhere near it.
+    fn delete_worktree(&self, id: WorktreeId) -> Result<()>;
     fn list_worktrees(&self, repository_id: RepositoryId) -> Result<Vec<Worktree>>;
     fn get_worktree(&self, id: WorktreeId) -> Result<Option<Worktree>>;
     fn find_worktree_by_path(

@@ -50,6 +50,7 @@ pub struct Engine {
     pub(crate) sending: Mutex<()>,
     /// Held while a chat's schedules are read, changed and written back.
     pub(crate) schedule_lock: Mutex<()>,
+    pub(crate) automation_lock: Mutex<()>,
     pub(crate) autocomplete: super::autocomplete::AutocompleteState,
     /// The helper chat that reviews permission requests, one per chat, kept running.
     pub(crate) review_helpers: Mutex<HashMap<SessionId, Arc<super::permission_review::Helper>>>,
@@ -97,6 +98,7 @@ impl Engine {
             rate_waits: Mutex::new(HashMap::new()),
             sending: Mutex::new(()),
             schedule_lock: Mutex::new(()),
+            automation_lock: Mutex::new(()),
             autocomplete: Default::default(),
             review_helpers: Mutex::new(HashMap::new()),
             workbench: Default::default(),
@@ -293,6 +295,7 @@ impl Engine {
     }
 
     fn turn_finished(self: &Arc<Self>, session_id: SessionId, turn_id: &str, ok: bool) {
+        self.automation_turn_done(session_id, turn_id, ok);
         let Ok(session) = self.session(session_id) else {
             return;
         };

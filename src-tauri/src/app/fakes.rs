@@ -189,6 +189,14 @@ impl Store for FakeStore {
         Ok(())
     }
 
+    fn delete_worktree(&self, id: WorktreeId) -> Result<()> {
+        self.worktrees
+            .lock()
+            .expect("worktrees")
+            .retain(|item| item.id != id);
+        Ok(())
+    }
+
     fn list_worktrees(&self, repository_id: RepositoryId) -> Result<Vec<Worktree>> {
         Ok(self
             .worktrees

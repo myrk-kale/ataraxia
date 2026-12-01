@@ -18,17 +18,21 @@ sha() {
 
 case "$kind" in
   formula)
+    macos_sha=$(sha "${3:?sha macos}")
+    linux_x86_sha=$(sha "${4:?sha linux x86_64}")
+    linux_arm_sha=$(sha "${5:?sha linux aarch64}")
     sed \
       -e "s/@VERSION@/${version}/g" \
-      -e "s/@SHA_MACOS@/$(sha "${3:?sha macos}")/" \
-      -e "s/@SHA_LINUX_X86_64@/$(sha "${4:?sha linux x86_64}")/" \
-      -e "s/@SHA_LINUX_AARCH64@/$(sha "${5:?sha linux aarch64}")/" \
+      -e "s/@SHA_MACOS@/${macos_sha}/" \
+      -e "s/@SHA_LINUX_X86_64@/${linux_x86_sha}/" \
+      -e "s/@SHA_LINUX_AARCH64@/${linux_arm_sha}/" \
       "$here/ataraxia.rb.in"
     ;;
   cask)
+    app_sha=$(sha "${3:?sha app}")
     sed \
       -e "s/@VERSION@/${version}/g" \
-      -e "s/@SHA_APP@/$(sha "${3:?sha app}")/" \
+      -e "s/@SHA_APP@/${app_sha}/" \
       "$here/ataraxia-cask.rb.in"
     ;;
   *)

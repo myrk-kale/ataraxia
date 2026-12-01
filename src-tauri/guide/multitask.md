@@ -34,9 +34,12 @@ The manager is the chat where `/multitask` was typed. It does not do the work of
    (read what the workers posted; ask the one who owns the file when it is not clear), regenerate
    lockfiles instead of merging them by hand, and run the project's checks: tests, lint, typecheck,
    build. What breaks goes back to the worker that owns it (`to` its name), or you fix it.
-8. Report to the developer: what each worker did, what was merged, what the checks said, what is left.
-   Leave the worktrees in place and offer to remove them (`worktrees.md`: ignored files in them are
-   lost with them).
+8. Call `workbench_finish`. It ends the run and clears away each worker whose branch is inside yours and
+   whose folder has nothing uncommitted: its chat, its worktree (ignored files in it are lost with it,
+   see `worktrees.md`) and its branch. A worker you did not merge, or that has changes nobody committed,
+   stays, and the answer says so. It is refused while a worker is still working: wait to be woken.
+9. Report to the developer: what each worker did, what was merged, what the checks said, what stayed
+   and why, what is left.
 
 ## A worker
 

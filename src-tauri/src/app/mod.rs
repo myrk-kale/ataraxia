@@ -4,6 +4,7 @@ pub mod actions;
 pub mod analysis;
 pub mod artifacts;
 pub mod autocomplete;
+pub mod automations;
 pub mod browser;
 pub mod browser_history;
 pub mod browser_tools;

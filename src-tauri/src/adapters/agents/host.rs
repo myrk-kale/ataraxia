@@ -95,6 +95,7 @@ struct Inner {
     insights: Option<Arc<dyn InsightStore>>,
     sink: Arc<dyn EventSink>,
     sessions: Mutex<HashMap<SessionId, Live>>,
+    launch_locks: Mutex<HashMap<SessionId, Arc<Mutex<()>>>>,
     /// Child session to the chat it is a subagent of (BTW conversations).
     links: Mutex<HashMap<SessionId, Link>>,
     /// Where the record of a chat is written when its harness is switched.
@@ -133,6 +134,7 @@ impl AgentHost {
                 insights: None,
                 sink,
                 sessions: Mutex::new(HashMap::new()),
+                launch_locks: Mutex::new(HashMap::new()),
                 links: Mutex::new(HashMap::new()),
                 handoff_dir: Mutex::new(None),
                 attachment_dir: Mutex::new(None),
@@ -1307,6 +1309,25 @@ impl AgentHost {
         self.write_handoff_of(session_id, from, &items, &subagents);
     }
 
+    /// Saves a local checkpoint for the next prompt, without starting an agent turn.
+    pub fn save_handoff(&self, session_id: &SessionId, summary: &str) -> Result<()> {
+        let snapshot = self.snapshot(session_id)?;
+        let dir = self
+            .inner
+            .handoff_dir
+            .lock()
+            .clone()
+            .ok_or_else(|| Error::new(ErrorCode::Io, "handoff directory is unavailable"))?;
+        let path = handoff::handoff_path(&dir, session_id);
+        let text = format!(
+            "{summary}\n\n{}",
+            handoff::render("Ataraxia", &snapshot.items, &snapshot.subagents)
+        );
+        handoff::write(&path, &text)?;
+        self.inner.handoffs.lock().insert(*session_id, path);
+        Ok(())
+    }
+
     /// Writes the record of `items` and `subagents` and queues the pointer to it for the next
     /// message the agent gets.
     fn write_handoff_of(
@@ -1727,6 +1748,15 @@ impl AgentRuntime for AgentHost {
     }
 
     fn start_session(&self, session: &ChatSession) -> Result<()> {
+        // A scheduled run and the window opening its chat can request the same process together.
+        let gate = self
+            .inner
+            .launch_locks
+            .lock()
+            .entry(session.id)
+            .or_default()
+            .clone();
+        let _launching = gate.lock();
         let mut carried = Vec::new();
         let mut carried_subagents = Vec::new();
         {
@@ -3952,6 +3982,79 @@ mod tests {
             ChatItem::Message(message) => !message.text.contains("continues a conversation"),
             _ => true,
         }));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn opening_a_chat_during_automation_start_does_not_launch_two_processes() {
+        struct SlowStart(Arc<std::sync::atomic::AtomicUsize>);
+        impl AgentBackend for SlowStart {
+            fn start(&self, context: BackendContext) -> Result<Arc<dyn BackendSession>> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(50));
+                FakeBackend::new(Duration::ZERO).start(context)
+            }
+        }
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let h = harness_with_backend(Arc::new(SlowStart(starts.clone())));
+        h.host.stop_session(&h.session.id);
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    barrier.wait();
+                    h.host.start_session(&h.session).expect("start");
+                });
+            }
+        });
+        assert_eq!(
+            starts.load(Ordering::SeqCst),
+            2,
+            "initial start and one shared restart"
+        );
+        h.host.stop_session(&h.session.id);
+    }
+
+    #[test]
+    fn usage_handoff_is_local_and_is_given_to_the_next_prompt_once() {
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let h = harness_with_backend(Arc::new(Recorder(Arc::clone(&prompts))));
+        let dir = std::env::temp_dir().join(format!("ataraxia-usage-handoff-{}", Uuid::new_v4()));
+        *h.host.inner.handoff_dir.lock() = Some(dir.clone());
+        h.host
+            .prompt(&h.session.id, "fix the parser")
+            .expect("prompt");
+        h.sink
+            .wait_for("permission", |events| pending_request(events).is_some());
+        let before = h
+            .host
+            .snapshot(&h.session.id)
+            .expect("snapshot")
+            .items
+            .len();
+        h.host
+            .save_handoff(&h.session.id, "Stopped at 95%; check parser.rs")
+            .expect("save");
+        assert_eq!(prompts.lock().len(), 1, "saving must not prompt an agent");
+        assert_eq!(
+            h.host
+                .snapshot(&h.session.id)
+                .expect("snapshot")
+                .items
+                .len(),
+            before
+        );
+        let path = handoff::handoff_path(&dir, &h.session.id);
+        let saved = std::fs::read_to_string(&path).expect("handoff file");
+        assert!(saved.contains("Stopped at 95%; check parser.rs"));
+        assert!(saved.contains("fix the parser"));
+        h.host.cancel(&h.session.id, None).expect("cancel");
+        h.sink
+            .wait_for("turn done", |events| turn_done(events).is_some());
+        h.host.prompt(&h.session.id, "continue").expect("continue");
+        assert!(prompts.lock()[1].contains(&path.display().to_string()));
+        assert!(!h.host.inner.handoffs.lock().contains_key(&h.session.id));
+        h.host.cancel(&h.session.id, None).expect("cancel");
         let _ = std::fs::remove_dir_all(dir);
     }
 

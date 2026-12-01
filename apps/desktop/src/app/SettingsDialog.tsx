@@ -13,6 +13,8 @@ import { VoicePanel } from "./VoiceSettings";
 import { WakePanel } from "./WakeSettings";
 import { UsageLimitPanel } from "./UsageLimitSettings";
 import { ResourcesSettings } from "./ResourcesSettings";
+import { AutomationsPanel } from "../automations/AutomationsPanel";
+import type { ChatSession, SessionId } from "../lib/workspace";
 import { RulesSettings } from "../rules/RulesSettings";
 import { MemoryPanel } from "../memory/MemoryPanel";
 import type { WorkspaceName } from "../memory/MemoryEditor";
@@ -23,7 +25,8 @@ const TABS = [
   { id: "pet", label: "Companion" },
   { id: "profiles", label: "Agent profiles" },
   { id: "resources", label: "Skills & MCP" },
-  { id: "rules", label: "Automations" },
+  { id: "automations", label: "Scheduled work" },
+  { id: "rules", label: "Rules" },
   { id: "memory", label: "Memory" },
   { id: "autocomplete", label: "Autocomplete" },
   { id: "voice", label: "Voice" },
@@ -37,6 +40,8 @@ export type TabId = (typeof TABS)[number]["id"];
 
 export function SettingsDialog({
   isOpen,
+  sessions = [],
+  onOpenSession = () => {},
   openTab,
   provider,
   workspace = null,
@@ -46,6 +51,8 @@ export function SettingsDialog({
   onClose,
 }: {
   isOpen: boolean;
+  sessions?: readonly ChatSession[];
+  onOpenSession?: (id: SessionId) => void;
   /** The section to open on, when it is asked for from elsewhere (the companion's own menu). */
   openTab?: TabId | null;
   provider: ProviderKind | null;
@@ -135,6 +142,8 @@ export function SettingsDialog({
             {tab === "profiles" ? <ProfileSettings /> : null}
 
             {tab === "resources" ? <ResourcesSettings repository={repository} workspace={workspace} /> : null}
+
+            {tab === "automations" ? <AutomationsPanel sessions={sessions} onOpenSession={(id) => { onClose(); onOpenSession(id); }} /> : null}
 
             {tab === "rules" ? <RulesSettings repository={repository} workspace={workspace} /> : null}
 

@@ -34,6 +34,13 @@ describe("normalizeUsageLimit", () => {
 });
 
 describe("createLimitGuard", () => {
+  it("reports simultaneous windows together without repeating either one", () => {
+    const guard = createLimitGuard();
+    guard.prime(usage(94, 94), NOW, 95);
+    expect(guard.observe(usage(95, 95), NOW, 95).map((item) => item.kind)).toEqual(["five_hour", "weekly"]);
+    expect(guard.observe(usage(96, 96), NOW, 95)).toEqual([]);
+  });
+
   it("reports a limit once when it gets to the threshold", () => {
     const guard = createLimitGuard();
     expect(guard.observe(usage(90), NOW, 95)).toEqual([]);

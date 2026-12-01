@@ -1,3 +1,4 @@
+import type { Job, JobDraft } from "../automations/api";
 // Browser-only stand-in for the Tauri IPC so the UI can be reviewed with `pnpm dev`.
 // Never loaded inside the real app (main.tsx checks for __TAURI_INTERNALS__).
 import { handleInsights, removeFile, searchableInsights } from "./insightsMock";
@@ -376,8 +377,22 @@ function emit(event: string, payload: unknown) {
   }
 }
 
+let devJobs: Job[] = [];
+
 function handle(cmd: string, args?: Record<string, unknown>): unknown {
   switch (cmd) {
+    case "automations_list": return devJobs;
+    case "automation_save": {
+      const draft = args?.draft as JobDraft;
+      const previous = devJobs.find((job) => job.id === args?.id);
+      const job: Job = { ...draft, id: previous?.id ?? crypto.randomUUID(), botSession: previous?.botSession ?? null, runs: previous?.runs ?? [] };
+      devJobs = [...devJobs.filter((item) => item.id !== job.id), job];
+      return job;
+    }
+    case "automation_delete": devJobs = devJobs.filter((item) => item.id !== args?.id); return null;
+    case "automation_stop": devJobs = devJobs.map((item) => item.id === args?.id ? { ...item, enabled: false } : item); return null;
+    case "multitask_roster": return [];
+    case "agent_save_handoff": return null;
     case "core_status": return "ready";
     case "speech_status": return { ready: false, engine: "built-in Whisper", streaming: true, needs_model: true, downloading: false, model: "fast", model_megabytes: 190, model_url: "", models: [{ id: "fast", name: "Fast (small)", megabytes: 190, downloaded: false }, { id: "accurate", name: "Accurate (large-v3-turbo)", megabytes: 574, downloaded: false }], problem: null, command: "", language: "", languages: [{ code: "", name: "Detect it" }, { code: "en", name: "English" }, { code: "pt", name: "Português" }] };
     case "speech_set": return handle("speech_status");

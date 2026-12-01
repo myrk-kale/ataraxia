@@ -466,6 +466,8 @@ pub trait Workbench: Send + Sync {
     fn post(&self, session: SessionId, args: &Value) -> Result<Value>;
     /// The manager makes a worker.
     fn spawn(&self, session: SessionId, args: &Value) -> Result<Value>;
+    /// The manager ends the run once its work is merged, and what is merged is cleared away.
+    fn finish(&self, session: SessionId, args: &Value) -> Result<Value>;
 }
 
 /// The built-in browser, as the tools an agent calls.
@@ -3128,6 +3130,13 @@ mod tests {
                 .push((session, "spawn".into(), args.clone()));
             Ok(json!({ "spawned": args["name"] }))
         }
+
+        fn finish(&self, session: SessionId, args: &Value) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "finish".into(), args.clone()));
+            Ok(json!({ "ended": true, "removed": ["money"] }))
+        }
     }
 
     fn fake_board(role: Option<crate::domain::Role>) -> Arc<FakeBoard> {
@@ -3157,7 +3166,12 @@ mod tests {
         };
         assert_eq!(
             names(&writer),
-            ["workbench_check", "workbench_post", "workbench_spawn"]
+            [
+                "workbench_check",
+                "workbench_post",
+                "workbench_spawn",
+                "workbench_finish"
+            ]
         );
         assert_eq!(names(&reader), ["workbench_check"]);
 
@@ -3165,7 +3179,7 @@ mod tests {
             tool_call(&server, &reader, "workbench_check", json!({ "full": true }));
         assert!(!failed);
         assert_eq!(read["workbench"], "Nothing new.");
-        for tool in ["workbench_post", "workbench_spawn"] {
+        for tool in ["workbench_post", "workbench_spawn", "workbench_finish"] {
             let (message, denied) = tool_call(
                 &server,
                 &reader,
@@ -3193,6 +3207,9 @@ mod tests {
         );
         assert!(!failed);
         assert_eq!(spawned["spawned"], "money");
+        let (finished, failed) = tool_call(&server, &writer, "workbench_finish", json!({}));
+        assert!(!failed);
+        assert_eq!(finished["removed"], json!(["money"]));
         // What the board refuses comes back as a reason the agent can act on.
         let (reason, failed) = tool_call(
             &server,
@@ -3209,11 +3226,11 @@ mod tests {
         );
 
         let calls = board.calls.lock();
-        assert_eq!(calls.len(), 4);
+        assert_eq!(calls.len(), 5);
         assert!(calls.iter().all(|(session, ..)| *session == chat));
         assert_eq!(calls[1].2["topic"], "type:Money");
         // Every call is in the audit trail, the writes marked as such.
-        assert_eq!(db.audit_count(), 6);
+        assert_eq!(db.audit_count(), 8);
     }
 
     #[test]

@@ -71,8 +71,9 @@ import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
 import { ProfileMark } from "./ProfileMark";
 import { ProfileSelect } from "./ProfileSelect";
-import { multitaskStart, multitaskStop } from "../lib/workbench";
+import { multitaskCleanupPlan, multitaskEnd, multitaskStart } from "../lib/workbench";
 import { MultitaskBar } from "../workbench/MultitaskBar";
+import { endNotice } from "../workbench/model";
 import { parseMultitask } from "../workbench/multitaskCommand";
 import { useMultitask } from "../workbench/useMultitask";
 import { QueuedMessages } from "./QueuedMessages";
@@ -411,10 +412,9 @@ export function ChatPanel({
   const cancelDictationRef = useRef(dictation.cancel);
   cancelDictationRef.current = dictation.cancel;
   useEffect(() => {
-    if (bare) {
-      return;
-    }
     function onKeyDown(event: globalThis.KeyboardEvent) {
+      const focusedChat = document.activeElement?.closest(".cg-chat");
+      if (focusedChat ? focusedChat !== composerRef.current?.closest(".cg-chat") : bare) return;
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey && event.code === "KeyM" && !event.repeat) {
         event.preventDefault();
         dictateRef.current();
@@ -601,9 +601,9 @@ export function ChatPanel({
         return;
       }
       try {
-        await multitaskStop(sessionId);
+        // Typed on purpose: it ends the run and clears away what is merged, as the End button does.
+        setAttachNotice(endNotice(await multitaskEnd(sessionId, true)));
         multitask.set(null);
-        setAttachNotice("Multitask ended. What the agents said stays on the workbench.");
       } catch (err) {
         setAttachNotice(errorText(err));
       }
@@ -1362,11 +1362,12 @@ export function ChatPanel({
             <MultitaskBar
               state={multitask.state}
               onOpenWorkbench={onOpenWorkbench}
-              onStop={() => {
-                void multitaskStop(sessionId)
-                  .then(() => {
+              onPlan={() => multitaskCleanupPlan(sessionId)}
+              onEnd={(cleanup) => {
+                void multitaskEnd(sessionId, cleanup)
+                  .then((report) => {
                     multitask.set(null);
-                    setAttachNotice("Multitask ended. What the agents said stays on the workbench.");
+                    setAttachNotice(endNotice(report));
                   })
                   .catch((err: unknown) => setAttachNotice(errorText(err)));
               }}
@@ -1488,7 +1489,8 @@ export function ChatPanel({
               </button>
             ) : (
             <div className="flex flex-none items-center gap-3">
-              {queues ? (
+              {/* Nothing to send, nothing to offer: the two buttons come with the first word. */}
+              {queues && (draft.trim() !== "" || attachments.length > 0) ? (
                 <>
                   <button
                     className="flex h-[29px] items-center gap-1.5 rounded-cg-md border border-cg-line-strong px-2.5 text-small text-cg-muted-strong hover:bg-cg-line hover:text-cg-ink disabled:cursor-not-allowed disabled:opacity-60"

@@ -1,4 +1,6 @@
 import {
+  Ellipsis,
+  X,
   Keyboard,
   Layers,
   ListTodo,
@@ -49,6 +51,7 @@ import { useInsightEvents } from "../lib/useInsightEvents";
 import { NewContext } from "../chat/NewContext";
 import { TerminalPanel } from "../terminal/TerminalPanel";
 import { Button } from "../ui/Button";
+import { Menu } from "../ui/Menu";
 import { Chip } from "../ui/Chip";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { QuietSelect } from "../ui/QuietSelect";
@@ -86,11 +89,14 @@ import {
 import { ArtifactsDrawer } from "./ArtifactsDrawer";
 import { EdgeNav } from "./EdgeNav";
 import { play, watchForTouch } from "./sound/sound";
+import type { SessionId } from "../lib/workspace";
+import { useLiveStatus } from "./useLiveStatus";
+import { useRoster } from "../workbench/useRoster";
 import { SessionsPanel } from "./SessionsPanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
-import { UsageLimitNotice, useUsageLimitStop, type LimitStop } from "./UsageLimitGuard";
+import { useUsageLimitStop } from "./UsageLimitGuard";
 import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
@@ -256,9 +262,12 @@ export function AppShell() {
   const [preferredProvider, setPreferredProvider] = useState<ProviderKind | null>(readStoredProvider);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [limitStop, setLimitStop] = useState<LimitStop | null>(null);
   const allSessions = useMemo(() => [...workspace.sessions, ...(workspace.other_sessions ?? [])], [workspace.sessions, workspace.other_sessions]);
-  useUsageLimitStop(allSessions, setLimitStop);
+  useUsageLimitStop(allSessions, setError);
+  const liveStatuses = useLiveStatus(allSessions);
+  const roster = useRoster(workspace.selected_workspace_id);
+  const [besideId, setBesideId] = useState<SessionId | null>(null);
+  const beside = allSessions.find((item) => item.id === besideId && item.id !== workspace.selected_session_id) ?? null;
   const { kind: theme, toggleKind: toggleTheme } = useAppearance();
   // The header is the window's title bar on macOS: it makes room for the window buttons.
   const titlebarInset = useTitlebarInset();
@@ -592,7 +601,7 @@ export function AppShell() {
     }
     // The app made chats (the workers of a multitask run): read the list again, with nothing
     // shown loading and the developer's own selection left where it is.
-    if (event.type === "sessions" && event.workspaceId === workspace.selected_workspace_id) {
+    if (event.type === "sessions") {
       void workspaceBootstrap()
         .then((snapshot) => setWorkspace(snapshot))
         .catch(() => {});
@@ -1129,17 +1138,6 @@ export function AppShell() {
 
           <span ref={setMeterSlot} className="flex items-center" />
 
-          <Tip label="MCP servers">
-            <Button
-              aria-label="MCP servers"
-              aria-pressed={mcpOpen}
-              variant="icon"
-              onClick={() => setMcpOpen(true)}
-            >
-              <Server aria-hidden="true" size={16} />
-            </Button>
-          </Tip>
-
           <Tip label="New chat">
             <Button
               aria-label="New chat"
@@ -1169,97 +1167,79 @@ export function AppShell() {
               <MessageCircle size={16} />
             </Button>
           </Tip>
-          <Tip label="Artifacts of this chat (Shift A)">
-            <Button
-              aria-label={`Artifacts of this chat${failedArtifacts > 0 ? `, ${failedArtifacts} failed` : ""}`}
-              className="relative"
-              disabled={!selectedSession}
-              variant="icon"
-              onClick={() => setArtifactsOpen(true)}
-            >
-              <Layers size={16} />
-              {failedArtifacts > 0 ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-cg-red px-1 text-small leading-none font-semibold text-cg-on-primary"
-                >
-                  {failedArtifacts}
-                </span>
-              ) : null}
-            </Button>
-          </Tip>
-          <Tip label="Tasks (Ctrl/⌘ T)">
-            <Button
-              aria-label="Tasks"
-              aria-pressed={tasksOpen}
-              variant="icon"
-              onClick={() => setTasksOpen((open) => !open)}
-            >
-              <ListTodo aria-hidden="true" size={16} />
-            </Button>
-          </Tip>
-          <Tip label="Memory graph (Ctrl/⌘ Shift G)">
-            <Button
-              aria-label="Memory graph"
-              aria-pressed={memoryOpen}
-              variant="icon"
-              onClick={() => setMemoryOpen((open) => !open)}
-            >
-              <Network aria-hidden="true" size={16} />
-            </Button>
-          </Tip>
-          <Tip label={workbenchNeeds > 0 ? `Workbench, ${workbenchNeeds} waiting for your approval (Ctrl/⌘ Shift E)` : "Workbench: follow the agents of /multitask (Ctrl/⌘ Shift E)"}>
-            <Button
-              aria-label={workbenchNeeds > 0 ? `Workbench, ${workbenchNeeds} waiting for your approval` : "Workbench"}
-              aria-pressed={space === "workbench"}
-              className="relative"
-              disabled={!workspace.selected_workspace_id}
-              variant="icon"
-              onClick={() => setSpace((current) => (current === "workbench" ? "chat" : "workbench"))}
-            >
-              <Users aria-hidden="true" size={16} />
-              {workbenchNeeds > 0 ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full border border-cg-amber bg-cg-panel px-1 text-small leading-none font-semibold text-cg-amber-text"
-                >
-                  {workbenchNeeds}
-                </span>
-              ) : null}
-            </Button>
-          </Tip>
-          <Tip label="Terminal (Ctrl `)">
-            <Button
-              aria-label="Toggle terminal"
-              aria-pressed={terminalOpen}
-              disabled={!selectedWorktree}
-              variant="icon"
-              onClick={() => setTerminalOpen((openPanel) => !openPanel)}
-            >
-              <TerminalSquare size={16} />
-            </Button>
-          </Tip>
-          <Tip label="Keyboard shortcuts (?)">
-            <Button aria-label="Keyboard shortcuts" variant="icon" onClick={() => setLegendOpen(true)}>
-              <Keyboard size={16} />
-            </Button>
-          </Tip>
           <Tip label="Settings">
             <Button aria-label="Settings" variant="icon" onClick={() => setSettingsOpen(true)}>
               <Settings size={16} />
             </Button>
           </Tip>
-          <Tip label={theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme"}>
-            <Button aria-label="Toggle theme" variant="icon" onClick={toggleTheme}>
-              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-            </Button>
-          </Tip>
+          {/* What is wanted now and then lives in one menu; what needs you shows on its button. */}
+          <Menu
+            groups={[
+              [
+                { label: "Tasks", hint: "Ctrl/⌘ T", icon: <ListTodo size={14} />, pressed: tasksOpen, onSelect: () => setTasksOpen((open) => !open) },
+                {
+                  label: "Artifacts of this chat",
+                  hint: "Shift A",
+                  icon: <Layers size={14} />,
+                  attention: failedArtifacts,
+                  disabled: !selectedSession,
+                  onSelect: () => setArtifactsOpen(true),
+                },
+                {
+                  label: "Workbench",
+                  hint: "Ctrl/⌘ Shift E",
+                  icon: <Users size={14} />,
+                  attention: workbenchNeeds,
+                  pressed: space === "workbench",
+                  disabled: !workspace.selected_workspace_id,
+                  onSelect: () => setSpace((current) => (current === "workbench" ? "chat" : "workbench")),
+                },
+                { label: "Memory graph", hint: "Ctrl/⌘ Shift G", icon: <Network size={14} />, pressed: memoryOpen, onSelect: () => setMemoryOpen((open) => !open) },
+              ],
+              [
+                { label: "Terminal", hint: "Ctrl `", icon: <TerminalSquare size={14} />, pressed: terminalOpen, disabled: !selectedWorktree, onSelect: () => setTerminalOpen((openPanel) => !openPanel) },
+                { label: "MCP servers", icon: <Server size={14} />, onSelect: () => setMcpOpen(true) },
+              ],
+              [
+                { label: "Keyboard shortcuts", hint: "?", icon: <Keyboard size={14} />, onSelect: () => setLegendOpen(true) },
+                {
+                  label: theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme",
+                  icon: theme === "dark" ? <Sun size={14} /> : <Moon size={14} />,
+                  onSelect: toggleTheme,
+                },
+              ],
+            ]}
+            icon={<Ellipsis aria-hidden="true" size={16} />}
+            label="More"
+            tip="More: tasks, artifacts, workbench, memory, terminal, MCP servers and the rest"
+          />
         </div>
       </header>
 
       {/* The dots float over the diagram; every other space leaves them a gutter. */}
       <div className={`relative min-h-0 flex-1 ${space === "flow" ? "" : "pr-10.5"}`}>
-        {space === "chat" ? <ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary> : null}
+        {space === "chat" ? (
+          <div className="flex h-full min-w-0 flex-col lg:flex-row">
+            <div className="min-h-0 min-w-0 flex-1"><ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary></div>
+            {beside ? (
+              <section aria-label={`Chat beside: ${beside.title}`} className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-cg-line lg:border-t-0 lg:border-l">
+                <header className="flex items-center justify-between gap-2 border-b border-cg-line px-4 py-2 text-small">
+                  <span className="truncate font-medium">{beside.title}</span>
+                  <Button aria-label="Close side chat" variant="icon" onClick={() => setBesideId(null)}><X size={14} /></Button>
+                </header>
+                <div className="min-h-0 flex-1"><ErrorBoundary key={beside.id} label="Side chat"><ChatPanel
+                  key={beside.id} session={beside} contextLabel={null} bare
+                  provider={providers?.find((item) => item.kind === beside.provider) ?? null}
+                  ownRoot={workspace.worktrees.find((item) => item.id === beside.worktree_id)?.path ?? null}
+                  onSessionChange={(updated) => setWorkspace((current) => ({ ...current,
+                    sessions: current.sessions.map((item) => item.id === updated.id ? updated : item),
+                    other_sessions: current.other_sessions?.map((item) => item.id === updated.id ? updated : item),
+                  }))}
+                /></ErrorBoundary></div>
+              </section>
+            ) : null}
+          </div>
+        ) : null}
 
         {visited.has("code") ? (
           <div className={space === "code" ? "h-full" : "hidden"}>
@@ -1321,6 +1301,9 @@ export function AppShell() {
 
         {sessionsOpen ? (
           <SessionsPanel
+            statuses={liveStatuses}
+            roster={roster}
+            onOpenBeside={(id) => { setBesideId(id); setSessionsOpen(false); setSpace("chat"); }}
             selectedId={workspace.selected_session_id}
             currentWorkspaceId={workspace.selected_workspace_id}
             otherSessions={workspace.other_sessions ?? []}
@@ -1446,6 +1429,8 @@ export function AppShell() {
         }}
       />
       <SettingsDialog
+        sessions={allSessions}
+        onOpenSession={openChat}
         isOpen={settingsOpen}
         openTab={settingsTab}
         provider={selectedSession?.provider ?? null}
@@ -1489,14 +1474,6 @@ export function AppShell() {
       <UpdatePrompt />
       <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
-      <UsageLimitNotice
-        stop={limitStop}
-        onClose={() => setLimitStop(null)}
-        onOpenSession={(id) => {
-          setLimitStop(null);
-          openChat(id);
-        }}
-      />
       <BrowserNotice inBrowser={space === "browser" || space === "chat"} onWatch={() => setSpace("browser")} />
     </div>
   );
