@@ -6,7 +6,7 @@ shows the file right there, in an `<object>`, and gives the developer a download
 start a server of your own for this: the one in Ataraxia is already running, only reachable from
 this machine, and cleans up after itself.
 
-This is the same for every agent (Claude, Codex, OpenCode, Cursor). Read `api.md` first for the
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Read `api.md` first for the
 environment variables and how to call the API.
 
 ## When it earns its place

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Scripted `agy acp` used by the Antigravity backend tests.
+
+Frame shapes follow the real `agy acp` (1.5.20): one `model` option with the thinking level apart
+as `thought_level`, the modes default / accept-edits / auto / plan, `usage_update` and an
+`end_turn` stop reason. The prompt text selects the scenario:
+  state -> says the model, thinking level and mode of the session
+  env   -> says whether the process was started with agy's updater switched off
+  other -> short streamed reply
+`--no-plan` leaves the plan mode out. `--signed-out` answers `session/new` with the error agy
+gives without a login.
+"""
+import json
+import os
+import sys
+
+SESSION = "agy-mock-session"
+STATE = {"model": "gemini-4-hydrogen", "thought_level": "high", "mode": "default"}
+NO_PLAN = "--no-plan" in sys.argv
+SIGNED_OUT = "--signed-out" in sys.argv
+
+
+def send(frame):
+    frame["jsonrpc"] = "2.0"
+    sys.stdout.write(json.dumps(frame) + "\n")
+    sys.stdout.flush()
+
+
+def config_options():
+    modes = [{"value": "default", "name": "Default",
+              "description": "Ask before edits and commands, per your permission settings."},
+             {"value": "accept-edits", "name": "Accept edits"},
+             {"value": "auto", "name": "Auto"}]
+    if not NO_PLAN:
+        modes.append({"value": "plan", "name": "Plan"})
+    return [
+        {"id": "model", "name": "Model", "category": "model", "type": "select",
+         "currentValue": STATE["model"],
+         "options": [{"value": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"}]},
+        {"id": "thought_level", "name": "Thinking Level", "category": "thought_level",
+         "type": "select", "currentValue": STATE["thought_level"],
+         "options": [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"},
+                     {"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra"}]},
+        {"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": STATE["mode"], "options": modes},
+    ]
+
+
+def say(text):
+    send({"method": "session/update", "params": {"sessionId": SESSION, "update": {
+        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+
+
+def prompt_text(params):
+    return "".join(part.get("text", "") for part in params.get("prompt", []))
+
+
+def main():
+    for line in sys.stdin:
+        frame = json.loads(line)
+        ident, method, params = frame.get("id"), frame.get("method"), frame.get("params", {})
+        if method == "initialize":
+            send({"id": ident, "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "promptCapabilities": {"image": True, "audio": False, "embeddedContext": True},
+                    "sessionCapabilities": {"resume": {}, "close": {}, "load": {}, "list": {},
+                                            "additionalDirectories": {}},
+                    "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}}},
+                "agentInfo": {"name": "Antigravity ACP Server", "version": "1.5.20"},
+                "authMethods": [{"id": "oauth-personal", "name": "Log in with Google"}]}})
+        elif method == "session/new":
+            if SIGNED_OUT:
+                send({"id": ident, "error": {"code": -32000, "message": "Authentication required"}})
+                continue
+            send({"id": ident, "result": {"sessionId": SESSION, "configOptions": config_options()}})
+        elif method == "session/resume":
+            if params.get("sessionId") != SESSION:
+                send({"id": ident, "error": {"code": -32602, "message": "session not found"}})
+                continue
+            send({"id": ident, "result": {"configOptions": config_options()}})
+        elif method == "session/set_config_option":
+            config_id, value = params["configId"], params["value"]
+            if config_id not in STATE:
+                send({"id": ident, "error": {"code": -32602, "message": "unknown option"}})
+                continue
+            STATE[config_id] = value
+            send({"id": ident, "result": {"configOptions": config_options()}})
+        elif method == "session/prompt":
+            text = prompt_text(params)
+            if "state" in text:
+                say("model=%s thinking=%s mode=%s" % (
+                    STATE["model"], STATE["thought_level"], STATE["mode"]))
+            elif "env" in text:
+                say("updater_off=%s" % str(os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE") == "true").lower())
+            else:
+                say("pong")
+            send({"method": "session/update", "params": {"sessionId": SESSION, "update": {
+                "sessionUpdate": "usage_update", "used": 16489, "size": 1048576}}})
+            send({"id": ident, "result": {"stopReason": "end_turn"}})
+        elif ident is not None and method:
+            send({"id": ident, "result": {}})
+
+
+main()
