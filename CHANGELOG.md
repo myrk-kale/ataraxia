@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-01
+
 ### Added
 
 - Settings > Scheduled work creates named automations and persistent bots. Automations start fresh chats;
