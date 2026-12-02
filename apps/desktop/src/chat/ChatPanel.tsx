@@ -1193,8 +1193,7 @@ export function ChatPanel({
                   <DecisionsCard
                     review={decisionReview}
                     decisions={row.decisions}
-                    onOpenFullscreen={onOpenDecisions}
-                    onOpenFile={onOpenFile ? (path, line) => onOpenFile({ path, line, endLine: null }) : undefined}
+                    onOpen={() => onOpenDecisions?.()}
                   />
                 )}
                 scrollRef={scrollRef}

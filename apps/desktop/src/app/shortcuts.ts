@@ -23,6 +23,8 @@ export type ShortcutContext = {
   space: SpaceId;
   /** A dialog, palette or drawer is open and owns the keyboard. */
   overlay: boolean;
+  /** The open overlay is a reading view (decisions full screen) that BTW may be summoned over. */
+  btwOver?: boolean;
 };
 
 /** The subset of a keyboard event the resolver reads, so it is testable without a DOM. */
@@ -110,6 +112,11 @@ export function resolveShortcut(event: KeyLike, context: ShortcutContext): Short
   const inEditor = matches(event.target, ".monaco-editor") && !matches(event.target, "[data-editor-readonly='true']");
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
+  // Over a reading view the bar still opens, even from its comment field: BTW is how a question
+  // about what is on screen gets asked.
+  if (context.overlay && context.btwOver && mod && !event.altKey && key === "k" && !event.repeat) {
+    return { type: "btw", private: event.shiftKey };
+  }
   if (context.overlay) {
     return null;
   }

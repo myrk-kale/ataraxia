@@ -32,6 +32,10 @@ describe("a decision review", () => {
     expect(reviewOrder(list).map((item) => item.seq)).toEqual([2, 5, 1, 4]);
   });
 
+  it("keeps one superseded decision when asked, for a search hit", () => {
+    expect(reviewOrder(list, "d3").map((item) => item.seq)).toEqual([2, 5, 1, 3, 4]);
+  });
+
   it("counts what is left and what was decided", () => {
     expect(tally(list)).toEqual({ total: 4, pending: 2, approved: 1, rejected: 1 });
     expect(cardLabel(tally(list))).toBe("2 decisions to review");
