@@ -62,6 +62,15 @@ describe("shortcuts", () => {
     expect(resolveShortcut(press("l", { metaKey: true, shiftKey: true }, editor.firstElementChild), idle)).toBeNull();
   });
 
+  it("opens a new window with Ctrl/Cmd+Shift+N, except inside the editor and with a dialog open", () => {
+    expect(resolveShortcut(press("n", { metaKey: true, shiftKey: true }), idle)).toEqual({ type: "new-window" });
+    expect(resolveShortcut(press("N", { ctrlKey: true, shiftKey: true }, el("<input>")), idle)).toEqual({ type: "new-window" });
+    expect(resolveShortcut(press("n", { metaKey: true }), idle)).toBeNull();
+    expect(resolveShortcut(press("n", { metaKey: true, shiftKey: true }), { ...idle, overlay: true })).toBeNull();
+    const editor = el('<div class="monaco-editor"><textarea></textarea></div>');
+    expect(resolveShortcut(press("n", { metaKey: true, shiftKey: true }, editor.firstElementChild), idle)).toBeNull();
+  });
+
   it("opens the workbench with Ctrl/Cmd+Shift+E, except inside the editor and with a dialog open", () => {
     expect(resolveShortcut(press("e", { metaKey: true, shiftKey: true }), idle)).toEqual({ type: "workbench" });
     expect(resolveShortcut(press("E", { ctrlKey: true, shiftKey: true }, el("<input>")), idle)).toEqual({ type: "workbench" });

@@ -1,4 +1,4 @@
-import { Check, CircleX, Columns2, Loader2, ShieldAlert, Trash2, X } from "lucide-react";
+import { Check, CircleX, AppWindow, Loader2, ShieldAlert, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ProviderMark } from "../chat/ProviderMark";
 import { PROVIDER_LABELS } from "../lib/agent";
@@ -93,7 +93,7 @@ export function SessionsPanel({
   sessions,
   statuses,
   roster = [],
-  onOpenBeside,
+  onOpenInWindow,
   otherSessions = [],
   workspaces = [],
   currentWorkspaceId = null,
@@ -106,7 +106,8 @@ export function SessionsPanel({
 }: {
   statuses?: ReadonlyMap<SessionId, SessionStatus>;
   roster?: readonly RosterEntry[];
-  onOpenBeside?: (id: SessionId) => void;
+  /** Open this chat in a window of its own (or bring forward the one that has it). */
+  onOpenInWindow?: (id: SessionId) => void;
   /** The chats of the workspace on screen. */
   sessions: ChatSession[];
   /** The chats of every other workspace. Choosing one moves to its workspace. */
@@ -243,10 +244,10 @@ export function SessionsPanel({
                           </small>
                         </span>
                       </button>
-                      {onOpenBeside && !selected && !asking ? <button
-                        aria-label={`Open beside: ${session.title}`} title="Open this chat beside the current one"
+                      {onOpenInWindow && !selected && !asking ? <button
+                        aria-label={`Open in a new window: ${session.title}`} title="Open this chat in its own window"
                         className="mt-2.5 grid h-7 w-7 flex-none place-items-center rounded-cg-sm text-cg-muted hover:bg-cg-line hover:text-cg-ink"
-                        type="button" onClick={() => onOpenBeside(session.id)}><Columns2 aria-hidden="true" size={14} /></button> : null}
+                        type="button" onClick={() => onOpenInWindow(session.id)}><AppWindow aria-hidden="true" size={14} /></button> : null}
                       {asking ? (
                         <div className="flex flex-none items-center gap-1 py-2.5 pr-2">
                           <button

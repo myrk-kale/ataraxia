@@ -2509,6 +2509,7 @@ fn deleting_a_chat_takes_everything_under_it_and_leaves_the_code_and_the_other_c
     w.engine.stop_session_for_delete(w.session.id);
     let git = GitCli;
     let service = WorkspaceService {
+        window: None,
         git: &git,
         store: w.db.as_ref(),
     };

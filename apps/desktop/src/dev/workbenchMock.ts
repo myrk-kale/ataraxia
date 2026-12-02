@@ -39,6 +39,8 @@ const people: Record<string, Person> = {
 
 let seq = 0;
 let entries: EntryView[] = [];
+/** How far each agent has read: what is past it and meant for it is unread. */
+let reads: Record<string, number> = {};
 let ended = preset === "ended";
 
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -127,6 +129,37 @@ function seed() {
   }
 }
 seed();
+// Everyone has read what was said up to the middle of the run; the last messages wait for their reader.
+reads = { s1: seq, s2: seq - 2, s3: seq - 3, s4: seq - 4 };
+
+/**
+ * A run that moves, for `pnpm dev`: every few seconds an agent says something, and one that was
+ * behind reads what waits for it. Turn it off with `?workbench=still`.
+ */
+const script: (() => void)[] = [
+  () => add({ kind: "note", author: "s3", text: "Starting on the dispatcher tests now.", ...to("s2") }, 0),
+  () => (reads.s2 = seq),
+  () => add({ kind: "decision", author: "s2", topic: "route:/cache", text: "Cache keys are prefixed with the tenant id.", why: "Tenants share one Redis." }, 0),
+  () => (reads.s3 = seq),
+  () => (reads.s4 = seq),
+  () => add({ kind: "question", author: "s4", text: "Is 60 seconds the TTL to document?", ...to("s1") }, 0),
+  () => (reads.s1 = seq),
+  () => add({ kind: "note", author: "s1", text: "Yes, 60 seconds. Keep it short.", ...to("s4") }, 0),
+  () => (reads.s4 = seq),
+];
+let live = false;
+function goLive(emit: Emit) {
+  if (live || preset === "empty" || preset === "ended" || preset === "still") {
+    return;
+  }
+  live = true;
+  let step = 0;
+  window.setInterval(() => {
+    script[step % script.length]();
+    step += 1;
+    emit("insight://event", { type: "workbench", workspaceId: WORKSPACE });
+  }, 4500);
+}
 
 function memberViews(): MemberView[] {
   return Object.entries(people).map(([id, person]) => {
@@ -143,6 +176,7 @@ function memberViews(): MemberView[] {
       additions: person.files[1],
       deletions: person.files[2],
       lastPostAt: last?.createdAt ?? null,
+      readSeq: reads[id] ?? 0,
       reported: person.reported,
       problem: null,
     };
@@ -216,7 +250,13 @@ export function handleWorkbench(cmd: string, args: Record<string, unknown> | und
   };
   switch (cmd) {
     case "workbench_view":
+      goLive(emit);
       return { handled: true, value: view() };
+    case "workbench_clear": {
+      const removed = entries.length;
+      entries = [];
+      return done(removed);
+    }
     case "multitask_state":
       return { handled: true, value: args?.sessionId === MANAGER || preset !== "empty" ? state : null };
     case "multitask_start": {

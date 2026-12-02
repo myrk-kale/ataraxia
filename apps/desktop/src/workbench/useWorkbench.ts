@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, useInsightEvents } from "../lib/useInsightEvents";
 import { workbenchView, type CrewId, type WorkbenchView } from "../lib/workbench";
+import type { SessionId } from "../lib/workspace";
 import { LOADING, READY, type LoadState } from "../ui/State";
 import { statusOf } from "./model";
 
@@ -11,7 +12,7 @@ export const CALM_EVERY_MS = 8_000;
 export const BACKGROUND_EVERY_MS = 15_000;
 
 /**
- * The multitask run of a workspace, kept fresh: read when the app opens, again whenever the app says
+ * The multitask run of a chat, kept fresh: read when the app opens, again whenever the app says
  * something changed, and on a timer (what the workers did to their files is read from git, so it has
  * no event of its own). While the screen is `live` that is every few seconds; away from it, every so
  * often and only while a run goes on, so the nav can say that a worker waits for the developer.
@@ -19,12 +20,12 @@ export const BACKGROUND_EVERY_MS = 15_000;
  * A read that fails keeps what is already on screen and says so in `stale`: one hiccup should not
  * wipe what somebody is reading.
  */
-export function useWorkbench(workspaceId: string | null, live: boolean, crewId: CrewId | null = null) {
+export function useWorkbench(workspaceId: string | null, sessionId: SessionId | null, live: boolean, crewId: CrewId | null = null) {
   const [view, setView] = useState<WorkbenchView | null>(null);
   const [state, setState] = useState<LoadState>(LOADING);
   const [stale, setStale] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
-  const current = useRef({ workspaceId, crewId });
+  const current = useRef({ workspaceId, sessionId, crewId });
   const busy = useRef(false);
   const inFlight = useRef(false);
   const again = useRef(false);
@@ -34,18 +35,18 @@ export function useWorkbench(workspaceId: string | null, live: boolean, crewId: 
   isLive.current = live;
 
   useEffect(() => {
-    current.current = { workspaceId, crewId };
-    // Another workspace is another board; another run of the same one keeps what is shown until the next read.
+    current.current = { workspaceId, sessionId, crewId };
+    // Another chat is another board; another run of the same chat keeps what is shown until the next read.
     running.current = null;
     setView(null);
     setStale(null);
     setUpdatedAt(null);
     setState(LOADING);
-  }, [workspaceId]);
+  }, [workspaceId, sessionId]);
 
   useEffect(() => {
-    current.current = { workspaceId, crewId };
-  }, [workspaceId, crewId]);
+    current.current = { workspaceId, sessionId, crewId };
+  }, [workspaceId, sessionId, crewId]);
 
   const load = useCallback(async () => {
     if (!workspaceId) {
@@ -62,8 +63,8 @@ export function useWorkbench(workspaceId: string | null, live: boolean, crewId: 
         again.current = false;
         const asked = current.current;
         try {
-          const next = await workbenchView(workspaceId, asked.crewId);
-          if (current.current.workspaceId !== workspaceId) {
+          const next = await workbenchView(workspaceId, asked.sessionId, asked.crewId);
+          if (current.current.workspaceId !== workspaceId || current.current.sessionId !== asked.sessionId) {
             return;
           }
           // The run was changed while this read was on its way: read again.
@@ -78,7 +79,7 @@ export function useWorkbench(workspaceId: string | null, live: boolean, crewId: 
           setStale(null);
           setUpdatedAt(Date.now());
         } catch (err) {
-          if (current.current.workspaceId !== workspaceId) {
+          if (current.current.workspaceId !== workspaceId || current.current.sessionId !== asked.sessionId) {
             return;
           }
           const message = errorText(err);
@@ -91,10 +92,10 @@ export function useWorkbench(workspaceId: string | null, live: boolean, crewId: 
     }
   }, [workspaceId]);
 
-  // Another run asked for: read it now.
+  // Another chat, or another run asked for: read it now.
   useEffect(() => {
     void load();
-  }, [crewId, load]);
+  }, [sessionId, crewId, load]);
 
   useEffect(() => {
     if (!workspaceId) {

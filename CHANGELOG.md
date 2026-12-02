@@ -6,6 +6,27 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- Two chats at once are now two windows, not a panel squeezed beside the chat. The "open beside" button of
+  the Sessions list opens the chat in a window of its own, or brings forward the window that already has
+  it. `Ctrl/⌘ Shift N` (or More > New window) opens another window where you are. Each window has its own
+  workspace, branch, worktree and chat, whichever they are; agents, terminals and git are shared. Windows
+  left open when you quit come back where they were.
+- The Workbench follows the chat you have open, not the whole workspace: a manager or a worker sees its own
+  run, and a chat that is on no run sees how to start one.
+- The "Read-only…" strip at the bottom of the Workbench is gone.
+
+### Added
+
+- The Workbench opens on a "universe": each agent is a drop of liquid, and a message is a droplet that
+  crosses to the agent it is for. What an agent has not read yet circles it; when it reads, the droplet is
+  drawn in. Agents that talk are joined by a thin line, and what was just said appears under the name.
+  The old list stays one press away, under Feed.
+- Pressing an agent opens its whole chat in a drawer along the right edge, permission prompts included.
+- Clear on the Workbench wipes what the agents of a run said to each other (after asking). On a run that
+  goes on, the last word of a worker that already reported stays, so the run does not look unfinished.
+
 ## [0.31.1] - 2026-12-01
 
 ### Changed

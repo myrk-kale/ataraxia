@@ -29,8 +29,10 @@ pub fn run() {
             app.manage(state);
             app.manage(adapters::lsp::LspManager::new(app.handle().clone()));
             tauri_api::follow_git(app.handle());
+            tauri_api::windows::restore(app.handle(), &app.state::<tauri_api::AppState>());
             Ok(())
         })
+        .on_window_event(|window, event| tauri_api::windows::on_window_event(window, event))
         .invoke_handler(tauri::generate_handler![
             tauri_api::core_status,
             tauri_api::workspace_bootstrap,
@@ -53,6 +55,8 @@ pub fn run() {
             tauri_api::workspace_create_session,
             tauri_api::workspace_open_session,
             tauri_api::workspace_delete_session,
+            tauri_api::windows::window_open,
+            tauri_api::windows::window_label,
             tauri_api::terminal_ensure,
             tauri_api::terminal_write,
             tauri_api::terminal_resize,
@@ -204,6 +208,7 @@ pub fn run() {
             tauri_api::memory_link,
             tauri_api::memory_unlink,
             tauri_api::workbench_view,
+            tauri_api::workbench_clear,
             tauri_api::multitask_start,
             tauri_api::multitask_stop,
             tauri_api::multitask_roster,
@@ -216,6 +221,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Ataraxia")
         .run(|app_handle, event| {
+            if let RunEvent::ExitRequested { .. } = event {
+                tauri_api::windows::quitting();
+            }
             if let RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<tauri_api::AppState>() {
                     state.pty.shutdown_all();

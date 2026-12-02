@@ -78,6 +78,7 @@ function member(over: Partial<MemberView> & Pick<MemberView, "sessionId" | "titl
     additions: 0,
     deletions: 0,
     lastPostAt: null,
+    readSeq: 0,
     reported: false,
     problem: null,
     ...over,
@@ -149,8 +150,8 @@ const opened: string[] = [];
 const filesOpened: [string, number | null][] = [];
 const picked: (string | null)[] = [];
 
-function Harness({ visible = true, crewId = null }: { visible?: boolean; crewId?: string | null }) {
-  const state = useWorkbench("ws1", visible, crewId);
+function Harness({ visible = true, crewId = null, view = "feed", chat = false }: { visible?: boolean; crewId?: string | null; view?: "universe" | "feed"; chat?: boolean }) {
+  const state = useWorkbench("ws1", "s1", visible, crewId);
   return (
     <WorkbenchSpace
       board={state}
@@ -159,6 +160,8 @@ function Harness({ visible = true, crewId = null }: { visible?: boolean; crewId?
       onOpenChat={(id) => opened.push(id)}
       onOpenFile={(path, line) => filesOpened.push([path, line])}
       onPickCrew={(id) => picked.push(id)}
+      initialView={view}
+      renderChat={chat ? (id) => <p>chat of {id}</p> : undefined}
     />
   );
 }
@@ -225,7 +228,9 @@ describe("the workbench, read as a chat", () => {
     // Read-only: no field, no form, no send button anywhere.
     expect(host.querySelector("textarea, input, form, select")).toBeNull();
     expect(buttons().some((button) => /send|reply|post/i.test(button.textContent ?? ""))).toBe(false);
-    expect(text).toContain("Read-only. You speak to the manager, Lead, in its chat.");
+    // The strip that said so is gone: the screen is read-only without a banner.
+    expect(text).not.toContain("Read-only. You speak to the manager");
+    expect(buttonNamed("Open the manager's chat")).toBeUndefined();
   });
 
   it("names the run, where it stands and what it is for", async () => {
@@ -269,14 +274,30 @@ describe("the workbench, read as a chat", () => {
     expect(text.match(/no changes yet/g)).toHaveLength(1);
   });
 
-  it("opens the chat of an agent, from the roster, from its name and from the footer", async () => {
+  it("opens the chat of an agent, from the roster and from its name", async () => {
     await mount();
     await click(buttonNamed("Open the chat of Alice"));
     expect(opened).toEqual([ALICE]);
     await click(buttons(host.querySelector("ol")!).find((button) => button.textContent === "Bob"));
     expect(opened).toEqual([ALICE, BOB]);
-    await click(buttonNamed("Open the manager's chat"));
-    expect(opened).toEqual([ALICE, BOB, LEAD]);
+  });
+
+  it("asks which chat's run to read, and reads again when the chat changes", async () => {
+    await mount();
+    expect(views().at(-1)?.args).toMatchObject({ workspaceId: "ws1", sessionId: "s1" });
+  });
+
+  it("clears what the agents said, after asking, and reads the run again", async () => {
+    await mount();
+    await click(buttonNamed("Clear"));
+    expect(calls.some((call) => call.cmd === "workbench_clear")).toBe(false);
+    await click(buttonNamed("Cancel"));
+    expect(calls.some((call) => call.cmd === "workbench_clear")).toBe(false);
+    await click(buttonNamed("Clear"));
+    const before = views().length;
+    await click(buttons().filter((button) => button.textContent?.trim() === "Clear").at(-1));
+    expect(calls.find((call) => call.cmd === "workbench_clear")?.args).toEqual({ crewId: "crew-1" });
+    expect(views().length).toBeGreaterThan(before);
   });
 
   it("opens the file a message points at, at its line", async () => {
@@ -319,6 +340,41 @@ describe("the workbench, read as a chat", () => {
     board.crews = [summary(), older];
     await appSays({ type: "workbench", workspaceId: "ws1" });
     expect(host.querySelector('[aria-label="Run"]')).toBeTruthy();
+  });
+});
+
+describe("the universe", () => {
+  it("shows each agent as a button, and Feed is one press away", async () => {
+    await mount({ view: "universe" });
+    const group = host.querySelector('[aria-label="Agents on the run"]')!;
+    expect([...group.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Open the chat of Lead",
+      "Open the chat of Alice",
+      "Open the chat of Bob",
+      "Open the chat of Carol",
+    ]);
+    expect(host.querySelector("ol")).toBeNull();
+    await click(buttons().find((button) => button.textContent === "Feed"));
+    expect(host.querySelector('ol[aria-label^="Messages"]')).toBeTruthy();
+  });
+
+  it("opens the whole chat of an agent on the side, and closes it again", async () => {
+    await mount({ view: "universe", chat: true });
+    expect(host.querySelector("aside")).toBeNull();
+    await click(buttonNamed("Open the chat of Alice"));
+    const drawer = host.querySelector("aside")!;
+    expect(drawer.getAttribute("aria-label")).toBe("Chat of Alice");
+    expect(drawer.textContent).toContain(`chat of ${ALICE}`);
+    await click(buttonNamed("Open the chat of Bob"));
+    expect(host.querySelector("aside")!.textContent).toContain(`chat of ${BOB}`);
+    await click(buttonNamed("Close the chat"));
+    expect(host.querySelector("aside")).toBeNull();
+  });
+
+  it("goes to the chat itself where there is no drawer", async () => {
+    await mount({ view: "universe" });
+    await click(buttonNamed("Open the chat of Alice"));
+    expect(opened).toEqual([ALICE]);
   });
 });
 
