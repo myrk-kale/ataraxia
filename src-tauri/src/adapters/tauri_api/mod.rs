@@ -7,6 +7,7 @@ mod events;
 mod insights;
 mod lsp;
 mod memory;
+pub mod menu;
 mod resources;
 mod rules;
 mod speech;

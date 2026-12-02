@@ -28,10 +28,12 @@ pub fn run() {
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             app.manage(state);
             app.manage(adapters::lsp::LspManager::new(app.handle().clone()));
+            tauri_api::menu::install(app.handle())?;
             tauri_api::follow_git(app.handle());
             tauri_api::windows::restore(app.handle(), &app.state::<tauri_api::AppState>());
             Ok(())
         })
+        .on_menu_event(tauri_api::menu::on_menu_event)
         .on_window_event(|window, event| tauri_api::windows::on_window_event(window, event))
         .invoke_handler(tauri::generate_handler![
             tauri_api::core_status,
