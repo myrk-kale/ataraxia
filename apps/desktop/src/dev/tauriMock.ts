@@ -17,11 +17,14 @@ const worktrees = [
 ];
 const session = { id: "s1", repository_id: "r1", worktree_id: "w1", provider: "claude", title: "Add caching and tests", status: "ready", model: null as string | null, effort: null as string | null, agent: null as string | null, created_at: now, updated_at: now, last_opened_at: now };
 
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+// s2 to s4 are the workers of the run s1 manages (see multitask_roster), each in a different state.
 const sessions = [
   session,
-  { ...session, id: "s2", worktree_id: "w1", title: "Redis cache" },
-  { ...session, id: "s3", worktree_id: "w2", title: "Service tests" },
-  { ...session, id: "s4", worktree_id: "w2", title: "API docs" },
+  { ...session, id: "s2", worktree_id: "w1", title: "Redis cache", status: "working", updated_at: minutesAgo(1) },
+  { ...session, id: "s3", worktree_id: "w2", title: "Service tests", status: "waiting-permission", updated_at: minutesAgo(7) },
+  { ...session, id: "s4", worktree_id: "w2", title: "API docs", updated_at: minutesAgo(26) },
 ];
 
 // The developer's tasks, kept in memory for the browser preview.
@@ -391,7 +394,11 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     }
     case "automation_delete": devJobs = devJobs.filter((item) => item.id !== args?.id); return null;
     case "automation_stop": devJobs = devJobs.map((item) => item.id === args?.id ? { ...item, enabled: false } : item); return null;
-    case "multitask_roster": return [];
+    case "multitask_roster": return [
+      { sessionId: "s2", crewId: "c1", manager: "s1", role: "worker", reported: false },
+      { sessionId: "s3", crewId: "c1", manager: "s1", role: "worker", reported: false },
+      { sessionId: "s4", crewId: "c1", manager: "s1", role: "worker", reported: true },
+    ];
     case "agent_save_handoff": return null;
     case "core_status": return "ready";
     case "speech_status": return { ready: false, engine: "built-in Whisper", streaming: true, needs_model: true, downloading: false, model: "fast", model_megabytes: 190, model_url: "", models: [{ id: "fast", name: "Fast (small)", megabytes: 190, downloaded: false }, { id: "accurate", name: "Accurate (large-v3-turbo)", megabytes: 574, downloaded: false }], problem: null, command: "", language: "", languages: [{ code: "", name: "Detect it" }, { code: "en", name: "English" }, { code: "pt", name: "Português" }] };

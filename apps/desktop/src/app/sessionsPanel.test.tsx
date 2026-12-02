@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import type { ChatSession, Workspace, Worktree } from "../lib/workspace";
-import { groupByWorkspace, placeLabel, SessionsPanel } from "./SessionsPanel";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RosterEntry } from "../lib/workbench";
+import type { ChatSession, SessionId, SessionStatus, Workspace, Worktree } from "../lib/workspace";
+import { groupByWorkspace, placeLabel, rowState, SessionsPanel } from "./SessionsPanel";
 
 function workspace(id: string, name: string): Workspace {
   return { id, name, repository_ids: [], created_at: "t", updated_at: "t" };
@@ -78,5 +79,87 @@ describe("chats by workspace", () => {
     expect(html).toContain("Cart bug");
     expect(html).toContain("Fix feed");
     expect(html).not.toContain("Empty");
+  });
+});
+
+describe("what each chat in the list is doing", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("marks a chat that works, is blocked on you, failed, or is a worker that reported, and no other", () => {
+    expect(rowState("working", false)).toBe("working");
+    expect(rowState("waiting-permission", false)).toBe("approval");
+    expect(rowState("failed", false)).toBe("failed");
+    expect(rowState("ready", true)).toBe("done");
+    expect(rowState("idle", false)).toBeNull();
+    expect(rowState("ready", false)).toBeNull();
+  });
+
+  it("says it in words, and when the chat last changed unless it is happening now", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-02T12:00:00Z"));
+    const at = (id: string, title: string, minutesAgo: number, provider: ChatSession["provider"] = "claude"): ChatSession => ({
+      ...chat(id, "a", title),
+      status: "ready",
+      provider,
+      updated_at: new Date(Date.parse("2026-12-02T12:00:00Z") - minutesAgo * 60_000).toISOString(),
+    });
+    const sessions = [
+      at("1", "Manager chat", 5),
+      at("2", "Works now", 1),
+      at("3", "Asks you", 7),
+      at("4", "Broke", 120, "codex"),
+      at("5", "Reported", 3 * 24 * 60),
+    ];
+    const worker = (sessionId: string, reported = false): RosterEntry => ({ sessionId, crewId: "c", manager: "1", role: "worker", reported });
+    const statuses = new Map<SessionId, SessionStatus>([
+      ["2", "working"],
+      ["3", "waiting-permission"],
+      ["4", "failed"],
+    ]);
+    const html = renderToStaticMarkup(
+      <SessionsPanel
+        currentWorkspaceId="a"
+        roster={[{ sessionId: "1", crewId: "c", manager: "1", role: "manager", reported: false }, worker("2"), worker("3"), worker("4"), worker("5", true)]}
+        selectedId="1"
+        sessions={sessions}
+        statuses={statuses}
+        workspaces={[workspace("a", "Shop")]}
+        worktrees={[worktree]}
+        onClose={() => undefined}
+        onDelete={() => undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(html).toContain("worker · working");
+    expect(html).toContain("worker · needs approval");
+    expect(html).toContain("worker · failed");
+    expect(html).toContain("worker · done");
+    expect(html).toContain("Claude Code · manager");
+    expect(html).toContain("Codex · worker · failed");
+    // The time of the manager, of the chat that broke and of the one that reported; none for the two happening now.
+    expect(html).toContain("5 min ago");
+    expect(html).toContain("2 h ago");
+    expect(html).toContain("3 d ago");
+    expect(html).not.toContain("1 min ago");
+    expect(html).not.toContain("7 min ago");
+    // Workers stay under their manager.
+    expect(html.indexOf("Manager chat")).toBeLessThan(html.indexOf("Works now"));
+  });
+
+  it("leaves the time out when the chat has no usable one", () => {
+    const html = renderToStaticMarkup(
+      <SessionsPanel
+        currentWorkspaceId="a"
+        selectedId="1"
+        sessions={[chat("1", "a", "Cart bug")]}
+        workspaces={[workspace("a", "Shop")]}
+        worktrees={[worktree]}
+        onClose={() => undefined}
+        onDelete={() => undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(html).toContain("Cart bug");
+    expect(html).not.toContain(" ago");
+    expect(html).not.toContain("just now");
   });
 });

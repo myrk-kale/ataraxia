@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   Ellipsis,
   X,
   Keyboard,
@@ -1199,6 +1200,14 @@ export function AppShell() {
               [
                 { label: "Terminal", hint: "Ctrl `", icon: <TerminalSquare size={14} />, pressed: terminalOpen, disabled: !selectedWorktree, onSelect: () => setTerminalOpen((openPanel) => !openPanel) },
                 { label: "MCP servers", icon: <Server size={14} />, onSelect: () => setMcpOpen(true) },
+                {
+                  label: "Scheduled work",
+                  icon: <CalendarClock size={14} />,
+                  onSelect: () => {
+                    setSettingsTab("automations");
+                    setSettingsOpen(true);
+                  },
+                },
               ],
               [
                 { label: "Keyboard shortcuts", hint: "?", icon: <Keyboard size={14} />, onSelect: () => setLegendOpen(true) },
