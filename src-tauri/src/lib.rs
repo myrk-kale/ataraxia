@@ -53,6 +53,7 @@ pub fn run() {
             tauri_api::workspace_checkout_remote_branch,
             tauri_api::workspace_create_branch,
             tauri_api::workspace_create_session,
+            tauri_api::workspace_fork_session,
             tauri_api::workspace_open_session,
             tauri_api::workspace_delete_session,
             tauri_api::windows::window_open,

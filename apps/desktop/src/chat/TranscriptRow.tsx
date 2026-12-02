@@ -1,5 +1,5 @@
 import { CopyButton } from "./CopyButton";
-import { Clock } from "lucide-react";
+import { Clock, GitFork } from "lucide-react";
 import { memo } from "react";
 import { parseScheduledMessage, type ChatItem } from "../lib/agent";
 import { parseBtwReport } from "./btwReport";
@@ -102,12 +102,29 @@ function Item({ item, sessionId }: { item: ChatItem; sessionId: string }) {
  * reply streams in, the rows above it cost nothing.
  */
 export const TranscriptRow = memo(
-  function TranscriptRow({ row, sessionId }: { row: MessageRow; sessionId: string }) {
+  function TranscriptRow({ row, sessionId, onFork }: { row: MessageRow; sessionId: string; onFork?: (messageId: string) => void }) {
+    const forkable = onFork && row.item.kind === "message" && row.item.role === "assistant" ? row.item.id : null;
     return (
       <div className={`flex flex-col ${row.notice ? "gap-9.5" : "gap-3"}`}>
         {row.notice ? RESTORED_NOTICE : null}
         <Item item={row.item} sessionId={sessionId} />
-        {row.copyText ? <div className="self-start"><CopyButton inline what="interaction" read={() => ({ text: row.copyText ?? "" })} /></div> : null}
+        {row.copyText ? (
+          <div className="flex items-center gap-2 self-start">
+            <CopyButton inline what="interaction" read={() => ({ text: row.copyText ?? "" })} />
+            {forkable ? (
+              <button
+                aria-label="Fork the chat from this reply"
+                className="flex items-center gap-1 rounded-cg-sm border border-cg-line-strong bg-cg-panel px-2 py-1 text-small text-cg-muted-strong hover:text-cg-ink"
+                title="Continue from this reply in a new chat"
+                type="button"
+                onClick={() => onFork?.(forkable)}
+              >
+                <GitFork aria-hidden="true" size={12} />
+                Fork
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   },
@@ -115,5 +132,6 @@ export const TranscriptRow = memo(
     before.row.item === after.row.item &&
     before.row.notice === after.row.notice &&
     before.row.copyText === after.row.copyText &&
-    before.sessionId === after.sessionId,
+    before.sessionId === after.sessionId &&
+    before.onFork === after.onFork,
 );
