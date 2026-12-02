@@ -301,6 +301,7 @@ impl Engine {
         let made_path = made.path.display().to_string();
         let finish = || -> Result<(ChatSession, String)> {
             let service = WorkspaceService {
+                window: None,
                 git: self.git.as_ref(),
                 store: self.db.as_ref(),
             };

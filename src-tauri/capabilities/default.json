@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window",
-  "windows": ["main"],
+  "description": "Capability for the app windows (the first, and the ones opened later)",
+  "windows": ["main", "w-*"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

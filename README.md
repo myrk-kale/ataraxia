@@ -151,8 +151,9 @@ commits, uncommitted changes or a turn still running stays, with the reason.
 Claude Code, Codex, OpenCode, Cursor and Antigravity run behind the same chat, with streaming, tool cards, permission
 prompts, cancel, and subagents you can open and write to. Switching the provider in the middle of a chat
 keeps the conversation on screen, writes it to a text file, and tells the new agent where that file is,
-so it can read what was said before. To follow two agents at once, open a second chat beside the current
-one from the sessions list.
+so it can read what was said before. To follow two agents at once, open a
+chat in a window of its own (`Ctrl/⌘ Shift N` for a new window, or the window button on a chat in the sessions
+list): each window has its own workspace, branch and chat, whichever they are.
 
 While the agent works you keep writing: messages queue up above the composer, and you can reorder them by
 dragging, pause the queue, or send one now. Pictures, PDFs, HTML, Markdown, Word documents, spreadsheets and

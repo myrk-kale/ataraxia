@@ -8,6 +8,11 @@ are the section of this file for its version.
 
 ### Changed
 
+- Two chats at once are now two windows, not a panel squeezed beside the chat. The "open beside" button of
+  the Sessions list opens the chat in a window of its own, or brings forward the window that already has
+  it. `Ctrl/⌘ Shift N` (or More > New window) opens another window where you are. Each window has its own
+  workspace, branch, worktree and chat, whichever they are; agents, terminals and git are shared. Windows
+  left open when you quit come back where they were.
 - The Workbench follows the chat you have open, not the whole workspace: a manager or a worker sees its own
   run, and a chat that is on no run sees how to start one.
 - The "Read-only…" strip at the bottom of the Workbench is gone.
