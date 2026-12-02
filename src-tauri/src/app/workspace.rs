@@ -9,8 +9,8 @@ use crate::domain::agent::ProviderKind;
 use crate::domain::ids::{RepositoryId, SessionId, WorkspaceId, WorktreeId};
 use crate::domain::time::now_rfc3339;
 use crate::domain::{
-    ChatSession, Error, ErrorCode, RepoInfo, Repository, Result, SessionKind, SessionStatus,
-    Workspace, Worktree, WorktreeInfo,
+    ChatItem, ChatRole, ChatSession, Error, ErrorCode, RepoInfo, Repository, Result, SessionKind,
+    SessionStatus, Workspace, Worktree, WorktreeInfo,
 };
 use crate::ports::{FilesProbe, Git, Store};
 
@@ -54,6 +54,7 @@ fn worktree_key(repository_id: RepositoryId) -> String {
 }
 
 const MAX_WORKSPACE_NAME: usize = 60;
+const MAX_FORK_TITLE: usize = 80;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceSnapshot {
@@ -1217,6 +1218,77 @@ impl<'a> WorkspaceService<'a> {
         self.bootstrap()
     }
 
+    /// A new chat that goes on from one reply of `session_id`: the same repository, worktrees,
+    /// harness, model, effort and account, and the conversation as it stood at that reply. The
+    /// agent of the new chat starts without a memory of it, so its first message points it at a
+    /// record of what was said, which is how any harness takes a conversation over.
+    ///
+    /// `items` is the conversation as the chat has it now (the live one, which the store may not
+    /// have yet); the fork keeps everything up to and including the reply `message_id`.
+    pub fn fork_session(
+        &self,
+        session_id: SessionId,
+        message_id: &str,
+        items: &[ChatItem],
+    ) -> Result<WorkspaceSnapshot> {
+        let parent = self
+            .store
+            .get_session(session_id)?
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
+        if parent.kind != SessionKind::Chat {
+            return Err(Error::new(ErrorCode::Invalid, "only chats can be forked"));
+        }
+        let end = items
+            .iter()
+            .position(|item| {
+                matches!(item, ChatItem::Message(message)
+                    if message.id == message_id && message.role == ChatRole::Assistant)
+            })
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "that reply is not in the chat"))?;
+        let mut kept = items[..=end].to_vec();
+        // Attachments are kept per chat: the fork cannot show or read the ones of the original.
+        for item in &mut kept {
+            if let ChatItem::Message(message) = item
+                && !message.images.is_empty()
+            {
+                let count = message.images.len();
+                message.images.clear();
+                message.text.push_str(&format!(
+                    "\n\n[{count} attachment{} left out of the fork]",
+                    if count == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        let title: String = format!("Fork of {}", parent.title)
+            .chars()
+            .take(MAX_FORK_TITLE)
+            .collect();
+        let snapshot = self.create_session_with(
+            parent.repository_id,
+            parent.worktree_id,
+            Some(title),
+            parent.provider,
+            Some((parent.model.clone(), parent.effort.clone())),
+        )?;
+        let fork = snapshot
+            .selected_session_id
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "the fork was not made"))?;
+        let now = now_rfc3339()?;
+        self.store.update_session_settings(
+            fork,
+            parent.model.as_deref(),
+            parent.effort.as_deref(),
+            parent.agent.as_deref(),
+            &now,
+        )?;
+        self.store
+            .set_session_profile(fork, parent.profile.as_deref(), &now)?;
+        self.store
+            .set_session_worktrees(fork, &self.store.session_worktrees(session_id)?)?;
+        self.store.replace_chat_items(fork, &kept)?;
+        self.bootstrap()
+    }
+
     pub fn open_session(&self, session_id: SessionId) -> Result<WorkspaceSnapshot> {
         let session = self
             .store
@@ -1401,6 +1473,92 @@ mod tests {
         let snapshot = service.open_repository(&root).expect("reopen");
         assert_eq!(snapshot.repositories.len(), 1);
         assert_eq!(store.list_repositories().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_fork_goes_on_from_a_reply_with_the_same_settings_and_the_conversation_up_to_it() {
+        use crate::domain::{ChatMessage, ImageAttachment};
+        let root = PathBuf::from("/tmp/ataraxia-demo");
+        let git = FakeGit::with_repo(
+            root.clone(),
+            vec![WorktreeInfo {
+                path: root.clone(),
+                branch: Some("main".into()),
+                head: Some("abc".into()),
+            }],
+        );
+        let mut store = FakeStore::default();
+        store.healthy = true;
+        let service = WorkspaceService {
+            window: None,
+            git: &git,
+            store: &store,
+        };
+        let snapshot = service.open_repository(&root).expect("open");
+        let (repo_id, worktree_id) = (snapshot.repositories[0].id, snapshot.worktrees[0].id);
+        let snapshot = service
+            .create_session_with(
+                repo_id,
+                worktree_id,
+                Some("Auth work".into()),
+                ProviderKind::Fake,
+                Some((Some("opus".into()), Some("xhigh".into()))),
+            )
+            .expect("create");
+        let parent = snapshot.selected_session_id.expect("parent");
+        let message = |id: &str, role: ChatRole, text: &str| {
+            ChatItem::Message(ChatMessage {
+                id: id.into(),
+                role,
+                text: text.into(),
+                turn_id: None,
+                images: Vec::new(),
+            })
+        };
+        let mut first = message("u1", ChatRole::User, "hash the tokens");
+        if let ChatItem::Message(item) = &mut first {
+            item.images.push(ImageAttachment {
+                id: "img".into(),
+                name: "shot.png".into(),
+                mime: "image/png".into(),
+            });
+        }
+        let items = vec![
+            first,
+            message("a1", ChatRole::Assistant, "Done, with SHA-256."),
+            message("u2", ChatRole::User, "now rotate them"),
+            message("a2", ChatRole::Assistant, "Rotation added."),
+        ];
+
+        let snapshot = service.fork_session(parent, "a1", &items).expect("fork");
+        let fork = snapshot.selected_session_id.expect("fork selected");
+        assert_ne!(fork, parent);
+        let made = snapshot
+            .sessions
+            .iter()
+            .find(|item| item.id == fork)
+            .unwrap();
+        assert_eq!(made.title, "Fork of Auth work");
+        assert_eq!(made.provider, ProviderKind::Fake);
+        assert_eq!(made.model.as_deref(), Some("opus"));
+        assert_eq!(made.effort.as_deref(), Some("xhigh"));
+        assert_eq!(made.worktree_id, worktree_id);
+        // The original is untouched, and the fork has no conversation of the harness to pick up.
+        assert!(snapshot.sessions.iter().any(|item| item.id == parent));
+        assert_eq!(store.session_agent_ref(fork).unwrap(), None);
+
+        let kept = store.list_chat_items(fork).unwrap();
+        assert_eq!(kept.len(), 2, "up to and including the chosen reply");
+        let ChatItem::Message(first) = &kept[0] else {
+            panic!("a message")
+        };
+        assert!(first.images.is_empty());
+        assert!(first.text.contains("1 attachment left out"));
+        assert!(store.list_chat_items(parent).unwrap().is_empty());
+
+        // Only a reply of the agent can be forked from.
+        assert!(service.fork_session(parent, "u2", &items).is_err());
+        assert!(service.fork_session(parent, "missing", &items).is_err());
     }
 
     #[test]

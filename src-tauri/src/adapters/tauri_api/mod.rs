@@ -288,6 +288,30 @@ pub fn workspace_create_session(
     })
 }
 
+/// A new chat that goes on from one reply of a chat, in any harness.
+#[tauri::command]
+pub fn workspace_fork_session(
+    state: tauri::State<'_, AppState>,
+    window: tauri::Window,
+    session_id: SessionId,
+    message_id: String,
+) -> std::result::Result<WorkspaceSnapshot, String> {
+    // The live conversation first: the store only has what was saved when the last turn ended.
+    let live = state
+        .agent_runtime()
+        .snapshot(&session_id)
+        .map(|snapshot| snapshot.items)
+        .unwrap_or_default();
+    let items = if live.is_empty() {
+        state.store.list_chat_items(session_id).map_err(map_error)?
+    } else {
+        live
+    };
+    with_workspace(&state, window.label(), |workspace| {
+        workspace.fork_session(session_id, &message_id, &items)
+    })
+}
+
 #[tauri::command]
 pub fn workspace_open_session(
     state: tauri::State<'_, AppState>,
