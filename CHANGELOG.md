@@ -6,6 +6,29 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-02
+
+### Added
+
+- Ctrl/⌘ Shift O shows the open repository's folder in the file manager. The right-click menu of the chat
+  has the same entry. In the Code tab the menu (the file tree, the lists of changes and the editor) offers
+  both the file and the project folder. The label follows the system: "Reveal in Finder", "Show in File
+  Explorer" or "Show in File Manager".
+- On macOS, the menu bar has File → New Window (⌘ Shift N), next to the one in the "..." menu.
+
+### Changed
+
+- Multitask is a mode, not a command. The message field has a mode selector (Chat, the default, and
+  Multitask) left of Dictate and Attach, with a line on what each is for. Picking Multitask makes the chat
+  the manager of a run; picking Chat again ends it, through the same list as the bar's End, so nothing
+  merged is cleared away without being shown. On a worker the selector is locked, and where there is no
+  Workbench to follow a run in, Multitask is off with the reason. `/multitask` and `/multitask off` are gone.
+- Cursor is now called Grok Build in the app (SpaceX/xAI renamed it on 2026-11-30). Saved chats and
+  settings are untouched: the harness keeps its internal id.
+- The Grok Build CLI works as the harness too: when `cursor-agent` is not installed, Ataraxia starts
+  `grok acp` instead (its updater is switched off with `GROK_DISABLE_AUTOUPDATER`). `cursor-agent`
+  stays the first choice. Only `cursor-agent` has been tested against the real CLI so far.
+
 ## [0.33.0] - 2026-12-02
 
 ### Added

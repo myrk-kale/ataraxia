@@ -70,6 +70,7 @@ export function MonacoEditor({
   onBtw,
   onToggleVersion,
   onToggleWrap,
+  reveal,
   onSelection,
   onDefinition,
   onOpenDefinition,
@@ -94,6 +95,8 @@ export function MonacoEditor({
   onToggleVersion?: () => void;
   /** Wrap or unwrap long lines (Alt+Z, as in VS Code). */
   onToggleWrap?: () => void;
+  /** Entries for the editor's right-click menu that show the file, or the project, in the file manager. */
+  reveal?: { label: string; file: () => void; project: () => void };
   onSelection?: (selection: EditorSelection) => void;
   /** What linters and checkers found in this document: drawn as underlines with the message on hover. */
   diagnostics?: readonly Diagnostic[];
@@ -115,8 +118,8 @@ export function MonacoEditor({
   const monacoRef = useRef<Monaco | null>(null);
   const editorRef = useRef<MonacoApi.editor.IStandaloneCodeEditor | null>(null);
   const decorations = useRef<MonacoApi.editor.IEditorDecorationsCollection | null>(null);
-  const callbacks = useRef({ onChange, onSave, onBtw, onToggleVersion, onToggleWrap, onSelection, onDefinition, onOpenDefinition, onComplete });
-  callbacks.current = { onChange, onSave, onBtw, onToggleVersion, onToggleWrap, onSelection, onDefinition, onOpenDefinition, onComplete };
+  const callbacks = useRef({ onChange, onSave, onBtw, onToggleVersion, onToggleWrap, reveal, onSelection, onDefinition, onOpenDefinition, onComplete });
+  callbacks.current = { onChange, onSave, onBtw, onToggleVersion, onToggleWrap, reveal, onSelection, onDefinition, onOpenDefinition, onComplete };
   const appearance = useAppearance();
   // The editor is created once; what it was created with is read back through a ref.
   const look = useRef(appearance);
@@ -214,6 +217,17 @@ export function MonacoEditor({
       editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyZ, () => callbacks.current.onToggleWrap?.());
       // Old and new version: Alt+V, since a bare V would be typed into the code.
       editor.addCommand(monaco.KeyMod.Alt | monaco.KeyCode.KeyV, () => callbacks.current.onToggleVersion?.());
+      // The right-click menu of the editor is Monaco's own, so the file manager entries join it here.
+      for (const [id, target] of [["file", "file"], ["project", "project folder"]] as const) {
+        editor.addAction({
+          id: `ataraxia.reveal.${id}`,
+          label: `${callbacks.current.reveal?.label ?? "Reveal in Finder"}: ${target}`,
+          contextMenuGroupId: "9_reveal",
+          contextMenuOrder: id === "file" ? 1 : 2,
+          precondition: undefined,
+          run: () => callbacks.current.reveal?.[id](),
+        });
+      }
       // Cmd/Ctrl+click on a name goes to where it is declared. Monaco has no project here, so the
       // app looks the name up and the opener below carries the user there.
       const definitions = monaco.languages.registerDefinitionProvider("*", {

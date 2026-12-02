@@ -1,7 +1,7 @@
 //! The workbench: where a run of agents working side by side says what it decided, asks and
 //! finished, and where the developer follows it.
 //!
-//! The developer types `/multitask` in a chat, and that chat becomes the manager of a run. It splits
+//! The developer picks the Multitask mode in a chat, and that chat becomes the manager of a run. It splits
 //! the request and creates workers with `workbench_spawn`: each is a chat of its own, in a worktree
 //! made with `git parhel`, and all of them work at the same time. They do not wait for one another.
 //! They tell each other what they decided, ask and finished with `workbench_post`, and the app
@@ -577,13 +577,13 @@ impl Engine {
     fn seated(&self, session_id: SessionId) -> Result<(Board, usize)> {
         let member = self.db.workbench_member(session_id)?.ok_or_else(|| {
             invalid(
-                "this chat is not on a multitask run: the developer starts one by typing /multitask in a chat",
+                "this chat is not on a multitask run: the developer starts one by choosing the Multitask mode in a chat",
             )
         })?;
         let board = self.board(member.crew_id)?;
         if !board.crew.is_open() {
             return Err(invalid(
-                "that multitask run has ended: the developer starts a new one by typing /multitask in a chat",
+                "that multitask run has ended: the developer starts a new one by choosing the Multitask mode in a chat",
             ));
         }
         let index = board

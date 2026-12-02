@@ -223,7 +223,7 @@ impl Dialect {
         let signed_out = message.to_lowercase().contains("auth");
         match self {
             Self::Cursor if signed_out => {
-                format!("{message}. Sign in once with `cursor-agent login`.")
+                format!("{message}. Sign in once with `cursor-agent login` (or `grok login`).")
             }
             Self::Antigravity if signed_out => {
                 format!("{message}. Sign in once with `agy acp --login`.")

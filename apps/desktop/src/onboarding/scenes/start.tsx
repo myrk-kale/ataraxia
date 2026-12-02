@@ -98,7 +98,7 @@ export function WorkflowScene() {
   );
 }
 
-const AGENTS = ["Claude Code", "Codex", "OpenCode", "Cursor"] as const;
+const AGENTS = ["Claude Code", "Codex", "OpenCode", "Grok Build"] as const;
 
 export function ChatScene() {
   const frame = useCurrentFrame();

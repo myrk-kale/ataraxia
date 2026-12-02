@@ -162,6 +162,25 @@ fn open(
     Ok(label)
 }
 
+/// Opens another window where the focused one is (the first, when none is): for the app menu,
+/// which belongs to no window.
+pub fn open_from_focus(app: &AppHandle) -> Result<String> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| Error::new(ErrorCode::Io, "the app is not ready yet"))?;
+    let all = labels(app);
+    let focused = all
+        .iter()
+        .find(|label| {
+            app.get_window(label)
+                .is_some_and(|window| window.is_focused().unwrap_or(false))
+        })
+        .or_else(|| all.first())
+        .cloned()
+        .unwrap_or_else(|| MAIN_WINDOW.to_string());
+    open(app, &state, &focused, None, None)
+}
+
 /// Opens another window, on the chat or the workspace given, or where this one is.
 #[tauri::command(async)]
 pub fn window_open(

@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Eye, File as F
 import { useMemo } from "react";
 import type { MenuEntry } from "../app/contextMenu";
 import { showContextMenu } from "../app/contextMenuTauri";
+import { revealInProject, revealLabel, revealProject } from "../app/reveal";
 import type { ChangedFile, Level, ReviewMark, ReviewPriority, Unit } from "../lib/insights";
 import { errorText } from "../lib/useInsightEvents";
 import { Button } from "../ui/Button";
@@ -238,7 +239,7 @@ export function ComponentQueue({
       {rows.map((row) => {
         const active = row.unit ? activeUnit === row.unit.id : openPath === row.path && activeUnit === null;
         return (
-          <li key={row.key}>
+          <li key={row.key} data-reveal-path={row.path}>
             <button
               aria-selected={active}
               className="flex w-full flex-col gap-0.5 rounded-cg-md px-3 py-2 text-left hover:bg-cg-tint aria-selected:bg-cg-tint aria-selected:shadow-[inset_0_0_0_1px_var(--cg-line-strong)]"
@@ -282,7 +283,7 @@ export function ChangedList({
   return (
     <ul aria-label="Changed files" className="flex flex-col px-2 pb-4">
       {files.map((file) => (
-        <li key={file.path}>
+        <li key={file.path} data-reveal-path={file.path}>
           <button
             aria-selected={openPath === file.path}
             className={ROW}
@@ -337,7 +338,16 @@ export function ProjectTree({
     if (node.kind === "dir") {
       entries.push(action("New file", "create-file"), action("New folder", "create-folder"), { type: "separator" });
     }
-    entries.push(action("Rename", "rename"), action("Move…", "move"), action("Move to Trash…", "trash"));
+    entries.push(action("Rename", "rename"), action("Move…", "move"), action("Move to Trash…", "trash"), { type: "separator" });
+    const reveal = (text: string, run: () => Promise<void>): MenuEntry => ({
+      type: "action",
+      text,
+      run: () => run().catch((err: unknown) => onError(errorText(err))),
+    });
+    entries.push(
+      reveal(`${revealLabel()}: ${node.kind === "dir" ? "this folder" : "this file"}`, () => revealInProject(node.path)),
+      reveal(`${revealLabel()}: project folder`, revealProject),
+    );
     void showContextMenu(entries, new LogicalPosition(x, y)).catch((err: unknown) => onError(errorText(err)));
   }
 

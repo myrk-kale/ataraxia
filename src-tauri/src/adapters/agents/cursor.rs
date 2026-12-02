@@ -1,4 +1,6 @@
-//! Cursor through the Agent Client Protocol (`cursor-agent acp`, JSON-RPC over stdio).
+//! Cursor, now Grok Build (renamed 2026-11-30), through the Agent Client Protocol
+//! (`cursor-agent acp`, or `grok acp` from the Grok Build CLI; JSON-RPC over stdio). The internal
+//! name stays `cursor`: saved chats and settings carry it.
 //!
 //! The protocol work is the engine's in [`super::opencode`]; this file starts the CLI and
 //! understands the extensions Cursor adds to ACP: `cursor/ask_question` (questions with
@@ -22,7 +24,12 @@ use crate::domain::{
 };
 
 const BINARY_NAME: &str = "cursor-agent";
+/// The Grok Build CLI (the Cursor CLI's successor); `cursor-agent` stays first because it is the
+/// one this engine was verified against.
+const GROK_BINARY_NAME: &str = "grok";
 const OVERRIDE_ENV: &str = "ATARAXIA_CURSOR_BIN";
+/// Switches the Grok Build CLI's own updater off (it has no `--disable-auto-update` flag).
+const GROK_NO_UPDATE_ENV: &str = "GROK_DISABLE_AUTOUPDATER";
 
 pub const ASK_QUESTION: &str = "cursor/ask_question";
 pub const CREATE_PLAN: &str = "cursor/create_plan";
@@ -48,6 +55,44 @@ pub(super) fn auto_review_on() -> bool {
             "off" | "0" | "false" | "no" | "user" | ""
         )
     })
+}
+
+/// Which CLI is started; they take different switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    /// `cursor-agent` (or its `agent` link).
+    Cursor,
+    /// `grok`.
+    Grok,
+}
+
+impl Flavor {
+    fn of(program: &std::path::Path) -> Self {
+        match program.file_stem().and_then(|name| name.to_str()) {
+            Some(GROK_BINARY_NAME) => Self::Grok,
+            _ => Self::Cursor,
+        }
+    }
+
+    fn args(self) -> Vec<String> {
+        match self {
+            Self::Cursor => vec!["--disable-auto-update".to_string(), "acp".to_string()],
+            Self::Grok => vec!["acp".to_string()],
+        }
+    }
+
+    fn env(self) -> Vec<(String, String)> {
+        match self {
+            Self::Cursor => Vec::new(),
+            Self::Grok => vec![(GROK_NO_UPDATE_ENV.to_string(), "1".to_string())],
+        }
+    }
+}
+
+/// `cursor-agent` first, then `grok`; `ATARAXIA_CURSOR_BIN` wins over both.
+fn resolve_cli() -> Option<PathBuf> {
+    resolve_binary(BINARY_NAME, OVERRIDE_ENV)
+        .or_else(|| resolve_binary(GROK_BINARY_NAME, OVERRIDE_ENV))
 }
 
 enum Launcher {
@@ -76,26 +121,23 @@ impl CursorBackend {
     fn command(
         &self,
         launch: Option<&Launch>,
-    ) -> std::result::Result<(PathBuf, Vec<String>), String> {
+    ) -> std::result::Result<(PathBuf, Vec<String>, Vec<(String, String)>), String> {
         match &self.launcher {
-            Launcher::Fixed { program, args } => Ok((program.clone(), args.clone())),
-            Launcher::Resolve => {
-                profile_program(launch, || resolve_binary(BINARY_NAME, OVERRIDE_ENV))
-                    .map(|program| {
-                        (
-                            program,
-                            profile_args(
-                                launch,
-                                vec!["--disable-auto-update".to_string(), "acp".to_string()],
-                            ),
-                        )
-                    })
-                    .ok_or_else(|| {
-                        format!(
-                            "cursor-agent CLI not found. Install it (https://cursor.com/cli) or set {OVERRIDE_ENV} to its path."
-                        )
-                    })
-            }
+            Launcher::Fixed { program, args } => Ok((program.clone(), args.clone(), Vec::new())),
+            Launcher::Resolve => profile_program(launch, resolve_cli)
+                .map(|program| {
+                    let flavor = Flavor::of(&program);
+                    (
+                        program,
+                        profile_args(launch, flavor.args()),
+                        flavor.env(),
+                    )
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "Grok Build CLI not found (looked for cursor-agent and grok). Install it (https://grok.com/product/download or https://cursor.com/cli) or set {OVERRIDE_ENV} to its path."
+                    )
+                }),
         }
     }
 }
@@ -112,13 +154,12 @@ impl AgentBackend for CursorBackend {
     }
 
     fn start(&self, ctx: BackendContext) -> Result<Arc<dyn BackendSession>> {
-        let (program, args) = self
+        let (program, args, own_env) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        let env = compose_env(
-            api_env(ctx.session_id, ctx.api.as_ref()),
-            ctx.launch.as_ref(),
-        );
+        let mut base = api_env(ctx.session_id, ctx.api.as_ref());
+        base.extend(own_env);
+        let env = compose_env(base, ctx.launch.as_ref());
         launch_acp(Dialect::Cursor, ctx, program, args, env, Vec::new())
     }
 }
@@ -585,6 +626,42 @@ mod tests {
         let usual = CursorBackend::new();
         if let Err(message) = usual.availability() {
             assert!(message.contains("ATARAXIA_CURSOR_BIN"));
+        }
+    }
+
+    #[test]
+    fn the_cli_is_started_with_the_switches_of_its_own_flavor() {
+        let cursor = Flavor::of(std::path::Path::new("/home/me/.local/bin/cursor-agent"));
+        let link = Flavor::of(std::path::Path::new("/home/me/.local/bin/agent"));
+        let grok = Flavor::of(std::path::Path::new("/home/me/.local/bin/grok"));
+        assert_eq!(
+            (cursor, link, grok),
+            (Flavor::Cursor, Flavor::Cursor, Flavor::Grok)
+        );
+        assert_eq!(cursor.args(), ["--disable-auto-update", "acp"]);
+        assert!(cursor.env().is_empty());
+        // `grok` has no `--disable-auto-update`; its updater is switched off by variable.
+        assert_eq!(grok.args(), ["acp"]);
+        assert_eq!(
+            grok.env(),
+            [("GROK_DISABLE_AUTOUPDATER".to_string(), "1".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_profile_that_names_grok_gets_grok_switches_and_the_not_found_message_names_both() {
+        let launch = Launch {
+            program: Some(PathBuf::from("/opt/bin/grok")),
+            ..Launch::default()
+        };
+        let (program, args, env) = CursorBackend::new()
+            .command(Some(&launch))
+            .expect("command");
+        assert_eq!(program, PathBuf::from("/opt/bin/grok"));
+        assert_eq!(args, ["acp"]);
+        assert_eq!(env.len(), 1);
+        if let Err(message) = CursorBackend::new().command(None) {
+            assert!(message.contains("cursor-agent") && message.contains("grok"));
         }
     }
 
