@@ -42,7 +42,7 @@ pub fn multitask_roster(
         .map_err(map_error)
 }
 
-/// `/multitask`: the chat becomes the manager of a run. `goal` is what was typed after the command.
+/// Multitask mode: the chat becomes the manager of a run. `goal` is the request that came with it, if any.
 #[tauri::command(async)]
 pub fn multitask_start(
     state: tauri::State<'_, AppState>,
@@ -55,7 +55,7 @@ pub fn multitask_start(
         .map_err(map_error)
 }
 
-/// `/multitask off`: the manager ends its run.
+/// The manager ends its run, keeping everything.
 #[tauri::command(async)]
 pub fn multitask_stop(state: tauri::State<'_, AppState>, session_id: SessionId) -> Res<()> {
     state.engine.multitask_stop(session_id).map_err(map_error)

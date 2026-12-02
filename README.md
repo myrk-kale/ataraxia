@@ -19,7 +19,7 @@ memory of what they learn about you and your code.
   with the reasons for its rank. No model involved.
 - **Five agents behind one chat.** Claude Code, Codex, OpenCode, Cursor and Antigravity (Gemini), with queued messages, attachments,
   usage meters and subagents you can open.
-- **`/multitask`.** A manager chat splits a big change among agents that work at the same time, each in its own
+- **Multitask mode.** A manager chat splits a big change among agents that work at the same time, each in its own
   worktree.
 - **Decisions and Flow.** The choices that deserve your verdict, kept as cards you approve or reject, and
   diagrams whose nodes point at files that exist.
@@ -125,7 +125,8 @@ workspace of one, so nothing changes until you make a second one.
 
 ## Hand a big change to agents that work in parallel
 
-Type `/multitask` in a chat and ask for a big change, or several. That chat becomes the manager: it splits
+Pick **Multitask** in the mode selector of the message field (the control left of the dictate and attach buttons)
+and ask for a big change, or several. That chat becomes the manager: it splits
 the request and creates an agent for each part, every one a chat of its own in a worktree of its own. The
 worktrees are made with [parhel](https://github.com/myrk-kale/parhel), which is built into Ataraxia, so the
 dependencies and build output of your project come along with copy-on-write: a worker builds and tests at

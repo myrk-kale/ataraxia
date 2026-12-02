@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { CrewDetail, EntryView, MemberView } from "../lib/workbench";
-import { parseMultitask } from "./multitaskCommand";
 import {
   anchorText,
   dayLabel,
@@ -64,24 +63,6 @@ function member(over: Partial<MemberView>): MemberView {
     ...over,
   };
 }
-
-describe("the multitask command", () => {
-  it("is the command alone, the command with a request, or the command off", () => {
-    expect(parseMultitask("/multitask")).toEqual({ kind: "start", request: "" });
-    expect(parseMultitask("  /multitask  ")).toEqual({ kind: "start", request: "" });
-    expect(parseMultitask("/multitask add a cache\nand tests")).toEqual({ kind: "start", request: "add a cache\nand tests" });
-    expect(parseMultitask("/multitask off")).toEqual({ kind: "off" });
-    expect(parseMultitask("/multitask  OFF ")).toEqual({ kind: "off" });
-  });
-
-  it("is nothing else: another command, a longer word, or a request that only starts with off", () => {
-    expect(parseMultitask("/multitasking")).toBeNull();
-    expect(parseMultitask("/multi")).toBeNull();
-    expect(parseMultitask("multitask now")).toBeNull();
-    expect(parseMultitask("please /multitask")).toBeNull();
-    expect(parseMultitask("/multitask offline mode for the app")).toEqual({ kind: "start", request: "offline mode for the app" });
-  });
-});
 
 describe("names and tints", () => {
   it("gives each agent a tint by its place, the manager first, and none to the app or a chat that left", () => {
