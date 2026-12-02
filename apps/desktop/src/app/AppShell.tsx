@@ -850,7 +850,7 @@ export function AppShell() {
       return;
     }
     if (!provider) {
-      setError("No coding agent is available. Install Claude Code, Codex, OpenCode, Cursor or Antigravity first.");
+      setError("No coding agent is available. Install Claude Code, Codex, OpenCode, Grok Build or Antigravity first.");
       return;
     }
     setSessionsOpen(false);

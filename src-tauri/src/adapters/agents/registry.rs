@@ -127,7 +127,7 @@ impl ProviderRegistry {
             },
             ProviderDescriptor {
                 kind: ProviderKind::Cursor,
-                display_name: "Cursor".into(),
+                display_name: "Grok Build".into(),
                 capabilities: CapabilityMatrix {
                     rewind: false,
                     fork: ForkMode::None,

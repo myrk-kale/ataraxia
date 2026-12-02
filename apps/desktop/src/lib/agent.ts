@@ -161,7 +161,7 @@ export const PROVIDER_LABELS: Record<ProviderKind, string> = {
   opencode: "OpenCode",
   claude: "Claude Code",
   codex: "Codex",
-  cursor: "Cursor",
+  cursor: "Grok Build",
   antigravity: "Antigravity",
 };
 
