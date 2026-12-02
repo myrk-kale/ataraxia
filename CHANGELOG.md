@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-01
+
 ### Added
 
 - Settings > Scheduled work creates named automations and persistent bots. Automations start fresh chats;
@@ -18,6 +20,10 @@ are the section of this file for its version.
 - End a multitask run with a preview of the workers that can be cleared away. Only clean, merged
   workers are removed; unmerged commits, uncommitted edits and work in progress are kept.
 - `/compact` works in Antigravity chats (it is `agy`'s own command).
+
+### Changed
+
+- The Settings tab for IF/THEN rules is now called Rules (it was Automations). Scheduled work has its own tab.
 
 ### Fixed
 
