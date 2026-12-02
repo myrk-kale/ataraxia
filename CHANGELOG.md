@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-02
+
 ### Added
 
 - A Fork button under the reply that closes a turn starts a new chat from that reply: same repository,
