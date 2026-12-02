@@ -25,8 +25,10 @@ memory of what they learn about you and your code.
   diagrams whose nodes point at files that exist.
 - **Memory.** One graph of notes shared by every chat, for Claude Code, Codex and OpenCode, that you can read,
   edit and delete.
-- **Automations.** IF/THEN rules over your usage limits, the conversation and the clock, and a guard that stops
+- **Rules.** IF/THEN rules over your usage limits, the conversation and the clock, and a guard that stops
   every agent before a limit runs out.
+- **Scheduled work.** Automations that start a fresh chat on a schedule, and persistent bots that keep one
+  objective and one conversation between checks.
 - **A browser the agent can drive** while you watch, with the console and network of the page.
 - **Local by default.** The ranking runs on your computer, and the conversations live in a local database.
 
@@ -140,12 +142,17 @@ The roster says what each agent is doing, on which branch and how much it change
 agents touched the same file, or the same lines. A worker that disagrees with another posts a proposal, and the
 manager's decision on a topic stands over theirs.
 
+When you press End above the manager's composer, Ataraxia lists what it would clear away first. A worker whose
+branch is merged and whose folder has nothing uncommitted loses its chat, worktree and branch. One with unmerged
+commits, uncommitted changes or a turn still running stays, with the reason.
+
 ## Use the agent you like, and change your mind
 
 Claude Code, Codex, OpenCode, Cursor and Antigravity run behind the same chat, with streaming, tool cards, permission
 prompts, cancel, and subagents you can open and write to. Switching the provider in the middle of a chat
 keeps the conversation on screen, writes it to a text file, and tells the new agent where that file is,
-so it can read what was said before.
+so it can read what was said before. To follow two agents at once, open a second chat beside the current
+one from the sessions list.
 
 While the agent works you keep writing: messages queue up above the composer, and you can reorder them by
 dragging, pause the queue, or send one now. Pictures, PDFs, HTML, Markdown, Word documents, spreadsheets and
@@ -181,7 +188,7 @@ key, and it stays in the local database.
 
 ## Put the limits on autopilot
 
-Settings > Automations lets you write IF/THEN rules. The conditions read your 5-hour and weekly limits, how
+Settings > Rules lets you write IF/THEN rules. The conditions read your 5-hour and weekly limits, how
 full the conversation is, how many messages are queued, how long the agent has worked or sat idle and the time
 of day, joined with AND or OR. The actions send a message, run a skill, ask the agent to call an MCP tool, run
 a shell command, or stop all work and write a handoff. A rule acts once when its conditions start to hold and
@@ -190,12 +197,21 @@ of a rule you saved and enabled, in the chat's own folder.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/automations-dark.png">
-  <img alt="Settings > Automations: three rules, such as wrapping up before the 5-hour limit and compacting a long conversation, each with its IF and THEN" src="docs/images/automations-light.png" width="900">
+  <img alt="Three IF/THEN rules, such as wrapping up before the 5-hour limit and compacting a long conversation, each with its IF and THEN" src="docs/images/automations-light.png" width="900">
 </picture>
 
 Without writing a rule, the usage limit guard does the common one for you: when the 5-hour or weekly limit
 reaches a level you set (95% by default), Ataraxia stops every running chat, subagent and queue and writes
-a handoff for each from its conversation, with no model call.
+a handoff for each from its conversation, with no model call. The agent gets it with your next message.
+
+## Run chats on a schedule
+
+Settings > Scheduled work starts a chat at the time you pick. A scheduled automation opens a fresh
+conversation on each run. A persistent bot keeps one objective and one conversation, and checks in at an
+interval you set. Both take the provider, model and worktree of a project chat you choose. They run while
+Ataraxia is open, never overlap themselves, and pause after a failed or interrupted run instead of repeating
+unattended. New ones start paused, and each keeps its last 100 runs. More in
+[Scheduled work](docs/scheduled-work.md).
 
 ## Let the agent browse while you watch
 
@@ -344,6 +360,7 @@ Connector tests use scripted stand-ins for the provider CLIs (`src-tauri/tests/f
 ## More
 
 - [Reference](docs/reference.md): what each part does in detail, how it is built, every shortcut.
+- [Scheduled work](docs/scheduled-work.md): automations and persistent bots, what they run and what they leave out.
 - [Releasing](docs/RELEASING.md): how a release is cut, and how to rehearse one.
 - [Design direction](DESIGN.md) and the [changelog](CHANGELOG.md).
 
