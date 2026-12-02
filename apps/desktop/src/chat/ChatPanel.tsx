@@ -64,6 +64,7 @@ import {
 } from "./attachments";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { ComposerPicker } from "./ComposerPicker";
+import { ModeSelect, type ChatMode } from "./ModeSelect";
 import { useBackground } from "./background";
 import { Hero } from "./Hero";
 import { Loader } from "./Loader";
@@ -74,7 +75,7 @@ import { ProfileSelect } from "./ProfileSelect";
 import { multitaskCleanupPlan, multitaskEnd, multitaskStart } from "../lib/workbench";
 import { MultitaskBar } from "../workbench/MultitaskBar";
 import { endNotice } from "../workbench/model";
-import { parseMultitask } from "../workbench/multitaskCommand";
+import { useEndRun } from "../workbench/useEndRun";
 import { useMultitask } from "../workbench/useMultitask";
 import { QueuedMessages } from "./QueuedMessages";
 import { ScheduledTasks } from "./ScheduledTasks";
@@ -219,6 +220,19 @@ export function ChatPanel({
   // Files chosen for the next message.
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachNotice, setAttachNotice] = useState<string | null>(null);
+  // How the manager of a run ends it: the bar's End and the mode selector going back to Chat share it.
+  const endRun = useEndRun({
+    onPlan: () => multitaskCleanupPlan(sessionId),
+    onEnd: (cleanup) => {
+      void multitaskEnd(sessionId, cleanup)
+        .then((report) => {
+          multitask.set(null);
+          setAttachNotice(endNotice(report));
+        })
+        .catch((err: unknown) => setAttachNotice(errorText(err)));
+    },
+  });
+  const [switchingMode, setSwitchingMode] = useState(false);
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -553,6 +567,23 @@ export function ChatPanel({
   }
 
   /** `now` skips the line: while the agent works, the message stops it and goes next. */
+  /** Chat is the default mode; Multitask makes this chat the manager of a run, and going back asks the run to end. */
+  async function changeMode(next: ChatMode) {
+    setAttachNotice(null);
+    if (next === "multitask") {
+      setSwitchingMode(true);
+      try {
+        multitask.set(await multitaskStart(sessionId));
+      } catch (err) {
+        setAttachNotice(errorText(err));
+      } finally {
+        setSwitchingMode(false);
+      }
+      return;
+    }
+    await endRun.ask();
+  }
+
   async function send(now = false) {
     if (preparingSend.current) {
       return;
@@ -560,7 +591,7 @@ export function ChatPanel({
     const input = draftRef.current;
     let text = input.trim();
     const sending = activeSubagent ? [] : attachments;
-    let commandName = /^\/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=$|\s)/.exec(text)?.[1];
+    const commandName = /^\/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?=$|\s)/.exec(text)?.[1];
     if (commandName && activeSubagent !== null) {
       setAttachNotice("Slash commands are available only in the main chat.");
       return;
@@ -579,7 +610,6 @@ export function ChatPanel({
           `/compact${provider?.capabilities.compact_instructions ? " [instructions]" : ""} — compact this conversation (${provider?.capabilities.compact ? "available" : "unavailable"})`,
           `/stop — stop the current run (${busy ? "available" : "no run active"})`,
           "/pet — show or hide the pet (available)",
-          `/multitask [request | off] — hand a big change to agents that work in parallel (${onOpenWorkbench ? "available" : "unavailable here"})`,
         ].join("\n"),
       );
       return;
@@ -592,41 +622,6 @@ export function ChatPanel({
       setDraft("");
       setAttachNotice(togglePet() === "off" ? "The pet is tucked away. Type /pet to bring it back." : "The pet is back.");
       return;
-    }
-    const multitaskCommand = commandName === "multitask" ? parseMultitask(text) : null;
-    if (multitaskCommand?.kind === "off") {
-      setDraft("");
-      if (!multitask.state) {
-        setAttachNotice("Multitask is not on in this chat.");
-        return;
-      }
-      try {
-        // Typed on purpose: it ends the run and clears away what is merged, as the End button does.
-        setAttachNotice(endNotice(await multitaskEnd(sessionId, true)));
-        multitask.set(null);
-      } catch (err) {
-        setAttachNotice(errorText(err));
-      }
-      return;
-    }
-    if (multitaskCommand?.kind === "start") {
-      // The command alone starts a run; what follows it is the request, which goes to the agent like
-      // any other message.
-      try {
-        multitask.set(await multitaskStart(sessionId, multitaskCommand.request || null));
-      } catch (err) {
-        setAttachNotice(errorText(err));
-        return;
-      }
-      if (!multitaskCommand.request) {
-        setDraft("");
-        setAttachNotice(
-          "Multitask is on. Say what you want done: this chat splits it among agents that work in parallel, each in a worktree of its own. Follow them on the Workbench (Ctrl/⌘ Shift E).",
-        );
-        return;
-      }
-      text = multitaskCommand.request;
-      commandName = undefined;
     }
     if (commandName === "workspace") {
       if (text !== "/workspace") {
@@ -1372,19 +1367,7 @@ export function ChatPanel({
       >
         {activeSubagent ? null : (
           <>
-            <MultitaskBar
-              state={multitask.state}
-              onOpenWorkbench={onOpenWorkbench}
-              onPlan={() => multitaskCleanupPlan(sessionId)}
-              onEnd={(cleanup) => {
-                void multitaskEnd(sessionId, cleanup)
-                  .then((report) => {
-                    multitask.set(null);
-                    setAttachNotice(endNotice(report));
-                  })
-                  .catch((err: unknown) => setAttachNotice(errorText(err)));
-              }}
-            />
+            <MultitaskBar state={multitask.state} ending={endRun} onOpenWorkbench={onOpenWorkbench} />
             <ScheduledTasks
               schedules={schedules}
               onCancel={(id) => {
@@ -1436,7 +1419,9 @@ export function ChatPanel({
                   : "This provider cannot message a subagent"
                 : queues
                   ? "Queue a message for when the agent finishes…"
-                  : `Ask ${MAIN_AGENT} to change something…`
+                  : multitask.state?.role === "manager"
+                    ? "Say what you want done: it is split among agents that work in parallel…"
+                    : `Ask ${MAIN_AGENT} to change something…`
             }
             rows={2}
             value={draft}
@@ -1502,6 +1487,12 @@ export function ChatPanel({
               </button>
             ) : (
             <div className="flex flex-none items-center gap-3">
+              <ModeSelect
+                busy={switchingMode || endRun.asking || !state.loaded}
+                lock={multitask.state?.role === "worker" ? { kind: "worker" } : onOpenWorkbench ? undefined : { kind: "unavailable" }}
+                mode={multitask.state ? "multitask" : "chat"}
+                onChange={(mode) => void changeMode(mode)}
+              />
               {/* Nothing to send, nothing to offer: the two buttons come with the first word. */}
               {queues && (draft.trim() !== "" || attachments.length > 0) ? (
                 <>

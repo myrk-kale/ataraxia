@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Cleanup, MultitaskState, WorkerFate } from "../lib/workbench";
 import { MultitaskBar } from "./MultitaskBar";
 import { endNotice, fateLine } from "./model";
+import { useEndRun } from "./useEndRun";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -14,10 +15,24 @@ const worker: MultitaskState = { crewId: "c", role: "worker", manager: "m", goal
 
 const fate = (name: string, kind: WorkerFate["fate"], note: string | null = null): WorkerFate => ({ sessionId: name, name, branch: `multitask/${name}`, fate: kind, note });
 
+/** The bar wired to the end of a run as the chat does it. */
+function Bar({
+  state,
+  plan = async () => [],
+  onEnd = () => {},
+  withWorkbench = true,
+}: {
+  state: MultitaskState | null;
+  plan?: () => Promise<WorkerFate[]>;
+  onEnd?: (cleanup: boolean) => void;
+  withWorkbench?: boolean;
+}) {
+  const ending = useEndRun({ onPlan: plan, onEnd });
+  return <MultitaskBar ending={ending} state={state} onOpenWorkbench={withWorkbench ? () => {} : undefined} />;
+}
+
 function render(state: MultitaskState | null, withWorkbench = true) {
-  return renderToStaticMarkup(
-    <MultitaskBar state={state} onEnd={() => {}} onOpenWorkbench={withWorkbench ? () => {} : undefined} onPlan={async () => []} />,
-  );
+  return renderToStaticMarkup(<Bar state={state} withWorkbench={withWorkbench} />);
 }
 
 describe("the multitask bar of a chat", () => {
@@ -66,7 +81,7 @@ describe("ending a run from the bar", () => {
     document.body.append(host);
     root = createRoot(host);
     await act(async () => {
-      root!.render(<MultitaskBar state={manager(plan.length)} onEnd={onEnd} onPlan={async () => plan} />);
+      root!.render(<Bar state={manager(plan.length)} onEnd={onEnd} plan={async () => plan} />);
     });
     return host;
   }

@@ -71,6 +71,15 @@ describe("shortcuts", () => {
     expect(resolveShortcut(press("n", { metaKey: true, shiftKey: true }, editor.firstElementChild), idle)).toBeNull();
   });
 
+  it("shows the repository folder with Ctrl/Cmd+Shift+O, except inside the editor and with a dialog open", () => {
+    expect(resolveShortcut(press("o", { metaKey: true, shiftKey: true }), idle)).toEqual({ type: "reveal-folder" });
+    expect(resolveShortcut(press("O", { ctrlKey: true, shiftKey: true }, el("<input>")), idle)).toEqual({ type: "reveal-folder" });
+    expect(resolveShortcut(press("o", { metaKey: true }), idle)).toBeNull();
+    expect(resolveShortcut(press("o", { metaKey: true, shiftKey: true }), { ...idle, overlay: true })).toBeNull();
+    const editor = el('<div class="monaco-editor"><textarea></textarea></div>');
+    expect(resolveShortcut(press("o", { metaKey: true, shiftKey: true }, editor.firstElementChild), idle)).toBeNull();
+  });
+
   it("opens the workbench with Ctrl/Cmd+Shift+E, except inside the editor and with a dialog open", () => {
     expect(resolveShortcut(press("e", { metaKey: true, shiftKey: true }), idle)).toEqual({ type: "workbench" });
     expect(resolveShortcut(press("E", { ctrlKey: true, shiftKey: true }, el("<input>")), idle)).toEqual({ type: "workbench" });
