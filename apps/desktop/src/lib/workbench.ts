@@ -62,6 +62,8 @@ export type MemberView = {
   additions: number;
   deletions: number;
   lastPostAt: string | null;
+  /** The newest entry its agent has been handed: what is past it, addressed to it, it has not read yet. */
+  readSeq: number;
   /** A worker whose last word is `done`. */
   reported: boolean;
   problem: string | null;
@@ -137,8 +139,12 @@ export type MultitaskState = {
   workers: number;
 };
 
-export const workbenchView = (workspaceId: WorkspaceId, crewId: CrewId | null = null) =>
-  invoke<WorkbenchView>("workbench_view", { workspaceId, crewId });
+/** The runs of one chat (the ones it started, or the one it works on) and one of them read as a chat. */
+export const workbenchView = (workspaceId: WorkspaceId, sessionId: SessionId | null, crewId: CrewId | null = null) =>
+  invoke<WorkbenchView>("workbench_view", { workspaceId, sessionId, crewId });
+
+/** Wipes what the agents of a run said to each other; resolves to how many entries went. */
+export const workbenchClear = (crewId: CrewId) => invoke<number>("workbench_clear", { crewId });
 
 /** `/multitask`: the chat becomes the manager of a run. `goal` is what was typed after the command. */
 export const multitaskStart = (sessionId: SessionId, goal: string | null = null) =>

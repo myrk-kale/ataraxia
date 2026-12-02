@@ -239,7 +239,7 @@ fn check(desk: &Desk, who: &ChatSession, args: Value) -> String {
 
 fn entries(desk: &Desk) -> Vec<EntryView> {
     desk.engine
-        .workbench_view(desk.workspace, None)
+        .workbench_view(desk.workspace, None, None)
         .unwrap()
         .crew
         .map(|crew| crew.entries)
@@ -288,7 +288,10 @@ fn typing_multitask_makes_the_chat_the_manager_once_and_a_run_that_ended_can_beg
     // The command typed again changes nothing.
     let again = desk.engine.multitask_start(desk.lead.id, None).unwrap();
     assert_eq!(again.crew_id, first.crew_id);
-    let view = desk.engine.workbench_view(desk.workspace, None).unwrap();
+    let view = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap();
     assert_eq!(view.crews.len(), 1);
     let crew = view.crew.unwrap();
     assert_eq!(crew.entries.len(), 1);
@@ -311,7 +314,10 @@ fn typing_multitask_makes_the_chat_the_manager_once_and_a_run_that_ended_can_beg
         .unwrap_err();
     assert!(error.message.contains("/multitask"), "{error}");
     // What was said stays to be read.
-    let view = desk.engine.workbench_view(desk.workspace, None).unwrap();
+    let view = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap();
     let ended = view.crew.unwrap();
     assert_eq!(ended.summary.id, first.crew_id);
     assert!(ended.summary.closed_at.is_some());
@@ -323,7 +329,10 @@ fn typing_multitask_makes_the_chat_the_manager_once_and_a_run_that_ended_can_beg
         .multitask_start(desk.lead.id, Some("something else"))
         .unwrap();
     assert_ne!(second.crew_id, first.crew_id);
-    let view = desk.engine.workbench_view(desk.workspace, None).unwrap();
+    let view = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap();
     assert_eq!(view.crews.len(), 2);
     assert_eq!(view.crews[0].id, second.crew_id);
     let shown = view.crew.unwrap();
@@ -332,7 +341,7 @@ fn typing_multitask_makes_the_chat_the_manager_once_and_a_run_that_ended_can_beg
     // The old one can be asked for.
     let old = desk
         .engine
-        .workbench_view(desk.workspace, Some(first.crew_id))
+        .workbench_view(desk.workspace, None, Some(first.crew_id))
         .unwrap()
         .crew
         .unwrap();
@@ -760,7 +769,10 @@ fn the_manager_is_woken_when_a_worker_finishes_and_told_to_join_the_work_once_al
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[1].starts_with("[Workbench] Every worker has reported done"));
     assert!(told[1].contains("merge their branches"));
-    let state = desk.engine.workbench_view(desk.workspace, None).unwrap();
+    let state = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap();
     assert_eq!(
         state.crew.unwrap().summary.state,
         crate::app::workbench::CrewState::Finished
@@ -989,7 +1001,7 @@ fn two_workers_on_the_same_lines_are_told_and_seen_on_the_board() {
     assert!(!check(&desk, &desk.lead, json!({})).contains("SAME LINES"));
     let crew = desk
         .engine
-        .workbench_view(desk.workspace, None)
+        .workbench_view(desk.workspace, None, None)
         .unwrap()
         .crew
         .unwrap();
@@ -1026,7 +1038,7 @@ fn the_screen_reads_the_run_as_a_chat_oldest_first_with_who_said_what_to_whom() 
     let desk = desk();
     assert!(
         desk.engine
-            .workbench_view(desk.workspace, None)
+            .workbench_view(desk.workspace, None, None)
             .unwrap()
             .crew
             .is_none()
@@ -1051,7 +1063,10 @@ fn the_screen_reads_the_run_as_a_chat_oldest_first_with_who_said_what_to_whom() 
     )
     .unwrap();
 
-    let view = desk.engine.workbench_view(desk.workspace, None).unwrap();
+    let view = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap();
     let crew = view.crew.unwrap();
     let kinds: Vec<EntryKind> = crew.entries.iter().map(|entry| entry.entry.kind).collect();
     assert_eq!(
@@ -1095,12 +1110,74 @@ fn the_screen_reads_the_run_as_a_chat_oldest_first_with_who_said_what_to_whom() 
     desk.db.delete_session(alice.id).unwrap();
     let crew = desk
         .engine
-        .workbench_view(desk.workspace, None)
+        .workbench_view(desk.workspace, None, None)
         .unwrap()
         .crew
         .unwrap();
     assert_eq!(crew.members.len(), 1);
     assert_eq!(crew.entries[2].entry.author_label, "Alice");
+}
+
+#[test]
+fn the_screen_shows_the_run_of_the_chat_it_is_asked_about_and_nothing_for_a_chat_that_is_on_none() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "Alice", "task a").unwrap();
+    let alice = chat(&desk, "Alice");
+    let stranger = ChatSession {
+        id: SessionId::new(),
+        title: "Stranger".into(),
+        ..desk.lead.clone()
+    };
+    desk.db.create_session(&stranger).unwrap();
+    let view = |who: &ChatSession| {
+        desk.engine
+            .workbench_view(desk.workspace, Some(who.id), None)
+            .unwrap()
+    };
+    // The manager and its worker see the run; a chat that is on no run sees none.
+    assert_eq!(view(&desk.lead).crew.unwrap().members.len(), 2);
+    assert_eq!(view(&alice).crew.unwrap().members.len(), 2);
+    let none = view(&stranger);
+    assert!(none.crew.is_none() && none.crews.is_empty());
+}
+
+#[test]
+fn clearing_a_run_wipes_what_was_said_but_keeps_the_word_of_a_worker_that_reported() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "Alice", "task a").unwrap();
+    let alice = chat(&desk, "Alice");
+    post(
+        &desk,
+        &alice,
+        json!({ "kind": "note", "text": "looking at the cache" }),
+    )
+    .unwrap();
+    post(
+        &desk,
+        &alice,
+        json!({ "kind": "done", "to": "manager", "text": "done on multitask/alice" }),
+    )
+    .unwrap();
+    let crew = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap()
+        .crew
+        .unwrap();
+    assert_eq!(crew.entries.len(), 4);
+    let removed = desk.engine.workbench_clear(crew.summary.id).unwrap();
+    assert_eq!(removed, 3);
+    let crew = desk
+        .engine
+        .workbench_view(desk.workspace, None, None)
+        .unwrap()
+        .crew
+        .unwrap();
+    assert_eq!(crew.entries.len(), 1);
+    assert_eq!(crew.entries[0].entry.kind, EntryKind::Done);
+    assert!(crew.members[1].reported);
 }
 
 // ---------------------------------------------------------------- ending a run and clearing it away

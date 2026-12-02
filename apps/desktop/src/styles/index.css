@@ -486,3 +486,23 @@ select:focus-visible {
     animation: none;
   }
 }
+
+/* The agent's chat slides in from the edge of the workbench. */
+@keyframes workbench-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.workbench-drawer {
+  animation: workbench-drawer-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-drawer {
+    animation: none;
+  }
+}

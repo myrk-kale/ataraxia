@@ -33,7 +33,7 @@ export function EmptyBoard() {
       </div>
 
       <div className="flex flex-col gap-2 rounded-cg-md bg-cg-tint px-4 py-3.5">
-        <h2 className="text-small font-semibold text-cg-muted-strong">For example, in any chat</h2>
+        <h2 className="text-small font-semibold text-cg-muted-strong">For example, in this chat</h2>
         <div className="flex items-start gap-2">
           <code className="min-w-0 flex-1 rounded-cg-sm bg-cg-panel px-2.5 py-1.5 font-mono text-small leading-5 text-cg-ink [overflow-wrap:anywhere]">{EXAMPLE}</code>
           <Button size="sm" variant="quiet" onClick={() => void copy()}>
@@ -51,7 +51,7 @@ export function EmptyBoard() {
         <li>When every worker is done, the manager merges their branches, runs the checks and reports to you in its chat.</li>
         <li className="flex items-start gap-1.5">
           <Lock aria-hidden="true" className="mt-1.5 flex-none text-cg-muted" size={12} />
-          <span>This screen is read-only. You speak only to the manager. Type /multitask off in its chat to end a run.</span>
+          <span>This screen shows the run of the chat you have open, and it is read-only: you speak only to the manager. Type /multitask off in its chat to end a run.</span>
         </li>
       </ul>
     </section>

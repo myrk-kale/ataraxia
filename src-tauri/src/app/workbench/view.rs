@@ -49,6 +49,8 @@ pub struct MemberView {
     pub additions: u32,
     pub deletions: u32,
     pub last_post_at: Option<String>,
+    /// The newest entry its agent has been handed: what is past it, addressed to it, it has not read.
+    pub read_seq: i64,
     /// A worker whose last word is `done`.
     pub reported: bool,
     pub problem: Option<String>,
@@ -93,7 +95,7 @@ pub struct CrewDetail {
 #[serde(rename_all = "camelCase")]
 pub struct WorkbenchView {
     pub workspace_id: WorkspaceId,
-    /// Every run of the workspace, the newest first.
+    /// Every run of the chat, the newest first.
     pub crews: Vec<CrewSummary>,
     /// The one asked for, else the one that goes on, else the latest.
     pub crew: Option<CrewDetail>,
@@ -155,12 +157,19 @@ impl Engine {
         Ok(roster)
     }
 
+    /// The runs of a chat (the ones it started, and the one it is a worker of) and the one on
+    /// screen. With no chat, every run of the workspace.
     pub fn workbench_view(
         &self,
         workspace_id: WorkspaceId,
+        session: Option<SessionId>,
         wanted: Option<CrewId>,
     ) -> Result<WorkbenchView> {
-        let crews = self.db.workbench_crews(workspace_id)?;
+        let mut crews = self.db.workbench_crews(workspace_id)?;
+        if let Some(session) = session {
+            let member_of = self.db.workbench_member(session)?.map(|m| m.crew_id);
+            crews.retain(|crew| crew.manager == session || member_of == Some(crew.id));
+        }
         let shown = wanted
             .and_then(|id| crews.iter().find(|crew| crew.id == id))
             .or_else(|| crews.iter().find(|crew| crew.is_open()))
@@ -221,6 +230,7 @@ impl Engine {
                     .as_ref()
                     .map_or(0, |a| a.files.iter().map(|file| file.deletions).sum()),
                 last_post_at: last.map(|entry| entry.created_at.clone()),
+                read_seq: seat.member.cursor,
                 reported: !seat.is_manager() && board.reported(id),
                 problem: activity.and_then(|a| a.problem.clone()),
             });

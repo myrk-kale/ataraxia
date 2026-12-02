@@ -489,6 +489,27 @@ impl Engine {
         });
     }
 
+    /// Wipes what the run's agents said to each other. On a run that goes on, the last `done` of a
+    /// worker that has reported stays, so the run does not look unfinished. Returns how many went.
+    pub fn workbench_clear(&self, crew_id: CrewId) -> Result<usize> {
+        let board = self.board(crew_id)?;
+        let mut keep = Vec::new();
+        if board.crew.is_open() {
+            for worker in board.workers() {
+                let id = worker.session.id;
+                if !board.reported(id) {
+                    continue;
+                }
+                if let Some(last) = board.entries.iter().rev().find(|e| e.written_by(id)) {
+                    keep.push(last.id.clone());
+                }
+            }
+        }
+        let removed = self.db.workbench_entries_remove(crew_id, &keep)?;
+        self.emit_workbench(&board.crew);
+        Ok(removed)
+    }
+
     fn board(&self, crew_id: CrewId) -> Result<Board> {
         let crew = self
             .db

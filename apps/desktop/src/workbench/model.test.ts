@@ -58,6 +58,7 @@ function member(over: Partial<MemberView>): MemberView {
     additions: 0,
     deletions: 0,
     lastPostAt: null,
+    readSeq: 0,
     reported: false,
     problem: null,
     ...over,
