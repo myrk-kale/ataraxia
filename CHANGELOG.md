@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-02
+
 ### Changed
 
 - Two chats at once are now two windows, not a panel squeezed beside the chat. The "open beside" button of
