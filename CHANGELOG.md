@@ -6,6 +6,10 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- On macOS, the menu bar has File → New Window (⌘ Shift N), next to the one in the "..." menu.
+
 ## [0.33.0] - 2026-12-02
 
 ### Added
