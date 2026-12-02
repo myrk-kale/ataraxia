@@ -383,7 +383,7 @@ describe("while there is no run", () => {
     board = { workspaceId: "ws1", crews: [], crew: null };
     await mount();
     const text = host.textContent ?? "";
-    expect(text).toContain("Work in parallel with /multitask");
+    expect(text).toContain("Work in parallel with Multitask mode");
     expect(text).toContain("git parhel");
     expect(text).toContain("read-only");
     expect(host.querySelector('ul[aria-label="Agents on the run"]')).toBeNull();

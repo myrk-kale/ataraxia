@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ProviderKind, SessionId, SessionStatus, WorkspaceId } from "./workspace";
 
-/** One multitask run: the chat where `/multitask` was typed, and the workers it made. */
+/** One multitask run: the chat that was put in Multitask mode, and the workers it made. */
 export type CrewId = string;
 
 /**
@@ -146,11 +146,11 @@ export const workbenchView = (workspaceId: WorkspaceId, sessionId: SessionId | n
 /** Wipes what the agents of a run said to each other; resolves to how many entries went. */
 export const workbenchClear = (crewId: CrewId) => invoke<number>("workbench_clear", { crewId });
 
-/** `/multitask`: the chat becomes the manager of a run. `goal` is what was typed after the command. */
+/** Multitask mode: the chat becomes the manager of a run. `goal` is the request that came with it, if any. */
 export const multitaskStart = (sessionId: SessionId, goal: string | null = null) =>
   invoke<MultitaskState>("multitask_start", { sessionId, goal });
 
-/** `/multitask off`: the manager ends its run, and keeps everything. */
+/** The manager ends its run, and keeps everything. */
 export const multitaskStop = (sessionId: SessionId) => invoke<void>("multitask_stop", { sessionId });
 
 /**
