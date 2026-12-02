@@ -1,9 +1,11 @@
-import { Check, Columns2, Trash2, X } from "lucide-react";
+import { Check, CircleX, Columns2, Loader2, ShieldAlert, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ProviderMark } from "../chat/ProviderMark";
 import { PROVIDER_LABELS } from "../lib/agent";
 import type { RosterEntry } from "../lib/workbench";
 import type { SessionStatus } from "../lib/workspace";
 import type { ChatSession, RepositoryId, SessionId, Workspace, WorkspaceId, Worktree } from "../lib/workspace";
+import { ageOf } from "../workbench/model";
 
 /** Where a chat runs, for its second line: the repository (when the workspace has several) and the branch. */
 export function placeLabel(
@@ -17,6 +19,53 @@ export function placeLabel(
   const place = worktree.branch ?? parts.slice(-2).join("/");
   const repository = repositoryNames?.[worktree.repository_id];
   return repository ? `${repository} · ${place}` : place;
+}
+
+/** What a chat in the list is doing, when that is worth a mark: working, blocked on you, failed, or a worker that reported. */
+export type RowState = "working" | "approval" | "failed" | "done";
+
+const ROW_WORDS: Record<RowState, string> = {
+  working: "working",
+  approval: "needs approval",
+  failed: "failed",
+  done: "done",
+};
+
+export function rowState(status: SessionStatus, reported: boolean): RowState | null {
+  if (status === "waiting-permission") {
+    return "approval";
+  }
+  if (status === "failed") {
+    return "failed";
+  }
+  if (status === "working") {
+    return "working";
+  }
+  return reported ? "done" : null;
+}
+
+/**
+ * The mark in front of a chat: a shape for what it is doing, so the state is not told by colour
+ * alone (its word is in the second line). A chat with nothing to say keeps the check when it is the
+ * open one, and a blank of the same size otherwise, so the titles stay in a column.
+ */
+function RowMark({ state, selected }: { state: RowState | null; selected: boolean }) {
+  switch (state) {
+    case "working":
+      return <Loader2 aria-hidden="true" className="mt-0.5 flex-none animate-spin text-cg-muted-strong" size={14} />;
+    case "approval":
+      return <ShieldAlert aria-hidden="true" className="mt-0.5 flex-none text-cg-amber-text" size={14} />;
+    case "failed":
+      return <CircleX aria-hidden="true" className="mt-0.5 flex-none text-cg-del-fg" size={14} />;
+    case "done":
+      return <Check aria-hidden="true" className="mt-0.5 flex-none text-cg-green" size={14} />;
+    default:
+      return selected ? (
+        <Check aria-hidden="true" className="mt-0.5 flex-none text-cg-accent" size={14} />
+      ) : (
+        <span aria-hidden="true" className="mt-1 h-3.5 w-3.5 flex-none" />
+      );
+  }
 }
 
 /**
@@ -149,6 +198,9 @@ export function SessionsPanel({
                   const status = statuses?.get(session.id) ?? session.status;
                   const selected = session.id === selectedId;
                   const asking = confirming === session.id;
+                  const state = rowState(status, Boolean(member?.role === "worker" && member.reported));
+                  // "Working" and "needs approval" say it is happening now; a time would only contradict that.
+                  const when = state === "working" || state === "approval" ? "" : ageOf(session.updated_at);
                   return (
                     <div
                       key={session.id}
@@ -162,26 +214,32 @@ export function SessionsPanel({
                         type="button"
                         onClick={() => onSelect(session.id)}
                       >
-                        {selected ? (
-                          <Check aria-hidden="true" className="mt-0.5 flex-none text-cg-accent" size={14} />
-                        ) : (
-                          <span aria-hidden="true" className="mt-1 h-3.5 w-3.5 flex-none" />
-                        )}
+                        <RowMark selected={selected} state={state} />
                         <span className="min-w-0 flex-1">
-                          <strong className="block truncate text-ui font-semibold">
-                            {session.title}
-                          </strong>
-                          <small className="mt-1.5 block text-small text-cg-muted">
-                            {asking
-                              ? "Its messages, decisions and diagrams are deleted. The code is not touched."
-                              : [
-                                  PROVIDER_LABELS[session.provider],
-                                  member?.role === "worker" ? "worker" : member?.role === "manager" ? "manager" : null,
-                                  status === "working" ? "working" : status === "waiting-permission" ? "needs approval" : status === "failed" ? "failed" : null,
-                                  group.current ? placeLabel(worktrees.find((item) => item.id === session.worktree_id), repositoryNames) : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
+                          <span className="flex items-baseline gap-3">
+                            <strong className="block min-w-0 flex-1 truncate text-ui font-semibold">
+                              {session.title}
+                            </strong>
+                            {when ? <span className="flex-none text-small text-cg-muted">{when}</span> : null}
+                          </span>
+                          <small className="mt-1.5 flex items-start gap-1.5 text-small text-cg-muted">
+                            {asking ? null : (
+                              <span className="mt-0.5 flex-none">
+                                <ProviderMark provider={session.provider} size={12} />
+                              </span>
+                            )}
+                            <span className="min-w-0">
+                              {asking
+                                ? "Its messages, decisions and diagrams are deleted. The code is not touched."
+                                : [
+                                    PROVIDER_LABELS[session.provider],
+                                    member?.role === "worker" ? "worker" : member?.role === "manager" ? "manager" : null,
+                                    state ? ROW_WORDS[state] : null,
+                                    group.current ? placeLabel(worktrees.find((item) => item.id === session.worktree_id), repositoryNames) : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                            </span>
                           </small>
                         </span>
                       </button>
