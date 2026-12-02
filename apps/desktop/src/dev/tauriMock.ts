@@ -728,6 +728,7 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "workspace_bootstrap":
     case "workspace_select_worktree":
     case "workspace_create_session":
+    case "workspace_fork_session":
     case "workspace_open_repository": return view();
     case "workspace_delete_session": {
       const index = snapshot.sessions.findIndex((item) => item.id === args?.sessionId);

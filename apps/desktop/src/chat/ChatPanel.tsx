@@ -48,7 +48,7 @@ import {
 } from "../lib/agent";
 import type { ChatSession, WorkspaceSnapshot } from "../lib/workspace";
 import type { ConversationJump } from "../lib/search";
-import { workspaceCreateSession } from "../lib/workspace";
+import { workspaceCreateSession, workspaceForkSession } from "../lib/workspace";
 import { play } from "../app/sound/sound";
 import { toRows, withDecisionRows } from "./rows";
 import { useSuggestion, withoutUnshown } from "./autocomplete";
@@ -1039,6 +1039,19 @@ export function ChatPanel({
 
   const providerLabel = PROVIDER_LABELS[session.provider] ?? session.provider;
 
+  // A new chat that goes on from a reply of this one. Stable between renders so the rows of a
+  // long transcript are not drawn again while a reply streams in.
+  const onNewSessionRef = useRef(onNewSession);
+  onNewSessionRef.current = onNewSession;
+  const forkFromReply = useCallback(
+    (messageId: string) => {
+      workspaceForkSession(sessionId, messageId)
+        .then((workspace) => onNewSessionRef.current?.(workspace))
+        .catch((err: unknown) => dispatch({ type: "failed", message: errorText(err) }));
+    },
+    [sessionId],
+  );
+
   const decisionReview = useDecisions(!bare && state.loaded ? sessionId : null);
   const decisionActivity = decisionReview.generation.kind === "working" || decisionReview.state.kind === "failed";
   const rows = useMemo(
@@ -1189,6 +1202,7 @@ export function ChatPanel({
                 key="main"
                 jumpTo={jumpTo}
                 rows={rows}
+                onFork={onNewSession ? forkFromReply : undefined}
                 renderDecisions={(row) => (
                   <DecisionsCard
                     review={decisionReview}

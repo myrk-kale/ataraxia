@@ -6,6 +6,25 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- A Fork button under the reply that closes a turn starts a new chat from that reply: same repository,
+  worktrees, harness, model, effort and account, with the conversation up to it shown for reference. It
+  works in every harness (Claude Code, Codex, OpenCode, Cursor, Antigravity), since the new agent is
+  pointed at a record of what was said, as when a chat switches harness. The original chat is untouched.
+  Attachments are not carried over.
+
+### Changed
+
+- Decisions are read only in the full-screen review. The chat shows one line ("3 decisions to review")
+  that opens it, instead of an expandable card.
+
+### Fixed
+
+- The decisions of the chat and of the full-screen review were in different orders. Both now list the open
+  ones first, each group in the order it was recorded.
+- Ctrl/⌘ K did nothing in the full-screen decisions. It opens BTW over it.
+
 ## [0.32.0] - 2026-12-02
 
 ### Changed

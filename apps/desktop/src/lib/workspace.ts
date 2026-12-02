@@ -150,6 +150,11 @@ export function workspaceSelectRepository(repositoryId: RepositoryId) {
   });
 }
 
+/** A new chat that goes on from one reply of `sessionId`, with the same settings and the conversation up to it. */
+export function workspaceForkSession(sessionId: SessionId, messageId: string) {
+  return invoke<WorkspaceSnapshot>("workspace_fork_session", { sessionId, messageId });
+}
+
 export function workspaceSelectWorktree(worktreeId: WorktreeId) {
   return invoke<WorkspaceSnapshot>("workspace_select_worktree", {
     worktreeId,

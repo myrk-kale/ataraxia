@@ -24,6 +24,7 @@ export function VirtualTranscript({
   sessionId,
   jumpTo,
   renderDecisions,
+  onFork,
 }: {
   rows: Row[];
   scrollRef: RefObject<HTMLDivElement | null>;
@@ -31,6 +32,8 @@ export function VirtualTranscript({
   sessionId: string;
   jumpTo?: ConversationJump;
   renderDecisions?: (row: DecisionRow) => ReactNode;
+  /** Makes a new chat from a reply; without it, replies have no Fork button. */
+  onFork?: (messageId: string) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
   // How far down the scroll area this list starts, below whatever is above it.
@@ -84,7 +87,7 @@ export function VirtualTranscript({
               transform: `translateY(${virtual.start - margin}px)`,
             }}
           >
-            {"decisions" in row ? renderDecisions?.(row) : <TranscriptRow row={row} sessionId={sessionId} />}
+            {"decisions" in row ? renderDecisions?.(row) : <TranscriptRow row={row} sessionId={sessionId} onFork={onFork} />}
           </div>
         );
       })}
