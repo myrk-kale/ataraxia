@@ -1,7 +1,7 @@
 import {
+  AppWindow,
   CalendarClock,
   Ellipsis,
-  X,
   Keyboard,
   Layers,
   ListTodo,
@@ -81,6 +81,8 @@ import {
   workspaceCreateBranch,
   workspaceFetchBranches,
   workspaceGoToBranch,
+  windowLabel,
+  windowOpen,
   type BranchView,
   type ProviderKind,
   type RepositoryId,
@@ -90,7 +92,7 @@ import {
 import { ArtifactsDrawer } from "./ArtifactsDrawer";
 import { EdgeNav } from "./EdgeNav";
 import { play, watchForTouch } from "./sound/sound";
-import type { ChatSession, SessionId } from "../lib/workspace";
+import type { ChatSession } from "../lib/workspace";
 import { useLiveStatus } from "./useLiveStatus";
 import { useRoster } from "../workbench/useRoster";
 import { SessionsPanel } from "./SessionsPanel";
@@ -267,9 +269,13 @@ export function AppShell() {
   useUsageLimitStop(allSessions, setError);
   const liveStatuses = useLiveStatus(allSessions);
   const roster = useRoster(workspace.selected_workspace_id);
-  const [besideId, setBesideId] = useState<SessionId | null>(null);
-  const beside = allSessions.find((item) => item.id === besideId && item.id !== workspace.selected_session_id) ?? null;
-  // A chat read on its own beside another view: next to the chat, or in the workbench's drawer.
+  // The first window hosts the built-in browser's pages; the others say so instead of showing it.
+  const [windowName, setWindowName] = useState<string | null>(null);
+  useEffect(() => {
+    void windowLabel().then(setWindowName).catch(() => setWindowName("main"));
+  }, []);
+  const hostsBrowser = windowName === null || windowName === "main";
+  // A chat read on its own, in the workbench's drawer.
   const sideChat = (item: ChatSession) => (
     <ErrorBoundary key={item.id} label="Side chat">
       <ChatPanel
@@ -376,6 +382,9 @@ export function AppShell() {
           break;
         case "workbench":
           setSpace((current) => (current === "workbench" ? "chat" : "workbench"));
+          break;
+        case "new-window":
+          void windowOpen().catch((err: unknown) => setError(errorMessage(err)));
           break;
         case "search":
           setSearchOpen(true);
@@ -1224,6 +1233,7 @@ export function AppShell() {
                 },
               ],
               [
+                { label: "New window", hint: "Ctrl/⌘ Shift N", icon: <AppWindow size={14} />, onSelect: () => void windowOpen().catch((err: unknown) => setError(errorMessage(err))) },
                 { label: "Keyboard shortcuts", hint: "?", icon: <Keyboard size={14} />, onSelect: () => setLegendOpen(true) },
                 {
                   label: theme === "dark" ? "Switch to the light theme" : "Switch to the dark theme",
@@ -1242,18 +1252,7 @@ export function AppShell() {
       {/* The dots float over the diagram; every other space leaves them a gutter. */}
       <div className={`relative min-h-0 flex-1 ${space === "flow" ? "" : "pr-10.5"}`}>
         {space === "chat" ? (
-          <div className="flex h-full min-w-0 flex-col lg:flex-row">
-            <div className="min-h-0 min-w-0 flex-1"><ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary></div>
-            {beside ? (
-              <section aria-label={`Chat beside: ${beside.title}`} className="flex min-h-0 min-w-0 flex-1 flex-col border-t border-cg-line lg:border-t-0 lg:border-l">
-                <header className="flex items-center justify-between gap-2 border-b border-cg-line px-4 py-2 text-small">
-                  <span className="truncate font-medium">{beside.title}</span>
-                  <Button aria-label="Close side chat" variant="icon" onClick={() => setBesideId(null)}><X size={14} /></Button>
-                </header>
-                <div className="min-h-0 flex-1">{sideChat(beside)}</div>
-              </section>
-            ) : null}
-          </div>
+          <div className="h-full min-w-0"><ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary></div>
         ) : null}
 
         {visited.has("code") ? (
@@ -1282,7 +1281,16 @@ export function AppShell() {
         {visited.has("browser") ? (
           <div className={space === "browser" ? "h-full" : "hidden"}>
             <ErrorBoundary label="Browser">
-              <BrowserSpace workspaceId={workspace.selected_workspace_id} overlayOpen={overlayOpen} visible={space === "browser"} onError={setError} />
+              {hostsBrowser ? (
+                <BrowserSpace workspaceId={workspace.selected_workspace_id} overlayOpen={overlayOpen} visible={space === "browser"} onError={setError} />
+              ) : (
+                <div className="grid h-full place-items-center px-6 text-center">
+                  <div className="max-w-sm space-y-3">
+                    <p className="text-body font-medium text-cg-ink">The browser lives in the first window</p>
+                    <p className="text-small text-cg-muted">Its pages are drawn over that window, so this one cannot show them too. Tabs, history and what agents do there are the same.</p>
+                  </div>
+                </div>
+              )}
             </ErrorBoundary>
           </div>
         ) : null}
@@ -1322,7 +1330,7 @@ export function AppShell() {
           <SessionsPanel
             statuses={liveStatuses}
             roster={roster}
-            onOpenBeside={(id) => { setBesideId(id); setSessionsOpen(false); setSpace("chat"); }}
+            onOpenInWindow={(id) => { setSessionsOpen(false); void windowOpen({ sessionId: id }).catch((err: unknown) => setError(errorMessage(err))); }}
             selectedId={workspace.selected_session_id}
             currentWorkspaceId={workspace.selected_workspace_id}
             otherSessions={workspace.other_sessions ?? []}

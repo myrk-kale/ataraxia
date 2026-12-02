@@ -173,6 +173,19 @@ export function workspaceCreateSession(
   });
 }
 
+/**
+ * Opens another window of the app, where this one is or on a chat or workspace. A chat that a
+ * window already has open is not opened twice: that window comes forward. Returns the window's label.
+ */
+export function windowOpen(target: { sessionId?: SessionId; workspaceId?: WorkspaceId } = {}) {
+  return invoke<string>("window_open", { sessionId: target.sessionId ?? null, workspaceId: target.workspaceId ?? null });
+}
+
+/** This window's label: `main` for the first, `w-2`, `w-3`… for the ones opened after it. */
+export function windowLabel() {
+  return invoke<string>("window_label");
+}
+
 export function workspaceOpenSession(sessionId: SessionId) {
   return invoke<WorkspaceSnapshot>("workspace_open_session", { sessionId });
 }
