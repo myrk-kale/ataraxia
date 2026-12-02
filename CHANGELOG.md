@@ -6,6 +6,16 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Scheduled work is in the More menu, and opens Settings on its tab.
+
+### Changed
+
+- The Sessions list shows what each chat is doing: a spinner while it works, an alert when it needs your
+  approval, a cross when it failed, and a check for a worker that reported. Each row also carries the
+  agent's mark and how long ago the chat last changed (left out while it works or waits for you).
+
 ## [0.31.0] - 2026-12-01
 
 ### Added
