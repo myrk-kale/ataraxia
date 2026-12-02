@@ -204,6 +204,7 @@ pub fn run() {
             tauri_api::memory_link,
             tauri_api::memory_unlink,
             tauri_api::workbench_view,
+            tauri_api::workbench_clear,
             tauri_api::multitask_start,
             tauri_api::multitask_stop,
             tauri_api::multitask_roster,

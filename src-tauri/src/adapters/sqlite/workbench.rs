@@ -292,6 +292,25 @@ pub(super) fn entries(conn: &Connection, crew: CrewId) -> Result<Vec<WorkbenchEn
     super::collect_rows(rows)
 }
 
+/// Removes a run's entries but the ones in `keep`.
+pub(super) fn entries_remove(conn: &Connection, crew: CrewId, keep: &[String]) -> Result<usize> {
+    let mut statement = conn
+        .prepare("SELECT id FROM workbench_entries WHERE crew_id = ?1")
+        .map_err(io)?;
+    let ids: Vec<String> = statement
+        .query_map(params![crew.0.to_string()], |row| row.get(0))
+        .map_err(io)?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(io)?;
+    let mut removed = 0;
+    for id in ids.iter().filter(|id| !keep.contains(id)) {
+        removed += conn
+            .execute("DELETE FROM workbench_entries WHERE id = ?1", params![id])
+            .map_err(io)?;
+    }
+    Ok(removed)
+}
+
 pub(super) fn entry_update(conn: &Connection, entry: &WorkbenchEntry) -> Result<()> {
     let changed = conn
         .execute(

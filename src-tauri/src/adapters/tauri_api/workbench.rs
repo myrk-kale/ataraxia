@@ -8,18 +8,25 @@ use crate::domain::ids::{CrewId, SessionId, WorkspaceId};
 
 type Res<T> = std::result::Result<T, String>;
 
-/// The runs of a workspace, and one of them read as a chat: the one asked for, else the one that
-/// goes on, else the latest.
+/// The runs of a chat, and one of them read as a chat: the one asked for, else the one that goes
+/// on, else the latest.
 #[tauri::command(async)]
 pub fn workbench_view(
     state: tauri::State<'_, AppState>,
     workspace_id: WorkspaceId,
+    session_id: Option<SessionId>,
     crew_id: Option<CrewId>,
 ) -> Res<WorkbenchView> {
     state
         .engine
-        .workbench_view(workspace_id, crew_id)
+        .workbench_view(workspace_id, session_id, crew_id)
         .map_err(map_error)
+}
+
+/// Wipes what the agents of a run said to each other, and says how many entries went.
+#[tauri::command(async)]
+pub fn workbench_clear(state: tauri::State<'_, AppState>, crew_id: CrewId) -> Res<usize> {
+    state.engine.workbench_clear(crew_id).map_err(map_error)
 }
 
 /// Who is on the runs that go on in a workspace, so the list of chats can put a worker under its

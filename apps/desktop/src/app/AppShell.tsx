@@ -90,7 +90,7 @@ import {
 import { ArtifactsDrawer } from "./ArtifactsDrawer";
 import { EdgeNav } from "./EdgeNav";
 import { play, watchForTouch } from "./sound/sound";
-import type { SessionId } from "../lib/workspace";
+import type { ChatSession, SessionId } from "../lib/workspace";
 import { useLiveStatus } from "./useLiveStatus";
 import { useRoster } from "../workbench/useRoster";
 import { SessionsPanel } from "./SessionsPanel";
@@ -250,14 +250,14 @@ export function AppShell() {
     () => [...workspace.sessions.filter((item) => !drafts.has(item.id)), ...(workspace.other_sessions ?? [])].map((item) => ({ id: item.id, title: item.title })),
     [workspace.sessions, workspace.other_sessions, drafts],
   );
-  // The multitask run of the workspace, read here so the nav can say when a worker waits for the
+  // The multitask run of the chat on screen, read here so the nav can say when a worker waits for the
   // developer's approval. `crewPick` is the run chosen on the screen; none is the one that goes on.
   const [crewPick, setCrewPick] = useState<string | null>(null);
-  const board = useWorkbench(workspace.selected_workspace_id, space === "workbench", crewPick);
+  const board = useWorkbench(workspace.selected_workspace_id, workspace.selected_session_id, space === "workbench", crewPick);
   const workbenchNeeds = waitingForApproval(board.view?.crew);
   useEffect(() => {
     setCrewPick(null);
-  }, [workspace.selected_workspace_id]);
+  }, [workspace.selected_workspace_id, workspace.selected_session_id]);
   const [boot, setBoot] = useState<LoadState>({ kind: "loading" });
   const [providers, setProviders] = useState<ProviderDescriptor[] | null>(null);
   const [preferredProvider, setPreferredProvider] = useState<ProviderKind | null>(readStoredProvider);
@@ -269,6 +269,20 @@ export function AppShell() {
   const roster = useRoster(workspace.selected_workspace_id);
   const [besideId, setBesideId] = useState<SessionId | null>(null);
   const beside = allSessions.find((item) => item.id === besideId && item.id !== workspace.selected_session_id) ?? null;
+  // A chat read on its own beside another view: next to the chat, or in the workbench's drawer.
+  const sideChat = (item: ChatSession) => (
+    <ErrorBoundary key={item.id} label="Side chat">
+      <ChatPanel
+        key={item.id} session={item} contextLabel={null} bare
+        provider={providers?.find((candidate) => candidate.kind === item.provider) ?? null}
+        ownRoot={workspace.worktrees.find((candidate) => candidate.id === item.worktree_id)?.path ?? null}
+        onSessionChange={(updated) => setWorkspace((current) => ({ ...current,
+          sessions: current.sessions.map((candidate) => candidate.id === updated.id ? updated : candidate),
+          other_sessions: current.other_sessions?.map((candidate) => candidate.id === updated.id ? updated : candidate),
+        }))}
+      />
+    </ErrorBoundary>
+  );
   const { kind: theme, toggleKind: toggleTheme } = useAppearance();
   // The header is the window's title bar on macOS: it makes room for the window buttons.
   const titlebarInset = useTitlebarInset();
@@ -1236,15 +1250,7 @@ export function AppShell() {
                   <span className="truncate font-medium">{beside.title}</span>
                   <Button aria-label="Close side chat" variant="icon" onClick={() => setBesideId(null)}><X size={14} /></Button>
                 </header>
-                <div className="min-h-0 flex-1"><ErrorBoundary key={beside.id} label="Side chat"><ChatPanel
-                  key={beside.id} session={beside} contextLabel={null} bare
-                  provider={providers?.find((item) => item.kind === beside.provider) ?? null}
-                  ownRoot={workspace.worktrees.find((item) => item.id === beside.worktree_id)?.path ?? null}
-                  onSessionChange={(updated) => setWorkspace((current) => ({ ...current,
-                    sessions: current.sessions.map((item) => item.id === updated.id ? updated : item),
-                    other_sessions: current.other_sessions?.map((item) => item.id === updated.id ? updated : item),
-                  }))}
-                /></ErrorBoundary></div>
+                <div className="min-h-0 flex-1">{sideChat(beside)}</div>
               </section>
             ) : null}
           </div>
@@ -1290,6 +1296,10 @@ export function AppShell() {
                 onOpenChat={openChat}
                 onOpenFile={(path, line, endLine) => void openInCode(path, line, endLine)}
                 onPickCrew={setCrewPick}
+                renderChat={(id) => {
+                  const item = allSessions.find((candidate) => candidate.id === id);
+                  return item ? sideChat(item) : null;
+                }}
               />
             </ErrorBoundary>
           </div>
