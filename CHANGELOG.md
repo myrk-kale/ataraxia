@@ -6,6 +6,14 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- Cursor is now called Grok Build in the app (SpaceX/xAI renamed it on 2026-11-30). Saved chats and
+  settings are untouched: the harness keeps its internal id.
+- The Grok Build CLI works as the harness too: when `cursor-agent` is not installed, Ataraxia starts
+  `grok acp` instead (its updater is switched off with `GROK_DISABLE_AUTOUPDATER`). `cursor-agent`
+  stays the first choice. Only `cursor-agent` has been tested against the real CLI so far.
+
 ## [0.33.0] - 2026-12-02
 
 ### Added

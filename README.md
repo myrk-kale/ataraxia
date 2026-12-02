@@ -2,7 +2,7 @@
 
 Review what your coding agents wrote, one component at a time.
 
-Ataraxia is a desktop app where you chat with Claude Code, Codex, OpenCode, Cursor or Antigravity, and then read the result
+Ataraxia is a desktop app where you chat with Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) or Antigravity, and then read the result
 ranked by what needs your eyes first. It puts the chat, the code review, the decisions behind the change,
 a diagram of how it fits together and a built-in browser in one window, and you move between them from the
 keyboard. When a change is big, it hands the parts to agents that work in parallel, and the agents keep a shared
@@ -17,7 +17,7 @@ memory of what they learn about you and your code.
 
 - **A review queue, ranked on your machine.** The functions, methods and types that changed, High to Low, each
   with the reasons for its rank. No model involved.
-- **Five agents behind one chat.** Claude Code, Codex, OpenCode, Cursor and Antigravity (Gemini), with queued messages, attachments,
+- **Five agents behind one chat.** Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) and Antigravity (Gemini), with queued messages, attachments,
   usage meters and subagents you can open.
 - **`/multitask`.** A manager chat splits a big change among agents that work at the same time, each in its own
   worktree.
@@ -44,7 +44,7 @@ memory of what they learn about you and your code.
    On Windows, run the `-setup.exe` from the [latest release](https://github.com/myrk-kale/ataraxia/releases/latest).
    On Linux you can also use the `.deb`, `.rpm` or `.AppImage` there. [All the ways to install](#install).
 
-2. Have a coding agent installed: Claude Code, Codex, OpenCode, Cursor or Antigravity. Ataraxia finds it on your `PATH`.
+2. Have a coding agent installed: Claude Code, Codex, OpenCode, Grok Build (its `cursor-agent` or `grok` CLI) or Antigravity. Ataraxia finds it on your `PATH`.
 
 3. Run `ataraxia`, open a repository from the header, and ask the agent for a change. When its turn ends,
    open Code: the files it touched are there, with the components that changed at the top of the list.
@@ -148,7 +148,7 @@ commits, uncommitted changes or a turn still running stays, with the reason.
 
 ## Use the agent you like, and change your mind
 
-Claude Code, Codex, OpenCode, Cursor and Antigravity run behind the same chat, with streaming, tool cards, permission
+Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) and Antigravity run behind the same chat, with streaming, tool cards, permission
 prompts, cancel, and subagents you can open and write to. Switching the provider in the middle of a chat
 keeps the conversation on screen, writes it to a text file, and tells the new agent where that file is,
 so it can read what was said before. To follow two agents at once, open a
@@ -311,7 +311,7 @@ cargo binstall ataraxia-ide                                  # the prebuilt bina
 cargo install ataraxia-ide --locked --features custom-protocol   # or build it (needs the system libraries below)
 ```
 
-You also need a coding agent: Claude Code, Codex, OpenCode, Cursor or Antigravity. With none installed, the app says what to install.
+You also need a coding agent: Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) or Antigravity. With none installed, the app says what to install.
 
 ## Run it from the source code
 
