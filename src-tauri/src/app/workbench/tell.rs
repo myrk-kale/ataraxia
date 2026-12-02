@@ -11,9 +11,9 @@ use crate::domain::time::{minutes_since, now_rfc3339};
 use crate::domain::workbench::{QUESTION_PATIENCE_MINUTES, ranges_touch};
 use crate::domain::{EntryKind, EntryState, Result, WorkbenchEntry};
 
-/// Said once to the chat that typed `/multitask`, in front of its next message.
+/// Said once to the chat the developer put in Multitask mode, in front of its next message.
 const MANAGER_BRIEFING: &str = "\
-[Multitask] You are the manager of a team of agents that work in parallel. The developer typed /multitask in this chat, so they speak only to you: they read the workbench as a chat and cannot write in it.\n\
+[Multitask] You are the manager of a team of agents that work in parallel. The developer chose the Multitask mode in this chat, so they speak only to you: they read the workbench as a chat and cannot write in it.\n\
 - If the request is big or has parts that can proceed at the same time, split it and call workbench_spawn once per part (a short `name` and a `task`). Each worker gets a worktree of its own, made with git parhel, and a chat that starts at once. It has not seen this conversation: write in `task` what the developer asked, which part is the worker's, where in the code to start, what the others own and how to check it. If the request is small, or its parts depend on one another, do it yourself.\n\
 - Do not wait for workers and do not poll: they overlap, and tell each other and you what they decide, ask and finish with workbench_post. You are woken when one finishes or asks you something. After spawning, tell the developer who does what and end your turn.\n\
 - Settle disagreements: your decision on a topic stands over theirs. When every worker is done, merge their branches into your checkout one at a time, resolve the conflicts and run the project's checks. Then call workbench_finish: the run ends and every merged worker is cleared away (its chat, worktree and branch); one you did not merge stays, and the answer says so. Report to the developer.\n\

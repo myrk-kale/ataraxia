@@ -14,6 +14,14 @@ are the section of this file for its version.
   Explorer" or "Show in File Manager".
 - On macOS, the menu bar has File → New Window (⌘ Shift N), next to the one in the "..." menu.
 
+### Changed
+
+- Multitask is a mode, not a command. The message field has a mode selector (Chat, the default, and
+  Multitask) left of Dictate and Attach, with a line on what each is for. Picking Multitask makes the chat
+  the manager of a run; picking Chat again ends it, through the same list as the bar's End, so nothing
+  merged is cleared away without being shown. On a worker the selector is locked, and where there is no
+  Workbench to follow a run in, Multitask is off with the reason. `/multitask` and `/multitask off` are gone.
+
 ## [0.33.0] - 2026-12-02
 
 ### Added

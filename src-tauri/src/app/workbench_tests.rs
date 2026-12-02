@@ -72,7 +72,7 @@ struct Desk {
     engine: Arc<Engine>,
     db: Arc<SqliteStore>,
     workspace: WorkspaceId,
-    /// The chat the developer types `/multitask` in.
+    /// The chat the developer puts in Multitask mode.
     lead: ChatSession,
     main: PathBuf,
     events: Arc<Recorder>,
@@ -265,11 +265,11 @@ fn a_chat_that_is_not_on_a_run_cannot_use_the_board() {
         .engine
         .workbench_check_by(desk.lead.id, &json!({}))
         .unwrap_err();
-    assert!(error.message.contains("/multitask"), "{error}");
+    assert!(error.message.contains("Multitask mode"), "{error}");
     let error = post(&desk, &desk.lead, json!({ "kind": "note", "text": "hi" })).unwrap_err();
-    assert!(error.message.contains("/multitask"));
+    assert!(error.message.contains("Multitask mode"));
     let error = spawn(&desk, "cache", "do it").unwrap_err();
-    assert!(error.message.contains("/multitask"));
+    assert!(error.message.contains("Multitask mode"));
     assert!(desk.engine.multitask_state(desk.lead.id).unwrap().is_none());
 }
 
@@ -312,7 +312,7 @@ fn typing_multitask_makes_the_chat_the_manager_once_and_a_run_that_ended_can_beg
         .engine
         .workbench_check_by(desk.lead.id, &json!({}))
         .unwrap_err();
-    assert!(error.message.contains("/multitask"), "{error}");
+    assert!(error.message.contains("Multitask mode"), "{error}");
     // What was said stays to be read.
     let view = desk
         .engine
@@ -354,7 +354,7 @@ fn typing_multitask_makes_the_chat_the_manager_once_and_a_run_that_ended_can_beg
             .filter(|event| matches!(event, InsightEvent::Workbench { workspace_id } if *workspace_id == desk.workspace))
             .count(),
         3,
-        "a run began, ended and began again; saying /multitask twice changed nothing"
+        "a run began, ended and began again; choosing Multitask twice changed nothing"
     );
 }
 
@@ -1355,7 +1355,7 @@ fn a_worker_that_made_nothing_is_merged_by_definition_and_the_manager_can_finish
     assert!(!titles(&desk).contains(&"cache".to_string()));
     // Finishing twice is the manager's mistake, and it is told so.
     let error = desk.engine.workbench_finish_by(desk.lead.id).unwrap_err();
-    assert!(error.message.contains("/multitask"), "{error}");
+    assert!(error.message.contains("Multitask mode"), "{error}");
 }
 
 #[test]
