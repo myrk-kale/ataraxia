@@ -52,6 +52,7 @@ import { Chip } from "../ui/Chip";
 import { Segmented, Tip } from "../ui/Overlay";
 import { Loading, LOADING, READY, type LoadState } from "../ui/State";
 import { CommentComposer } from "./CommentComposer";
+import { revealInProject, revealLabel, revealProject } from "../app/reveal";
 import { ChangedList, ComponentQueue, ProjectTree } from "./FileLists";
 import type { EditorHandle, EditorSelection, LineMarks } from "./MonacoEditor";
 import { ProjectFileDialog, type FileRequest } from "./ProjectFileDialog";
@@ -1584,6 +1585,11 @@ export function CodeSpace({
                     onBtw={onBtw}
                     onToggleVersion={toggleVersion}
                     onToggleWrap={toggleWrap}
+                    reveal={{
+                      label: revealLabel(),
+                      file: () => void revealInProject(doc.path).catch((err: unknown) => onError(errorText(err))),
+                      project: () => void revealProject().catch((err: unknown) => onError(errorText(err))),
+                    }}
                     wrap={wrap}
                     onChange={(text) => {
                       // Lines moved under the edit: the findings wait for the next save.

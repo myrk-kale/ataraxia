@@ -135,4 +135,50 @@ describe("the right-click menu", () => {
   it("offers nothing on a click with no target", () => {
     expect(menuFor(null, tools())).toBeNull();
   });
+
+  describe("showing the repository in the file manager", () => {
+    function withReveal(html: string, id: string, selection = "") {
+      place(html);
+      const reveal = {
+        label: "Reveal in Finder",
+        project: vi.fn<() => void>(),
+        path: vi.fn<(relative: string) => void>(),
+      };
+      const entries = menuFor(document.getElementById(id), { ...tools(selection), reveal });
+      return { entries, reveal };
+    }
+
+    it("offers the project folder in the chat, also over the message field", () => {
+      const over = withReveal("<div data-space='chat'><p id='t'>hello</p></div>", "t");
+      expect(names(over.entries)).toEqual(["Reveal in Finder: project folder"]);
+      const field = withReveal("<div data-space='chat'><textarea id='t'></textarea></div>", "t");
+      expect(names(field.entries).slice(-2)).toEqual(["-", "Reveal in Finder: project folder"]);
+    });
+
+    it("offers the file under the pointer and the project folder in the code space", () => {
+      const { entries, reveal } = withReveal(
+        "<div data-space='code'><ul><li data-reveal-path='src/a.ts'><button id='r'>a</button></li></ul></div>",
+        "r",
+      );
+      expect(names(entries)).toEqual(["Reveal in Finder: this file", "Reveal in Finder: project folder"]);
+      for (const entry of entries ?? []) {
+        if (entry.type === "action") {
+          void entry.run();
+        }
+      }
+      expect(reveal.path).toHaveBeenCalledWith("src/a.ts");
+      expect(reveal.project).toHaveBeenCalledOnce();
+    });
+
+    it("offers only the project folder in the code space away from a file row", () => {
+      const { entries } = withReveal("<div data-space='code'><p id='t'>x</p></div>", "t");
+      expect(names(entries)).toEqual(["Reveal in Finder: project folder"]);
+    });
+
+    it("offers nothing elsewhere, or when no repository is open", () => {
+      expect(names(withReveal("<div data-space='flow'><p id='t'>x</p></div>", "t").entries)).toEqual([]);
+      place("<div data-space='chat'><p id='t'>x</p></div>");
+      expect(names(menuFor(document.getElementById("t"), tools()))).toEqual([]);
+    });
+  });
 });

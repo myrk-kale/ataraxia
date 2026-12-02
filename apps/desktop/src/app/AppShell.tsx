@@ -97,6 +97,7 @@ import { useLiveStatus } from "./useLiveStatus";
 import { useRoster } from "../workbench/useRoster";
 import { SessionsPanel } from "./SessionsPanel";
 import { SettingsDialog } from "./SettingsDialog";
+import { revealProject, setProjectRoot } from "./reveal";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
 import { useUsageLimitStop } from "./UsageLimitGuard";
@@ -391,6 +392,9 @@ export function AppShell() {
         case "new-window":
           void windowOpen().catch((err: unknown) => setError(errorMessage(err)));
           break;
+        case "reveal-folder":
+          void revealProject().catch((err: unknown) => setError(errorMessage(err)));
+          break;
         case "search":
           setSearchOpen(true);
           break;
@@ -594,6 +598,12 @@ export function AppShell() {
       ) ?? null,
     [workspace],
   );
+  // The folder the reveal shortcut and the right-click menus show in the file manager.
+  const projectPath = selectedWorktree?.path ?? null;
+  useEffect(() => {
+    setProjectRoot(projectPath);
+    return () => setProjectRoot(null);
+  }, [projectPath]);
 
   const inWorkspace = useMemo(() => selectedWorkspace(workspace), [workspace]);
   const members = useMemo(() => inWorkspace?.members ?? [], [inWorkspace]);
@@ -1257,11 +1267,11 @@ export function AppShell() {
       {/* The dots float over the diagram; every other space leaves them a gutter. */}
       <div className={`relative min-h-0 flex-1 ${space === "flow" ? "" : "pr-10.5"}`}>
         {space === "chat" ? (
-          <div className="h-full min-w-0"><ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary></div>
+          <div className="h-full min-w-0" data-space="chat"><ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary></div>
         ) : null}
 
         {visited.has("code") ? (
-          <div className={space === "code" ? "h-full" : "hidden"}>
+          <div className={space === "code" ? "h-full" : "hidden"} data-space="code">
             <ErrorBoundary label="Code">
               <CodeSpace
                 bridge={codeBridge}

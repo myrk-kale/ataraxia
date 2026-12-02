@@ -6,6 +6,13 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Ctrl/⌘ Shift O shows the open repository's folder in the file manager. The right-click menu of the chat
+  has the same entry. In the Code tab the menu (the file tree, the lists of changes and the editor) offers
+  both the file and the project folder. The label follows the system: "Reveal in Finder", "Show in File
+  Explorer" or "Show in File Manager".
+
 ## [0.33.0] - 2026-12-02
 
 ### Added

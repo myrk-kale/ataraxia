@@ -17,6 +17,12 @@ export type MenuTools = {
   copyText: (text: string) => Promise<void>;
   copyImage: (image: HTMLImageElement) => Promise<void>;
   openLink: (href: string) => void;
+  /** Shows the open repository, or a path inside it, in the file manager; absent when no repository is open. */
+  reveal?: {
+    label: string;
+    project: () => void | Promise<void>;
+    path: (relative: string) => void | Promise<void>;
+  };
 };
 
 /** The text selected in a terminal, asked of the terminal that draws it. */
@@ -68,6 +74,28 @@ function grouped(groups: MenuEntry[][]): MenuEntry[] {
 }
 
 /**
+ * What the chat and the code space add to their menus: the repository's folder, and in the code
+ * space the file under the pointer too (a row that says which one in `data-reveal-path`).
+ */
+function revealEntries(element: Element, tools: MenuTools): MenuEntry[] {
+  const { reveal } = tools;
+  if (!reveal) {
+    return [];
+  }
+  if (element.closest("[data-space='code']")) {
+    const file = element.closest("[data-reveal-path]")?.getAttribute("data-reveal-path");
+    return [
+      ...(file ? [{ type: "action" as const, text: `${reveal.label}: this file`, run: () => reveal.path(file) }] : []),
+      { type: "action", text: `${reveal.label}: project folder`, run: reveal.project },
+    ];
+  }
+  if (element.closest("[data-space='chat']")) {
+    return [{ type: "action", text: `${reveal.label}: project folder`, run: reveal.project }];
+  }
+  return [];
+}
+
+/**
  * The menu for a right-click on `target`. `null` leaves the click to whatever is there (the code
  * editor has a menu of its own); an empty list means there is nothing to offer, and nothing is
  * shown.
@@ -94,8 +122,10 @@ export function menuFor(target: EventTarget | null, tools: MenuTools): MenuEntry
     ];
   }
 
+  const reveal = revealEntries(element, tools);
+
   if (writableField(element)) {
-    return EDITING;
+    return grouped([EDITING, reveal]);
   }
 
   const copy: MenuEntry[] =
@@ -115,5 +145,5 @@ export function menuFor(target: EventTarget | null, tools: MenuTools): MenuEntry
     ? [{ type: "action", text: "Copy Image", run: () => tools.copyImage(image) }]
     : [];
 
-  return grouped([copy, link, picture]);
+  return grouped([copy, link, picture, reveal]);
 }
