@@ -145,6 +145,25 @@ describe("what each chat in the list is doing", () => {
     expect(html.indexOf("Manager chat")).toBeLessThan(html.indexOf("Works now"));
   });
 
+  it("offers to open every chat but the open one in a window of its own", () => {
+    const html = renderToStaticMarkup(
+      <SessionsPanel
+        currentWorkspaceId="a"
+        selectedId="1"
+        sessions={[chat("1", "a", "Open one"), chat("2", "a", "Other one")]}
+        workspaces={[workspace("a", "Shop")]}
+        worktrees={[worktree]}
+        onClose={() => undefined}
+        onDelete={() => undefined}
+        onOpenInWindow={() => undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(html).toContain("Open in a new window: Other one");
+    expect(html).not.toContain("Open in a new window: Open one");
+    expect(html).not.toContain("beside");
+  });
+
   it("leaves the time out when the chat has no usable one", () => {
     const html = renderToStaticMarkup(
       <SessionsPanel

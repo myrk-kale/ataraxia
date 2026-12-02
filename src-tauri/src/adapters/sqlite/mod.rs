@@ -923,6 +923,14 @@ impl Store for SqliteStore {
         self.with_conn(|conn| workbench::entries(conn, crew))
     }
 
+    fn workbench_entries_remove(
+        &self,
+        crew: crate::domain::ids::CrewId,
+        keep: &[String],
+    ) -> Result<usize> {
+        self.with_conn(|conn| workbench::entries_remove(conn, crew, keep))
+    }
+
     fn workbench_entry_update(&self, entry: &crate::domain::WorkbenchEntry) -> Result<()> {
         self.with_conn(|conn| workbench::entry_update(conn, entry))
     }

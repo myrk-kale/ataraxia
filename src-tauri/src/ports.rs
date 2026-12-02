@@ -809,6 +809,17 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<crate::domain::WorkbenchEntry>> {
         Ok(Vec::new())
     }
+    /// Removes the entries of a run, except the ones whose ids are in `keep`. Returns how many went.
+    fn workbench_entries_remove(
+        &self,
+        _crew: crate::domain::ids::CrewId,
+        _keep: &[String],
+    ) -> Result<usize> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "the workbench is not available here",
+        ))
+    }
     /// Changes what can change of an entry: its state, who it is for, when it was updated.
     fn workbench_entry_update(&self, _entry: &crate::domain::WorkbenchEntry) -> Result<()> {
         Err(Error::new(

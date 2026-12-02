@@ -31,6 +31,14 @@ fn plain_folder(root: std::path::PathBuf) -> RepoInfo {
     RepoInfo { root, name }
 }
 
+/// `key` as `window` keeps it: the plain key for the first window, a prefixed one for the others.
+fn scoped_key(window: Option<&str>, key: &str) -> String {
+    match window {
+        None | Some(MAIN_WINDOW) => key.to_string(),
+        Some(window) => format!("window:{window}:{key}"),
+    }
+}
+
 fn focus_key(workspace_id: WorkspaceId) -> String {
     format!("focus_repository:{}", workspace_id.0)
 }
@@ -175,7 +183,14 @@ pub fn clean_branch_name(input: &str) -> Result<String> {
 pub struct WorkspaceService<'a> {
     pub git: &'a dyn Git,
     pub store: &'a dyn Store,
+    /// The window this service speaks for. What a window has on screen (workspace, repository,
+    /// worktree, chat) is its own, kept under keys named after it; `None`, and the first window
+    /// (`main`), use the plain keys, so a database from before windows opens just as it was.
+    pub window: Option<&'a str>,
 }
+
+/// The first window: its selection lives under the plain keys.
+pub const MAIN_WINDOW: &str = "main";
 
 impl<'a> WorkspaceService<'a> {
     pub fn bootstrap(&self) -> Result<WorkspaceSnapshot> {
@@ -324,28 +339,25 @@ impl<'a> WorkspaceService<'a> {
         let changed = current.as_deref() != Some(workspace_id.0.to_string().as_str());
         if changed {
             if let Some(current) = current {
-                self.store
-                    .set_preference(PREF_PREVIOUS_WORKSPACE, &current)?;
+                self.set_pref(PREF_PREVIOUS_WORKSPACE, &current)?;
             }
-            self.store.set_preference(PREF_SELECTED_SESSION, "")?;
+            self.set_pref(PREF_SELECTED_SESSION, "")?;
         }
-        self.store
-            .set_preference(PREF_SELECTED_WORKSPACE, &workspace_id.0.to_string())?;
+        self.set_pref(PREF_SELECTED_WORKSPACE, &workspace_id.0.to_string())?;
         Ok(())
     }
 
     /// Puts `repository_id` in focus inside `workspace_id`.
     fn focus(&self, workspace_id: WorkspaceId, repository_id: RepositoryId) -> Result<()> {
         let id = repository_id.0.to_string();
-        self.store.set_preference(&focus_key(workspace_id), &id)?;
-        self.store.set_preference(PREF_SELECTED_REPO, &id)
+        self.set_pref(&focus_key(workspace_id), &id)?;
+        self.set_pref(PREF_SELECTED_REPO, &id)
     }
 
     fn remember_worktree(&self, worktree: &Worktree) -> Result<()> {
         let id = worktree.id.0.to_string();
-        self.store
-            .set_preference(&worktree_key(worktree.repository_id), &id)?;
-        self.store.set_preference(PREF_SELECTED_WORKTREE, &id)
+        self.set_pref(&worktree_key(worktree.repository_id), &id)?;
+        self.set_pref(PREF_SELECTED_WORKTREE, &id)
     }
 
     /// The worktree of a repository the user last had selected there, else its main checkout.
@@ -484,7 +496,7 @@ impl<'a> WorkspaceService<'a> {
             self.focus(workspace.id, repository_id)?;
             if let Some(repository) = repositories.iter().find(|item| item.id == repository_id) {
                 let _ = self.sync_worktrees(repository.id, &repository.root, &now_rfc3339()?);
-                self.store.set_preference(PREF_SELECTED_WORKTREE, "")?;
+                self.set_pref(PREF_SELECTED_WORKTREE, "")?;
             }
         }
         self.bootstrap()
@@ -620,7 +632,7 @@ impl<'a> WorkspaceService<'a> {
         };
         self.store.upsert_workspace(&workspace)?;
         // A new workspace starts on its first member.
-        self.store.set_preference(
+        self.set_pref(
             &focus_key(workspace.id),
             &workspace.repository_ids[0].0.to_string(),
         )?;
@@ -664,8 +676,8 @@ impl<'a> WorkspaceService<'a> {
         if self.preference_id(PREF_SELECTED_WORKSPACE)?.as_deref()
             == Some(workspace_id.0.to_string().as_str())
         {
-            self.store.set_preference(PREF_SELECTED_WORKSPACE, "")?;
-            self.store.set_preference(PREF_SELECTED_SESSION, "")?;
+            self.set_pref(PREF_SELECTED_WORKSPACE, "")?;
+            self.set_pref(PREF_SELECTED_SESSION, "")?;
         }
         self.bootstrap()
     }
@@ -1200,10 +1212,8 @@ impl<'a> WorkspaceService<'a> {
         self.show_workspace(workspace.id)?;
         self.focus(workspace.id, repository.id)?;
         self.remember_worktree(&worktree)?;
-        self.store
-            .set_preference(PREF_SELECTED_SESSION, &session.id.0.to_string())?;
-        self.store
-            .set_preference(&session_key(workspace.id), &session.id.0.to_string())?;
+        self.set_pref(PREF_SELECTED_SESSION, &session.id.0.to_string())?;
+        self.set_pref(&session_key(workspace.id), &session.id.0.to_string())?;
         self.bootstrap()
     }
 
@@ -1231,10 +1241,8 @@ impl<'a> WorkspaceService<'a> {
         self.show_workspace(workspace.id)?;
         self.focus(workspace.id, session.repository_id)?;
         self.remember_worktree(&worktree)?;
-        self.store
-            .set_preference(PREF_SELECTED_SESSION, &session.id.0.to_string())?;
-        self.store
-            .set_preference(&session_key(workspace.id), &session.id.0.to_string())?;
+        self.set_pref(PREF_SELECTED_SESSION, &session.id.0.to_string())?;
+        self.set_pref(&session_key(workspace.id), &session.id.0.to_string())?;
         self.bootstrap()
     }
 
@@ -1281,11 +1289,72 @@ impl<'a> WorkspaceService<'a> {
         self.store.list_worktrees(repository_id)
     }
 
+    /// The keys that make up what a window has on screen: the choices it made and, per workspace
+    /// and repository, what it last looked at there.
+    fn view_keys(&self) -> Result<Vec<String>> {
+        let mut keys: Vec<String> = [
+            PREF_SELECTED_WORKSPACE,
+            PREF_SELECTED_REPO,
+            PREF_SELECTED_WORKTREE,
+            PREF_SELECTED_SESSION,
+            PREF_PREVIOUS_WORKSPACE,
+        ]
+        .iter()
+        .map(|key| key.to_string())
+        .collect();
+        for workspace in self.store.list_workspaces()? {
+            keys.push(focus_key(workspace.id));
+            keys.push(session_key(workspace.id));
+        }
+        for repository in self.store.list_repositories()? {
+            keys.push(worktree_key(repository.id));
+        }
+        Ok(keys)
+    }
+
+    /// Makes `target` start where this window is: the same workspace, repository, worktree and chat.
+    pub fn copy_view_to(&self, target: &str) -> Result<()> {
+        for key in self.view_keys()? {
+            if let Some(value) = self.preference_id(&key)? {
+                self.store
+                    .set_preference(&scoped_key(Some(target), &key), &value)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets what this window had on screen, once it is closed for good.
+    pub fn clear_view(&self) -> Result<()> {
+        for key in self.view_keys()? {
+            if self.preference_id(&key)?.is_some() {
+                self.set_pref(&key, "")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The chat this window has open, if any.
+    pub fn open_chat(&self) -> Result<Option<SessionId>> {
+        Ok(self
+            .preference_id(PREF_SELECTED_SESSION)?
+            .and_then(|id| uuid::Uuid::parse_str(&id).ok())
+            .map(SessionId))
+    }
+
+    /// The name a window's own selection is kept under.
+    fn scoped(&self, key: &str) -> String {
+        scoped_key(self.window, key)
+    }
+
     fn preference_id(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .store
-            .get_preference(key)?
+            .get_preference(&self.scoped(key))?
             .filter(|value| !value.is_empty()))
+    }
+
+    fn set_pref(&self, key: &str, value: &str) -> Result<()> {
+        self.store.set_preference(&self.scoped(key), value)
     }
 }
 
@@ -1311,6 +1380,7 @@ mod tests {
         let mut store = FakeStore::default();
         store.healthy = true;
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1347,6 +1417,7 @@ mod tests {
         let mut store = FakeStore::default();
         store.healthy = true;
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1388,6 +1459,7 @@ mod tests {
         let mut store = FakeStore::default();
         store.healthy = true;
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1487,6 +1559,7 @@ mod tests {
         let git = git_with(&["/w/api", "/w/web"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1516,6 +1589,7 @@ mod tests {
         let git = git_with(&["/w/api", "/w/web"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1578,6 +1652,7 @@ mod tests {
         let git = git_with(&["/w/api", "/w/web", "/w/solo"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1630,10 +1705,122 @@ mod tests {
     }
 
     #[test]
+    fn each_window_keeps_its_own_workspace_worktree_and_chat() {
+        let git = git_with(&["/w/one", "/w/two"]);
+        let store = FakeStore::healthy();
+        let first = WorkspaceService {
+            window: Some("main"),
+            git: &git,
+            store: &store,
+        };
+        let second = WorkspaceService {
+            window: Some("w-2"),
+            git: &git,
+            store: &store,
+        };
+        let one = first.open_repository("/w/one").unwrap();
+        let (repo, tree) = (
+            one.selected_repository_id.unwrap(),
+            one.selected_worktree_id.unwrap(),
+        );
+        let chat_a = first
+            .create_session(repo, tree, None, ProviderKind::Fake)
+            .unwrap()
+            .selected_session_id
+            .unwrap();
+        let chat_b = first
+            .create_session(repo, tree, None, ProviderKind::Fake)
+            .unwrap()
+            .selected_session_id
+            .unwrap();
+
+        // A new window starts where the first is, and then goes its own way.
+        first.copy_view_to("w-2").unwrap();
+        let started = second.bootstrap().unwrap();
+        assert_eq!(started.selected_workspace_id, one.selected_workspace_id);
+        assert_eq!(started.selected_session_id, Some(chat_b));
+        second.open_session(chat_a).unwrap();
+        assert_eq!(second.open_chat().unwrap(), Some(chat_a));
+        assert_eq!(
+            first.open_chat().unwrap(),
+            Some(chat_b),
+            "the first window did not move"
+        );
+
+        // Another workspace in the second window leaves the first where it was.
+        let two = second.open_repository("/w/two").unwrap();
+        assert_ne!(two.selected_workspace_id, one.selected_workspace_id);
+        assert_eq!(two.selected_session_id, None);
+        let again = first.bootstrap().unwrap();
+        assert_eq!(again.selected_workspace_id, one.selected_workspace_id);
+        assert_eq!(again.selected_session_id, Some(chat_b));
+        assert_eq!(
+            again.other_sessions.len(),
+            0,
+            "the second workspace has no chats yet"
+        );
+    }
+
+    #[test]
+    fn a_closed_window_forgets_its_view_and_leaves_the_others_alone() {
+        let git = git_with(&["/w/one"]);
+        let store = FakeStore::healthy();
+        let first = WorkspaceService {
+            window: Some("main"),
+            git: &git,
+            store: &store,
+        };
+        let extra = WorkspaceService {
+            window: Some("w-2"),
+            git: &git,
+            store: &store,
+        };
+        let one = first.open_repository("/w/one").unwrap();
+        let chat = first
+            .create_session(
+                one.selected_repository_id.unwrap(),
+                one.selected_worktree_id.unwrap(),
+                None,
+                ProviderKind::Fake,
+            )
+            .unwrap()
+            .selected_session_id
+            .unwrap();
+        first.copy_view_to("w-2").unwrap();
+        assert_eq!(extra.open_chat().unwrap(), Some(chat));
+        extra.clear_view().unwrap();
+        assert_eq!(extra.open_chat().unwrap(), None);
+        assert_eq!(first.open_chat().unwrap(), Some(chat));
+    }
+
+    #[test]
+    fn the_first_window_keeps_the_plain_keys_a_database_from_before_windows_has() {
+        let git = git_with(&["/w/one"]);
+        let store = FakeStore::healthy();
+        let plain = WorkspaceService {
+            window: None,
+            git: &git,
+            store: &store,
+        };
+        let named = WorkspaceService {
+            window: Some("main"),
+            git: &git,
+            store: &store,
+        };
+        let one = plain.open_repository("/w/one").unwrap();
+        assert_eq!(named.bootstrap().unwrap(), one);
+        assert_eq!(
+            scoped_key(Some("w-3"), "selected_session_id"),
+            "window:w-3:selected_session_id"
+        );
+    }
+
+    #[test]
     fn previous_workspace_toggles_the_last_two_and_keeps_their_chats() {
         let git = git_with(&["/w/one", "/w/two", "/w/three"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1693,6 +1880,7 @@ mod tests {
         let git = git_with(&["/w/one", "/w/two"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1770,6 +1958,7 @@ mod tests {
         let git = git_with(&["/w/api", "/w/web"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1807,6 +1996,7 @@ mod tests {
         let git = git_with(&["/w/api", "/w/web"]);
         let store = FakeStore::healthy();
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1851,6 +2041,7 @@ mod tests {
         let mut store = FakeStore::default();
         store.healthy = true;
         let service = WorkspaceService {
+            window: None,
             git: &git,
             store: &store,
         };
@@ -1957,6 +2148,7 @@ mod tests {
         fn every_local_branch_is_listed_and_the_list_is_read_from_git_each_time() {
             let (repo, other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2027,6 +2219,7 @@ mod tests {
             git(&clone, &["push", "-q", "origin", "from-azure"]);
 
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2073,6 +2266,7 @@ mod tests {
         fn choosing_a_free_branch_switches_to_it_and_one_open_elsewhere_selects_that_worktree() {
             let (repo, other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2113,6 +2307,7 @@ mod tests {
         fn a_switch_git_refuses_is_reported_with_its_reason_and_changes_nothing() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2152,6 +2347,7 @@ mod tests {
         fn a_marker_left_by_a_stopped_revert_does_not_stand_in_the_way() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2189,6 +2385,7 @@ mod tests {
         fn unmerged_paths_still_stop_a_switch_with_gits_reason() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2225,6 +2422,7 @@ mod tests {
         fn a_branch_switched_in_a_terminal_is_followed_and_so_is_a_new_worktree() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2300,6 +2498,7 @@ mod tests {
         fn files_removed_added_renamed_or_changed_outside_the_app_are_followed() {
             let (repo, other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2377,6 +2576,7 @@ mod tests {
         fn looking_at_the_files_never_rewrites_the_index() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2401,6 +2601,7 @@ mod tests {
         fn nothing_is_switched_while_an_agent_works_in_the_worktree() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2446,6 +2647,7 @@ mod tests {
             let dir = plain_dir();
             let store = SqliteStore::open_in_memory().unwrap();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2467,6 +2669,7 @@ mod tests {
             let inner = repo.join("sub");
             std::fs::create_dir_all(&inner).unwrap();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };
@@ -2482,6 +2685,7 @@ mod tests {
             let git = FakeGit::default();
             let store = FakeStore::default();
             let service = WorkspaceService {
+                window: None,
                 git: &git,
                 store: &store,
             };
@@ -2504,6 +2708,7 @@ mod tests {
         fn a_path_that_is_not_a_folder_is_still_refused() {
             let store = SqliteStore::open_in_memory().unwrap();
             let service = WorkspaceService {
+                window: None,
                 git: &GitCli,
                 store: &store,
             };

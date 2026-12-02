@@ -1,6 +1,6 @@
 //! The built-in browser on the platform's webviews (Tauri's multiwebview).
 //!
-//! Each tab is a child webview of the main window, drawn over the place the window's browser view
+//! Each tab is a child webview of the first window, drawn over the place the window's browser view
 //! occupies. A tab the developer is not looking at is moved out of sight but kept at its size, so it
 //! goes on rendering and can still be photographed. Pages get the bridge (`agent.js`) before their
 //! own scripts run; remote pages have no way to reach the app's commands, because the window's
@@ -109,9 +109,7 @@ fn profile_store(profile: Profile) -> [u8; 16] {
 
 impl BrowserEngine for TauriEngine {
     fn create(&self, spec: &TabSpec) -> Result<()> {
-        let window = self
-            .app
-            .get_window("main")
+        let window = crate::adapters::tauri_api::windows::host(&self.app)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "the app's window is not there"))?;
         let id = spec.id;
         let url: url::Url = spec
