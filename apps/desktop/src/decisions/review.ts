@@ -1,9 +1,13 @@
 import type { Decision } from "../lib/insights";
 
-/** What a decision review shows: every decision of the chat that is not superseded, open ones first. */
-export function reviewOrder(decisions: readonly Decision[]): Decision[] {
+/**
+ * What a decision review shows: every decision of the chat that is not superseded, open ones
+ * first, each group in the order they were recorded. `keepId` keeps one superseded decision in
+ * the list, for a search hit that points at it.
+ */
+export function reviewOrder(decisions: readonly Decision[], keepId: string | null = null): Decision[] {
   return decisions
-    .filter((decision) => decision.state !== "superseded")
+    .filter((decision) => decision.state !== "superseded" || decision.id === keepId)
     .sort((a, b) => {
       const open = Number(b.state === "pending") - Number(a.state === "pending");
       return open !== 0 ? open : a.seq - b.seq;

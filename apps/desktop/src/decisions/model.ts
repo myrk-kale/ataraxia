@@ -34,9 +34,8 @@ export function countByTab(decisions: readonly Decision[]): Record<Tab, number> 
   return { open, closed: decisions.length - open };
 }
 
-/** The next pending decision in review order, wrapping once before returning to the list. */
-export function nextPendingDecision(decisions: readonly Decision[], currentId: string): string | null {
-  const ordered = orderDecisions(decisions);
+/** The next pending decision after the current one, in the order given, wrapping once before returning to it. */
+export function nextPendingDecision(ordered: readonly Decision[], currentId: string): string | null {
   const index = ordered.findIndex((item) => item.id === currentId);
   if (index < 0) return null;
   return [...ordered.slice(index + 1), ...ordered.slice(0, index)]

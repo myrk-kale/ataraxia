@@ -348,11 +348,16 @@ export function AppShell() {
     goToBranchOpen;
   // A dialog a view opens by itself (a diagram full screen) owns the keyboard as well.
   const anOverlay = () => overlayOpen || document.querySelector("dialog[open], [role='dialog'][aria-modal='true']") !== null;
+  // The decisions view is read, not typed into: BTW may open over it, and only over it.
+  const btwOverDecisions = decisionsOpen && !(
+    sessionsOpen || btwOpen || artifactsOpen || tasksOpen || memoryOpen || searchOpen ||
+    legendOpen || settingsOpen || tourOpen || mcpOpen || goToBranchOpen
+  );
   const hasChat = workspace.sessions.some((item) => item.id === workspace.selected_session_id);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      const action = resolveShortcut(event, { space, overlay: anOverlay() });
+      const action = resolveShortcut(event, { space, overlay: anOverlay(), btwOver: btwOverDecisions });
       if (!action) {
         return;
       }
@@ -419,7 +424,7 @@ export function AppShell() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [space, overlayOpen, hasChat]);
+  }, [space, overlayOpen, hasChat, btwOverDecisions]);
 
   // The editor and terminal handle their keys before the page sees them.
   useEffect(() => {
