@@ -39,7 +39,7 @@ export const SLIDES: readonly Slide[] = [
     title: "One chat, any agent",
     problem: "Every agent has its own window, its own habits and its own account.",
     points: [
-      "Claude Code, Codex, OpenCode, Cursor and Antigravity in the same place",
+      "Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) and Antigravity in the same place",
       "Keep typing while it works: messages queue, and you can pause the queue",
       "Choose the account per chat, right next to the model",
     ],

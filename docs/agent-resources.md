@@ -49,7 +49,7 @@ merged MCP file for each chat and passes it to the active harness. Use normal MC
 
 For OAuth servers such as Notion or Metabase, use **Settings → Skills & MCP → MCP servers → Sign in**.
 Complete authorization in the browser. Every chat reaches those servers through Ataraxia: the
-agent (Claude Code, Codex, OpenCode, Cursor or Antigravity) is given a local address and its own
+agent (Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) or Antigravity) is given a local address and its own
 chat token, and Ataraxia presents the server's sign-in on each call, renewing it when it ran out or
 the server refused it. So a token that expires in the middle of a long chat, or signing in again,
 takes effect in a chat that is already running, with no restart, and no access token is written to
@@ -58,9 +58,9 @@ gets a message that says to sign in again in Ataraxia, instead of blaming its ow
 
 This covers HTTPS servers that Ataraxia signs in to and that speak streamable HTTP. A server with an
 `Authorization` header of your own, a plain `http` address, a local program and a server on the older
-SSE transport are given to the agent as configured. Cursor also loads the servers of its own
+SSE transport are given to the agent as configured. Grok Build (Cursor) also loads the servers of its own
 (`~/.cursor/mcp.json`, `.cursor/mcp.json`) next to Ataraxia's, and signs in to those itself
-(`cursor-agent mcp login`): when the same server is set up in both places, the agent sees two with
+(`cursor-agent mcp login`, or `grok mcp login`; the Grok Build CLI reads `~/.cursor/mcp.json` too unless its `[compat.cursor] mcps` is off): when the same server is set up in both places, the agent sees two with
 different names, and only the one in Ataraxia follows the sign-in made here.
 
 Sign-in supports HTTPS MCP servers that publish OAuth metadata, support S256 PKCE, and allow
