@@ -69,8 +69,9 @@ describe("spaces render with real data shapes", () => {
     await flush();
     const page = document.body.textContent ?? "";
     expect(page).toContain("2 decisions to review");
-    expect(page).toContain("Write the retry helper locally");
-    expect(page).not.toContain("Store only a hash of issued tokens?");
+    // The open decisions come first, in the order they were recorded.
+    expect(page).toContain("Store only a hash of issued tokens?");
+    expect(page).not.toContain("Write the retry helper locally");
     expect(page).not.toContain("Return 202 Accepted");
     expect(calls.some((c) => c.cmd === "decisions_generate")).toBe(false);
 
@@ -100,7 +101,7 @@ describe("spaces render with real data shapes", () => {
       comment: "Use bcrypt instead",
     });
 
-    expect(card().querySelector("h2")?.textContent).toBe("Store only a hash of issued tokens?");
+    expect(card().querySelector("h2")?.textContent).toBe("Write the retry helper locally");
     act(() => button(card(), "Approve").click());
     await flush();
     expect(calls.filter((c) => c.cmd === "decision_set_state").at(-1)?.args).toMatchObject({ decisionState: "approved", comment: null });
@@ -108,31 +109,25 @@ describe("spaces render with real data shapes", () => {
     expect(errors).toEqual([]);
   });
 
-  it("expands and reviews decisions inside the chat, and hides the row when there are none", async () => {
+  it("shows only a line in the chat that opens the full-screen review, and hides it when there are none", async () => {
     const { DecisionsCard, useDecisions } = await import("../decisions/DecisionsReview");
     function ChatDecisions({ sessionId }: { sessionId: string }) {
       const review = useDecisions(sessionId);
-      return <DecisionsCard review={review} decisions={review.decisions} onOpenFullscreen={openFullscreen} />;
+      return <DecisionsCard review={review} decisions={review.decisions} onOpen={openFullscreen} />;
     }
     const openFullscreen = vi.fn();
     act(() => root.render(<ChatDecisions sessionId="s1" />));
     await flush();
-    const row = host.querySelector("details")!;
-    const summary = row.querySelector("summary")!;
-    expect(summary.textContent).toContain("Decisions");
-    expect(summary.textContent).toMatch(/to review|Reviewed:/);
-    expect(row.open).toBe(false);
-    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Open decisions full screen"]')!.click());
+    expect(host.querySelector("details")).toBeNull();
+    const row = host.querySelector("button")!;
+    expect(row.textContent).toContain("Decisions");
+    expect(row.textContent).toMatch(/to review|Reviewed:/);
+    // Nothing of the decisions is read or settled in the chat.
+    expect(host.querySelector("h2")).toBeNull();
+    expect(host.textContent).not.toContain("Approve");
+    act(() => row.click());
     expect(openFullscreen).toHaveBeenCalledOnce();
-    expect(row.open).toBe(false);
-    act(() => summary.click());
-    expect(row.open).toBe(true);
-    const verdict = [...row.querySelectorAll("button")].find((button) => /^(Approve|Reopen)$/.test(button.textContent ?? ""))!;
-    act(() => verdict.click());
-    await flush();
-    expect(calls.some((call) => call.cmd === "decision_set_state")).toBe(true);
-    act(() => summary.click());
-    expect(row.open).toBe(false);
+    expect(calls.some((call) => call.cmd === "decision_set_state")).toBe(false);
 
     forced = { decisions_list: [], artifacts_list: [] };
     act(() => root.render(<ChatDecisions sessionId="s2" />));

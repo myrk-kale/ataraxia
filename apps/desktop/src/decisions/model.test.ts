@@ -7,6 +7,7 @@ const decision = (seq: number, state: Decision["state"]) => ({ id: String(seq), 
 describe("decisions model", () => {
   it("advances to the next pending decision and wraps before returning to the list", () => {
     const list = [decision(1, "pending"), decision(2, "approved"), decision(3, "pending"), decision(4, "rejected")];
+    expect(nextPendingDecision(list, "1")).toBe("3");
     expect(nextPendingDecision(list, "3")).toBe("1");
     expect(nextPendingDecision(list, "1")).toBe("3");
     expect(nextPendingDecision([decision(1, "pending")], "1")).toBeNull();

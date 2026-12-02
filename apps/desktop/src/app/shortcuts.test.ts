@@ -100,6 +100,14 @@ describe("shortcuts", () => {
     expect(resolveShortcut(press("t", { metaKey: true }), { ...idle, overlay: true })).toBeNull();
   });
 
+  it("opens BTW over the decisions view, and over nothing else that is open", () => {
+    const decisions = { ...idle, overlay: true, btwOver: true };
+    expect(resolveShortcut(press("k", { metaKey: true }), decisions)).toEqual({ type: "btw", private: false });
+    expect(resolveShortcut(press("k", { ctrlKey: true, shiftKey: true }), decisions)).toEqual({ type: "btw", private: true });
+    expect(resolveShortcut(press("k", { metaKey: true }), { ...idle, overlay: true })).toBeNull();
+    expect(resolveShortcut(press("t", { metaKey: true }), decisions)).toBeNull();
+  });
+
   it("goes to a branch with Ctrl/Cmd+Shift+B, even from a field, but not from the editor or an overlay", () => {
     expect(resolveShortcut(press("B", { ctrlKey: true, shiftKey: true }), idle)).toEqual({ type: "branch" });
     expect(resolveShortcut(press("b", { metaKey: true, shiftKey: true }, el("<textarea></textarea>")), idle)).toEqual({
