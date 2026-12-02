@@ -46,7 +46,7 @@ hand over, even if nobody asked for decisions or a flow.
   call behind a page and automate through it instead of clicking; `browser-debug.md` how to debug a
   web app from its console, requests and elements. Read them when you have a web page to work with,
   without waiting for a yes to anything.
-- `multitask.md`: how agents work in parallel when the developer types `/multitask`: the manager
+- `multitask.md`: how agents work in parallel when the developer picks the Multitask mode: the manager
   who splits the request and spawns workers with `workbench_spawn`, the workers who each take a part
   in a worktree of their own, and how they talk through `workbench_check` and `workbench_post`. Read
   it when your message starts with `[Multitask]`, without waiting for a yes to anything.

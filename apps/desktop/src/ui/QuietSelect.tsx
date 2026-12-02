@@ -9,6 +9,10 @@ export interface SelectOption {
   display?: string;
   disabled?: boolean;
   hint?: string;
+  /** A glyph before the label in the list. */
+  icon?: ReactNode;
+  /** A line under the label in the list, for a choice that needs saying what it does (or why it is off). */
+  description?: string;
 }
 
 /** Options whose label, value or hint contain every word of the query (case-insensitive). */
@@ -273,7 +277,7 @@ export function QuietSelect({
               key={option.value}
               aria-disabled={option.disabled}
               aria-selected={option.value === value}
-              className={ITEM}
+              className={option.description ? ITEM.replace("items-center", "items-start") : ITEM}
               disabled={option.disabled}
               role="option"
               title={option.hint}
@@ -291,7 +295,19 @@ export function QuietSelect({
               <span className="grid w-3 flex-none place-items-center text-cg-accent">
                 {option.value === value ? <Check aria-hidden="true" size={12} /> : null}
               </span>
-              <span className="truncate">{option.label}</span>
+              {option.icon ? (
+                <span aria-hidden="true" className="grid w-4 flex-none place-items-center text-cg-muted">
+                  {option.icon}
+                </span>
+              ) : null}
+              {option.description ? (
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="truncate">{option.label}</span>
+                  <span className="text-cg-muted">{option.description}</span>
+                </span>
+              ) : (
+                <span className="truncate">{option.label}</span>
+              )}
             </button>
           ))}
         </div>

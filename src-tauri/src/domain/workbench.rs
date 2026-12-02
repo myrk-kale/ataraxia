@@ -1,5 +1,5 @@
 //! The workbench: where agents that work side by side say what they decided, ask and finished.
-//! A run starts when the developer types `/multitask` in a chat: that chat is the manager, and the
+//! A run starts when the developer picks the Multitask mode in a chat: that chat is the manager, and the
 //! workers it creates each work in a worktree of their own, at the same time, and talk to one
 //! another here. The developer reads the board as a chat and does not write to it: they speak to
 //! the manager. Nothing here does I/O.
@@ -34,7 +34,7 @@ pub const TO_MANAGER: &str = "manager";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
-    /// The chat where `/multitask` was typed: it splits the request, creates the workers, settles
+    /// The chat that was put in Multitask mode: it splits the request, creates the workers, settles
     /// what they disagree on and joins their work.
     Manager,
     /// A chat the manager created, in a worktree of its own, for one part of the request.

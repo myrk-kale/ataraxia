@@ -1,57 +1,29 @@
 import { Users } from "lucide-react";
-import { useState } from "react";
-import { errorText } from "../lib/useInsightEvents";
-import type { MultitaskState, WorkerFate } from "../lib/workbench";
+import type { MultitaskState } from "../lib/workbench";
 import { Button } from "../ui/Button";
 import { fateLine, plural } from "./model";
+import type { EndRun } from "./useEndRun";
 
 /**
  * Above the composer of a chat that is on a multitask run: what the chat is in it, and the way to
- * the workbench. The manager ends the run from here: before it does, it is shown what that clears
- * away (the workers that are merged) and what stays, so ending never throws away work.
+ * the workbench. The manager ends the run from here (or by going back to Chat in the mode selector):
+ * before it does, it is shown what that clears away (the workers that are merged) and what stays, so
+ * ending never throws away work.
  */
 export function MultitaskBar({
   state,
   onOpenWorkbench,
-  onPlan,
-  onEnd,
+  ending,
 }: {
   state: MultitaskState | null;
   onOpenWorkbench?: () => void;
-  /** What ending the run would do with each worker. */
-  onPlan: () => Promise<WorkerFate[]>;
-  /** Ends the run; with `cleanup`, the workers that are merged are cleared away. */
-  onEnd: (cleanup: boolean) => void;
+  ending: EndRun;
 }) {
-  const [plan, setPlan] = useState<WorkerFate[] | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
   if (!state) {
     return null;
   }
   const manager = state.role === "manager";
-
-  async function askToEnd() {
-    setProblem(null);
-    setAsking(true);
-    try {
-      const fates = await onPlan();
-      // Nothing to clear away: there is nothing to decide, and the run simply ends.
-      if (fates.every((worker) => worker.fate !== "merged")) {
-        setPlan(fates.length === 0 ? null : fates);
-        if (fates.length === 0) {
-          onEnd(false);
-          return;
-        }
-        return;
-      }
-      setPlan(fates);
-    } catch (err) {
-      setProblem(errorText(err));
-    } finally {
-      setAsking(false);
-    }
-  }
+  const { plan, asking, problem } = ending;
 
   const merged = plan?.filter((worker) => worker.fate === "merged").length ?? 0;
   return (
@@ -75,7 +47,7 @@ export function MultitaskBar({
             </Button>
           ) : null}
           {manager && !plan ? (
-            <Button disabled={asking} size="sm" variant="quiet" onClick={() => void askToEnd()}>
+            <Button disabled={asking} size="sm" variant="quiet" onClick={() => void ending.ask()}>
               End
             </Button>
           ) : null}
@@ -99,14 +71,14 @@ export function MultitaskBar({
           </ul>
           <div className="flex items-center gap-1.5">
             {merged > 0 ? (
-              <Button size="sm" variant="primary" onClick={() => onEnd(true)}>
+              <Button size="sm" variant="primary" onClick={() => ending.confirm(true)}>
                 End and clear away {plural(merged, "worker")}
               </Button>
             ) : null}
-            <Button size="sm" variant="quiet" onClick={() => onEnd(false)}>
+            <Button size="sm" variant="quiet" onClick={() => ending.confirm(false)}>
               {merged > 0 ? "End, keep everything" : "End the run"}
             </Button>
-            <Button size="sm" variant="quiet" onClick={() => setPlan(null)}>
+            <Button size="sm" variant="quiet" onClick={ending.cancel}>
               Cancel
             </Button>
           </div>

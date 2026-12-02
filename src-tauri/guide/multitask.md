@@ -1,7 +1,7 @@
 # Multitask: agents working in parallel
 
-The developer types `/multitask` in a chat to hand a big change, or several, to a team of agents that
-work at the same time. There are two roles. You know yours by the message that starts with
+The developer picks the Multitask mode in a chat's composer to hand a big change, or several, to a team
+of agents that work at the same time. There are two roles. You know yours by the message that starts with
 `[Multitask]` and by the `workbench_*` tools, which are real tools of the `ataraxia` MCP server
 (nothing to call with curl). The same holds for every agent (Claude, Codex, OpenCode, Cursor, Antigravity).
 
@@ -10,7 +10,7 @@ to each other, in order. It is read-only. They talk only to the manager.
 
 ## The manager
 
-The manager is the chat where `/multitask` was typed. It does not do the work of the workers.
+The manager is the chat that was put in Multitask mode. It does not do the work of the workers.
 
 1. Decide whether to split. A small request, or parts that depend on one another so tightly that two
    agents would only collide, is faster done by you: do it yourself and say so.
