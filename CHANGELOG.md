@@ -21,6 +21,10 @@ are the section of this file for its version.
   workers are removed; unmerged commits, uncommitted edits and work in progress are kept.
 - `/compact` works in Antigravity chats (it is `agy`'s own command).
 
+### Changed
+
+- The Settings tab for IF/THEN rules is now called Rules (it was Automations). Scheduled work has its own tab.
+
 ### Fixed
 
 - Dragging messages in the queue now reaches the webview's drop handler instead of being captured by
