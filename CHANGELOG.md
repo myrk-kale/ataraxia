@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-02
+
 ### Added
 
 - Ctrl/⌘ Shift O shows the open repository's folder in the file manager. The right-click menu of the chat
