@@ -10,9 +10,9 @@ import {
 import { errorText, useInsightEvents } from "../lib/useInsightEvents";
 import type { SessionId } from "../lib/workspace";
 import { Button } from "../ui/Button";
-import { Dialog, Tip } from "../ui/Overlay";
+import { Dialog } from "../ui/Overlay";
 import { LOADING, READY, StateMessage, type LoadState } from "../ui/State";
-import { generationState, KIND_LABEL, nextPendingDecision, orderDecisions, refLabel, STATE_LABEL, type Generation } from "./model";
+import { generationState, KIND_LABEL, nextPendingDecision, refLabel, STATE_LABEL, type Generation } from "./model";
 import { canReject, cardLabel, reviewOrder, tally } from "./review";
 
 /** The decisions of one chat, read and kept fresh as they change. */
@@ -57,19 +57,20 @@ export function useDecisions(sessionId: SessionId | null) {
   return { decisions, generation, state, load, verdict };
 }
 
+/**
+ * The line a chat shows where decisions were recorded. The decisions themselves are read and
+ * settled only in the full-screen review, which this opens.
+ */
 export function DecisionsCard({
   review,
   decisions,
-  onOpenFile,
-  onOpenFullscreen,
+  onOpen,
 }: {
   review: ReturnType<typeof useDecisions>;
   decisions: readonly Decision[];
-  onOpenFullscreen?: () => void;
-  onOpenFile?: (path: string, line: number | null) => void;
+  onOpen: () => void;
 }) {
-  const { generation, state, load, verdict } = review;
-  const [error, setError] = useState<string | null>(null);
+  const { generation, state } = review;
   const counts = tally(decisions);
   if (counts.total === 0 && generation.kind !== "working" && state.kind !== "failed") {
     return null;
@@ -80,56 +81,18 @@ export function DecisionsCard({
       ? `Recording with ${generation.label}…`
       : "Could not load decisions";
 
-  async function submitVerdict(decision: Decision, next: DecisionState, comment: string | null) {
-    setError(null);
-    try {
-      await verdict(decision, next, comment);
-    } catch (err) {
-      setError(errorText(err));
-      throw err;
-    }
-  }
-
   return (
-    <div className="relative max-w-[680px] min-w-0">
-      <details className="group min-w-0 rounded-cg-md border border-cg-line bg-cg-panel text-small hover:bg-cg-sidebar open:bg-cg-panel">
-        <summary className={`flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-cg-md py-2.5 pl-3.5 [&::-webkit-details-marker]:hidden ${onOpenFullscreen ? "pr-12" : "pr-3.5"}`}>
-          <ChevronRight aria-hidden="true" className="shrink-0 text-cg-muted motion-safe:transition-transform group-open:rotate-90" size={14} />
-          <span className="font-mono font-semibold text-cg-ink">Decisions</span>
-          <span className="min-w-0 text-cg-muted-strong">{label}</span>
-        </summary>
-        <div className="space-y-3 border-t border-cg-line px-3.5 py-3">
-          {error ? <p className="text-cg-red" role="alert">{error}</p> : null}
-          {state.kind === "failed" ? (
-            <StateMessage text={`Could not load the decisions: ${state.message}`} tone="failed">
-              <Button variant="secondary" onClick={() => void load()}>Try again</Button>
-            </StateMessage>
-          ) : null}
-          {counts.total > 0 ? (
-            <ol className="divide-y divide-cg-line">
-              {reviewOrder(decisions).map((decision) => (
-                <DecisionCard
-                  key={decision.id}
-                  decision={decision}
-                  inline
-                  onOpenFile={onOpenFile}
-                  onVerdict={(next, comment) => submitVerdict(decision, next, comment)}
-                />
-              ))}
-            </ol>
-          ) : generation.kind === "working" ? (
-            <StateMessage text={`Recording decisions with ${generation.label}…`} tone="loading" />
-          ) : null}
-        </div>
-      </details>
-      {onOpenFullscreen ? (
-        <Tip className="absolute top-1.5 right-2 inline-flex" label="Open decisions full screen">
-          <Button aria-label="Open decisions full screen" variant="icon" onClick={onOpenFullscreen}>
-            <Maximize2 aria-hidden="true" size={14} />
-          </Button>
-        </Tip>
-      ) : null}
-    </div>
+    <button
+      aria-label={`Open decisions full screen: ${label}`}
+      className="flex max-w-[680px] min-w-0 cursor-pointer items-center gap-2 rounded-cg-md border border-cg-line bg-cg-panel py-2.5 pr-3.5 pl-3.5 text-left text-small hover:bg-cg-sidebar"
+      type="button"
+      onClick={onOpen}
+    >
+      <Scale aria-hidden="true" className="shrink-0 text-cg-muted-strong" size={14} />
+      <span className="font-mono font-semibold text-cg-ink">Decisions</span>
+      <span className="min-w-0 flex-1 text-cg-muted-strong">{label}</span>
+      <Maximize2 aria-hidden="true" className="shrink-0 text-cg-muted" size={14} />
+    </button>
   );
 }
 
@@ -167,7 +130,7 @@ export function DecisionsReview({
 }) {
   const { decisions, generation, state, load, verdict } = useDecisions(isOpen ? sessionId : null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const shown = orderDecisions(decisions.filter((item) => item.state !== "superseded" || item.id === searchId));
+  const shown = reviewOrder(decisions, searchId ?? null);
   const counts = tally(decisions);
   const current = shown.find((item) => item.id === (selectedId ?? searchId))
     ?? shown.find((item) => item.state === "pending")
@@ -287,13 +250,11 @@ export function DecisionsReview({
 function DecisionCard({
   headingRef,
   decision,
-  inline = false,
   onVerdict,
   onOpenFile,
 }: {
   headingRef?: React.Ref<HTMLHeadingElement>;
   decision: Decision;
-  inline?: boolean;
   onVerdict: (state: DecisionState, comment: string | null) => Promise<void>;
   onOpenFile?: (path: string, line: number | null) => void;
 }) {
@@ -325,9 +286,7 @@ function DecisionCard({
 
   return (
     <li
-      className={`flex min-w-0 flex-col [overflow-wrap:anywhere] ${
-        inline ? "gap-3 py-3 first:pt-0 last:pb-0" : "gap-4 pb-6"
-      }`}
+      className="flex min-w-0 flex-col gap-4 pb-6 [overflow-wrap:anywhere]"
     >
       <div className="flex items-center gap-2 text-small text-cg-muted-strong">
         <span className="font-mono">#{decision.seq}</span>
@@ -336,7 +295,7 @@ function DecisionCard({
           <StateMark state={decision.state} />
         </span>
       </div>
-      <h2 ref={headingRef} tabIndex={inline ? undefined : -1} className={`leading-snug font-semibold text-cg-ink ${inline ? "text-body" : "text-title"}`}>
+      <h2 ref={headingRef} tabIndex={-1} className="text-title leading-snug font-semibold text-cg-ink">
         {decision.title}
       </h2>
       <p className="text-ui leading-6 text-cg-ink">{decision.summary}</p>
@@ -368,15 +327,13 @@ function DecisionCard({
             <button
               key={refLabel(ref)}
               aria-label={`Open ${refLabel(ref)} in Code`}
-              className={`inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-cg-sm font-mono text-small text-cg-muted-strong hover:text-cg-ink ${
-                inline ? "py-1 underline-offset-4 hover:underline" : "border border-cg-line px-2 py-0.5 hover:border-cg-line-strong"
-              }`}
+              className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-cg-sm border border-cg-line px-2 py-0.5 font-mono text-small text-cg-muted-strong hover:border-cg-line-strong hover:text-cg-ink"
               title={refLabel(ref)}
               type="button"
               onClick={() => onOpenFile(ref.path, ref.start_line)}
             >
               <FileCode aria-hidden="true" className="shrink-0" size={13} />
-              <span className="min-w-0 truncate">{inline ? refLabel(ref).split("/").at(-1) : refLabel(ref)}</span>
+              <span className="min-w-0 truncate">{refLabel(ref)}</span>
             </button>
           ))}
         </div>
