@@ -9,6 +9,8 @@ pub mod ids;
 pub mod image;
 pub mod insight;
 pub mod memory;
+pub mod memory_context;
+pub mod monitor;
 pub mod office;
 pub mod profile;
 pub mod queue;
@@ -18,6 +20,7 @@ pub mod session;
 pub mod task;
 pub mod time;
 pub mod usage;
+pub mod watchers;
 pub mod workbench;
 
 pub use chat::{
@@ -34,6 +37,8 @@ pub use insight::{
     ReviewMark, ReviewState, RiskMarker, Symbol, UnitPriority,
 };
 pub use memory::{Memory, MemoryAuthor, MemoryKind, MemoryLink, MemorySource, Relation};
+pub use memory_context::{ContextDoc, ContextKind, ContextWrite};
+pub use monitor::{MONITOR_PREFIX, Monitor, MonitorEnd};
 pub use profile::{HarnessProfile, LaunchCommand, PROFILES_KEY, Profiles, parse_command};
 pub use queue::{MessageQueue, QueuedMessage};
 pub use repo::{BranchInfo, RepoInfo, Repository, Workspace, Worktree, WorktreeInfo};

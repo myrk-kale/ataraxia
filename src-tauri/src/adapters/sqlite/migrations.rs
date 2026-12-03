@@ -41,6 +41,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (18, include_str!("../../../migrations/018_workbench.sql")),
     (19, include_str!("../../../migrations/019_multitask.sql")),
+    (
+        20,
+        include_str!("../../../migrations/020_memory_context.sql"),
+    ),
 ];
 
 fn io(error: rusqlite::Error) -> Error {

@@ -34,6 +34,7 @@ import {
   initialChatState,
   listenAgentEvents,
   PROVIDER_LABELS,
+  monitorCancel,
   scheduleCancel,
   sessionPaths,
   waitingFor,
@@ -79,6 +80,7 @@ import { useEndRun } from "../workbench/useEndRun";
 import { useMultitask } from "../workbench/useMultitask";
 import { QueuedMessages } from "./QueuedMessages";
 import { ScheduledTasks } from "./ScheduledTasks";
+import { WaitingMonitors } from "./WaitingMonitors";
 import { SessionSettings } from "./SessionSettings";
 import { StatusDot } from "./StatusDot";
 import { UsageMeter } from "./UsageMeter";
@@ -93,6 +95,7 @@ import { takesBack, withTakenBack } from "./takeBack";
 import { isUpwardKey, stickAfterScroll } from "./stick";
 import { useComposerPicker } from "./useComposerPicker";
 import { useMessageQueue } from "./useMessageQueue";
+import { useMonitors } from "./useMonitors";
 import { useSchedules } from "./useSchedules";
 import { loadDraft, saveDraft } from "./draftStore";
 import { FileLinksContext, type FileLinks } from "./fileLinks";
@@ -212,6 +215,7 @@ export function ChatPanel({
   const preparingSend = useRef(false);
   const [queue, setQueue] = useMessageQueue(sessionId);
   const schedules = useSchedules(sessionId);
+  const monitors = useMonitors(sessionId);
   // Whether this chat is the manager of a multitask run, or a worker of one.
   const multitask = useMultitask(sessionId);
   // What was sent to the queue and is not in the app's list yet.
@@ -1368,6 +1372,12 @@ export function ChatPanel({
         {activeSubagent ? null : (
           <>
             <MultitaskBar state={multitask.state} ending={endRun} onOpenWorkbench={onOpenWorkbench} />
+            <WaitingMonitors
+              monitors={monitors}
+              onCancel={(id) => {
+                void monitorCancel(sessionId, id).catch(() => {});
+              }}
+            />
             <ScheduledTasks
               schedules={schedules}
               onCancel={(id) => {

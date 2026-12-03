@@ -1,7 +1,7 @@
 import { CopyButton } from "./CopyButton";
-import { Clock, GitFork } from "lucide-react";
+import { Clock, Eye, GitFork } from "lucide-react";
 import { memo } from "react";
-import { parseScheduledMessage, type ChatItem } from "../lib/agent";
+import { parseMonitorMessage, parseScheduledMessage, type ChatItem } from "../lib/agent";
 import { parseBtwReport } from "./btwReport";
 import { Markdown } from "./Markdown";
 import { MessageImages } from "./MessageImages";
@@ -77,6 +77,18 @@ function Item({ item, sessionId }: { item: ChatItem; sessionId: string }) {
           <p className="min-w-0 break-words [overflow-wrap:anywhere]">
             <span className="font-medium text-cg-ink">Scheduled</span>
             {scheduled.prompt ? ` · ${scheduled.prompt}` : ""}
+          </p>
+        </div>
+      );
+    }
+    const monitored = parseMonitorMessage(item.text);
+    if (monitored) {
+      // Sent by the app when something the agent waited on ended: a line, not the user's bubble.
+      return (
+        <div className="flex max-w-[680px] min-w-0 items-start gap-2 self-start text-small text-cg-muted-strong">
+          <Eye aria-hidden="true" className="mt-0.5 flex-none" size={13} />
+          <p className="min-w-0 break-words [overflow-wrap:anywhere]">
+            <span className="font-medium text-cg-ink">Monitor</span> · {monitored.summary}
           </p>
         </div>
       );
