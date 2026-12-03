@@ -6,6 +6,15 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-03
+
+### Fixed
+
+- Companion (macOS): it now really shows over programs in full screen. 0.36.1 raised it above other
+  windows, but macOS keeps ordinary windows of other apps out of a full-screen program's space, so it
+  still showed only on Ataraxia's desktop. It is now a panel that macOS lets in, and clicking or dragging it
+  no longer brings Ataraxia forward.
+
 ## [0.36.1] - 2026-12-03
 
 ### Changed
