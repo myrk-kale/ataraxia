@@ -1,0 +1,78 @@
+.manta svg { filter: drop-shadow(0 0 .7px #ffffffac) drop-shadow(0 1px 1px #0005); }
+.manta-pose { transform-origin: 80px 82px; transform: translate(var(--nestle, 0px), var(--glide, 0px)) rotate(var(--bank, 0rad)); }
+.manta-tail { transform-origin: 80px 72px; transform: rotate(var(--sweep, 0deg)); }
+.manta-gaze { transform-origin: 80px 95px; transform: translate(var(--eye-x, 0px), var(--eye-y, 0px)) scaleY(var(--lid, 1)); }
+.manta-approach {
+  transform-origin: 80px 95px;
+  transform: translateY(var(--knock-depth-y, 0px)) scale(var(--knock-scale, 1));
+}
+.manta-forehead { transform-origin: 80px 96px; transform: scale(var(--knock-face, 1)); }
+.manta-glass { pointer-events: none; }
+.manta-glass-wave { opacity: var(--knock-wave, 0); }
+.manta-contact { opacity: var(--knock-contact, 0); }
+.manta[data-attention] .manta-tail { transform: rotate(var(--sweep, 0deg)) scaleY(var(--knock-tuck, 1)); }
+.manta-water {
+  background: radial-gradient(ellipse at 50% 72%, #97b5b4, #526e74 52%, #263e46 100%);
+}
+.manta-glint { transform: translateX(var(--reflection, 0px)); }
+.manta-grin, .manta-eyes { transition: opacity .16s ease-out; }
+.manta-grin { opacity: 0; }
+.manta:is([data-mood="happy"], [data-mood="love"]) .manta-eyes { opacity: 0; }
+.manta:is([data-mood="happy"], [data-mood="love"]) .manta-grin { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .manta-preview-body:not(:active) { transition: translate .38s cubic-bezier(.2,.85,.25,1); }
+}
+
+.manta:not([data-diving]) .manta-waterline { clip-path: none; }
+.manta-pearl, .manta-pool, .manta-underwater, .manta-wake, .manta-spray { opacity: 0; }
+.manta-pool, .manta-wake, .manta-spray { transform-origin: 80px 128px; }
+.manta-dive-body { transform-origin: 80px 95px; }
+.manta[data-diving] { --dive-time: 2.9s; }
+.manta[data-diving] .manta-pool { animation: manta-pool var(--dive-time) both; }
+.manta[data-diving] .manta-dive-body { animation: manta-plunge var(--dive-time) both; }
+.manta[data-diving] .manta-underwater { animation: manta-below var(--dive-time) both; }
+.manta[data-diving] .manta-wake { animation: manta-wake var(--dive-time) both; }
+.manta[data-diving] .manta-spray { animation: manta-spray var(--dive-time) both; }
+
+@keyframes manta-pool {
+  0%, 100% { opacity: 0; transform: scale(.06,.18); }
+  14%, 83% { opacity: 1; transform: scale(1); }
+  92% { opacity: .9; transform: scale(.85,.6); }
+}
+@keyframes manta-plunge {
+  0%, 100% { transform: none; }
+  15% { transform: translate(-4px,-9px) rotate(-12deg); animation-timing-function: ease-in; }
+  34% { transform: translate(3px,58px) rotate(16deg) scale(.78,.94); }
+  44% { transform: translate(12px,112px) rotate(22deg) scale(.63,.8); }
+  54% { transform: translate(-12px,112px) rotate(-116deg) scale(.67,.8); animation-timing-function: ease-out; }
+  63% { transform: translate(-9px,41px) rotate(-64deg) scale(.8,.94); animation-timing-function: ease-out; }
+  73% { transform: translate(-5px,-12px) rotate(-14deg); }
+  85% { transform: translate(2px,3px) rotate(4deg); }
+}
+@keyframes manta-below {
+  0%, 35%, 65%, 100% { opacity: 0; }
+  39% { opacity: .6; transform: translateX(11px); }
+  57% { opacity: .78; transform: translateX(-13px); }
+}
+@keyframes manta-wake {
+  0%, 25%, 59% { opacity: 0; transform: scale(.22,.4); }
+  30%, 64% { opacity: .95; transform: scale(.56,.68); }
+  48%, 82%, 100% { opacity: 0; transform: scale(1.24,1.32); }
+}
+@keyframes manta-spray {
+  0%, 25%, 60% { opacity: 0; transform: scale(.5,.2); }
+  30%, 65% { opacity: 1; transform: scale(.92,.96); }
+  39%, 74%, 100% { opacity: 0; transform: translateY(4px) scale(1.16,.86); }
+}
+.manta[data-diving] .manta-pearl { animation: manta-pearl var(--dive-time) both; }
+@keyframes manta-pearl {
+  0%, 73%, 92%, 100% { opacity: 0; }
+  76% { opacity: 1; transform: translate(-5px,-6px); animation-timing-function: ease-in; }
+  89% { opacity: .9; transform: translate(5px,27px); }
+  92% { transform: translate(6px,29px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .manta[data-diving] { --dive-time: .65s; }
+  .manta[data-diving] .manta-pool { animation-timing-function: steps(1,end); }
+  .manta[data-diving] :is(.manta-pearl,.manta-dive-body,.manta-underwater,.manta-wake,.manta-spray) { animation: none; }
+}
