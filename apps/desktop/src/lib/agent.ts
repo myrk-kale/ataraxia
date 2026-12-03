@@ -497,6 +497,38 @@ export function parseScheduledMessage(text: string): { id: string; prompt: strin
   return match ? { id: match[1] ?? "", prompt: (match[2] ?? "").trim() } : null;
 }
 
+/**
+ * Something the agent waits on through a monitor the app runs: a command that has to end, or a
+ * check that has to pass. The fields keep the names the local API gives them.
+ */
+export type Monitor = {
+  id: string;
+  description: string;
+  command: string;
+  /** The command is a check, run again every `interval_secs` until it exits 0. */
+  until: boolean;
+  interval_secs: number;
+  timeout_secs: number;
+  /** Seconds since the Unix epoch. */
+  started_at: number;
+};
+
+export function monitorList(sessionId: SessionId) {
+  return invoke<Monitor[]>("monitor_list", { sessionId });
+}
+
+export function monitorCancel(sessionId: SessionId, id: string) {
+  return invoke<void>("monitor_cancel", { sessionId, id });
+}
+
+const MONITOR_MESSAGE = /^\[Monitor ([^\]]+)\] ([^\n]*)/;
+
+/** The message a monitor sent to the agent when it ended, told apart from one the user typed. */
+export function parseMonitorMessage(text: string): { id: string; summary: string } | null {
+  const match = MONITOR_MESSAGE.exec(text);
+  return match ? { id: match[1] ?? "", summary: (match[2] ?? "").trim() } : null;
+}
+
 export function agentCancelRateWait(sessionId: SessionId) {
   return invoke<void>("agent_cancel_rate_wait", { sessionId });
 }

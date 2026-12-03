@@ -50,6 +50,8 @@ pub struct Engine {
     pub(crate) sending: Mutex<()>,
     /// Held while a chat's schedules are read, changed and written back.
     pub(crate) schedule_lock: Mutex<()>,
+    /// What the agents are waiting on, run by the app (see [`super::monitor`]).
+    pub(crate) monitors: super::monitor::State,
     pub(crate) automation_lock: Mutex<()>,
     pub(crate) autocomplete: super::autocomplete::AutocompleteState,
     /// The helper chat that reviews permission requests, one per chat, kept running.
@@ -98,6 +100,7 @@ impl Engine {
             rate_waits: Mutex::new(HashMap::new()),
             sending: Mutex::new(()),
             schedule_lock: Mutex::new(()),
+            monitors: Default::default(),
             automation_lock: Mutex::new(()),
             autocomplete: Default::default(),
             review_helpers: Mutex::new(HashMap::new()),

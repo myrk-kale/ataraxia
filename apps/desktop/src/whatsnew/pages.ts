@@ -9,6 +9,31 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "monitors",
+    eyebrow: "New in 0.37",
+    title: "Waiting that always wakes the agent",
+    problem: "An agent watching a CI run in the terminal holds the chat, and is lost if anything dies.",
+    points: [
+      "Agents register a monitor for a CI run, a build or a deploy: Ataraxia waits outside their turn",
+      "“Waiting on” shows above the message box, and you can stop it",
+      "When it ends, for any reason, the agent gets a message and a turn, even after a restart",
+      "Watchers like gh run watch, --watch and tail -f are refused in the terminal",
+    ],
+    visual: { scene: "monitors" },
+  },
+  {
+    id: "context",
+    eyebrow: "New in 0.37",
+    title: "Two notes the agent never forgets",
+    problem: "An agent has to search its memory, and a new chat does not remember who you are.",
+    points: [
+      "About you (every workspace) and a Journal (each workspace) are always in front of the agent",
+      "The agents rewrite them as they learn, within a size limit, without overwriting each other",
+      "Read, edit, restore an earlier version or switch each one off in Settings > Memory",
+    ],
+    visual: { scene: "context" },
+  },
+  {
     id: "manta",
     eyebrow: "New in 0.36",
     title: "A manta swims behind the glass",

@@ -2,7 +2,6 @@ import type { LogicalPosition } from "@tauri-apps/api/dpi";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { type MenuEntry, type MenuTools, menuFor } from "./contextMenu";
-import { SHORTCUT_EVENT } from "./shortcuts";
 import { hasProjectRoot, revealInProject, revealLabel, revealProject } from "./reveal";
 
 /** A picture on the clipboard, drawn from the one on the page (so no request is made for it). */
@@ -23,7 +22,6 @@ function toolsNow(): MenuTools {
     copyText: (text) => navigator.clipboard.writeText(text),
     copyImage,
     openLink: (href) => void openUrl(href).catch(() => undefined),
-    run: (action) => window.dispatchEvent(new CustomEvent(SHORTCUT_EVENT, { detail: action })),
     reveal: hasProjectRoot()
       ? { label: revealLabel(), project: revealProject, path: revealInProject }
       : undefined,

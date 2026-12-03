@@ -112,6 +112,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     );
     tee.attach(&engine);
     engine.set_worktrees(Arc::new(crate::adapters::worktrees::GitWorktrees::new()));
+    engine.set_shell(Arc::new(crate::adapters::shell::StdShell));
     if let Some(index) = &guide {
         engine.set_workbench_guide(index.clone());
     }

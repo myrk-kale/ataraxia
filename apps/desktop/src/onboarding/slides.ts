@@ -131,6 +131,18 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "memory" },
   },
   {
+    id: "context",
+    eyebrow: "Always in mind",
+    title: "Two notes the agent never forgets",
+    problem: "An agent has to search its memory, and a new chat does not remember who you are.",
+    points: [
+      "About you (every workspace) and a Journal (each workspace) are always in front of the agent",
+      "The agents rewrite them as they learn, within a size limit, without overwriting each other",
+      "Read, edit, restore an earlier version or switch each one off in Settings > Memory",
+    ],
+    visual: { scene: "context" },
+  },
+  {
     id: "automate",
     eyebrow: "Automation",
     title: "Let it run while you are away",
@@ -141,6 +153,18 @@ export const SLIDES: readonly Slide[] = [
       "The usage limit guard stops every chat at a level you pick and writes a handoff for each",
     ],
     visual: { scene: "rules" },
+  },
+  {
+    id: "monitors",
+    eyebrow: "Waiting",
+    title: "Waiting that always wakes the agent",
+    problem: "An agent watching a CI run in the terminal holds the chat, and is lost if anything dies.",
+    points: [
+      "Agents register a monitor for a CI run, a build or a deploy: Ataraxia waits outside their turn",
+      "“Waiting on” shows above the message box, and you can stop it",
+      "When it ends, for any reason, the agent gets a message and a turn, even after a restart",
+    ],
+    visual: { scene: "monitors" },
   },
   {
     id: "yours",

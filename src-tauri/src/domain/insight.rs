@@ -539,6 +539,12 @@ pub enum InsightEvent {
         session_id: SessionId,
         schedules: Vec<crate::domain::Schedule>,
     },
+    /// What a chat is waiting on (its monitors) changed.
+    #[serde(rename_all = "camelCase")]
+    Monitors {
+        session_id: SessionId,
+        monitors: Vec<crate::domain::Monitor>,
+    },
     /// An agent changed what is remembered: an open memory view reloads.
     Memories,
     /// Something changed on a workspace's workbench: a run began or ended, a worker was made, or

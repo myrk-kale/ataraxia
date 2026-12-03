@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type MenuEntry, type MenuTools, menuFor, registerTerminalSelection } from "./contextMenu";
+import { type MenuEntry, type MenuTools, menuFor, registerTerminalSelection, revealEntries, revealText } from "./contextMenu";
 
 function tools(selection = "") {
   return {
@@ -182,55 +182,55 @@ describe("the right-click menu", () => {
     });
   });
 
-  describe("the chat's own entries", () => {
-    function inChat(run = vi.fn<NonNullable<MenuTools["run"]>>()) {
-      place("<div data-space='chat'><p id='t'>hello</p></div>");
-      const entries = menuFor(document.getElementById("t"), { ...tools(), run }) as MenuEntry[];
-      return { entries, run };
+  describe("one menu for the chat and the code space", () => {
+    const reveal = { label: "Reveal in Finder", project: vi.fn<() => void>(), path: vi.fn<(r: string) => void>() };
+
+    /** The same kind of target, once in each space. */
+    function inBoth(inner: string, id: string, selection = "") {
+      const entriesIn = (space: string) => {
+        place(`<div data-space='${space}'>${inner}</div>`);
+        return names(menuFor(document.getElementById(id), { ...tools(selection), reveal }));
+      };
+      return { chat: entriesIn("chat"), code: entriesIn("code") };
     }
 
-    const actions = (entries: MenuEntry[]): Extract<MenuEntry, { type: "action" }>[] =>
-      entries.flatMap((entry) =>
-        entry.type === "action" ? [entry] : entry.type === "submenu" ? actions(entry.items) : [],
-      );
-
-    it("offers what the app can do, each with the chord the keyboard has for it", () => {
-      const { entries } = inChat();
-      expect(names(entries)).toEqual([
-        "Ask BTW…",
-        "Ask BTW, Private…",
-        "Search…",
-        "Go to Branch…",
-        "-",
-        "Panels",
-        "-",
-        "New Window",
-        "Previous Workspace",
-        "Keyboard Shortcuts",
-      ]);
-      const chords = Object.fromEntries(actions(entries).map((entry) => [entry.text, entry.accelerator]));
-      expect(chords["Ask BTW…"]).toBe("CmdOrCtrl+K");
-      expect(chords["Ask BTW, Private…"]).toBe("CmdOrCtrl+Shift+K");
-      expect(chords["Terminal"]).toBe("Ctrl+`");
-      expect(chords["New Window"]).toBe("CmdOrCtrl+Shift+N");
+    it.each([
+      ["plain text", "<p id='t'>hello</p>", ""],
+      ["a selection", "<p id='t'>hello</p>", "hello"],
+      ["a web link", "<a id='t' href='https://example.com'>x</a>", ""],
+      ["a picture", "<img id='t' src='data:image/png;base64,AAAA' alt=''>", ""],
+      ["a text field", "<textarea id='t'></textarea>", ""],
+      ["a file row", "<ul><li data-reveal-path='src/a.ts'><button id='t'>a</button></li></ul>", ""],
+    ])("shows the same entries over %s", (_name, html, selection) => {
+      const { chat, code } = inBoth(html, "t", selection);
+      expect(chat).toEqual(code);
+      expect(chat).toContain("Reveal in Finder: project folder");
     });
 
-    it("asks the app for the same action the chord would", () => {
-      const { entries, run } = inChat();
-      for (const entry of actions(entries)) {
-        void entry.run();
-      }
-      expect(run).toHaveBeenCalledWith({ type: "btw", private: true });
-      expect(run).toHaveBeenCalledWith({ type: "terminal" });
-      expect(run).toHaveBeenCalledWith({ type: "legend" });
+    it("no longer adds chat-only lines (BTW, search, panels, window) to the chat", () => {
+      const { chat } = inBoth("<p id='t'>hello</p>", "t");
+      expect(chat).toEqual(["Reveal in Finder: project folder"]);
     });
 
     it("keeps the chord on the folder entry", () => {
-      place("<div data-space='chat'><p id='t'>hello</p></div>");
-      const reveal = { label: "Reveal in Finder", project: vi.fn<() => void>(), path: vi.fn<(r: string) => void>() };
+      place("<div data-space='code'><p id='t'>hello</p></div>");
       const entries = menuFor(document.getElementById("t"), { ...tools(), reveal }) as MenuEntry[];
-      const folder = actions(entries).find((entry) => entry.text === "Reveal in Finder: project folder");
-      expect(folder?.accelerator).toBe("CmdOrCtrl+Shift+O");
+      const folder = entries.find((entry) => entry.type === "action" && entry.text === "Reveal in Finder: project folder");
+      expect((folder as { accelerator?: string }).accelerator).toBe("CmdOrCtrl+Shift+O");
+    });
+  });
+
+  describe("the builders other menus reuse", () => {
+    const reveal = { label: "Show in Explorer", project: vi.fn<() => void>(), path: vi.fn<(r: string) => void>() };
+
+    it("name a file, a folder and the project the same way everywhere", () => {
+      expect(names(revealEntries(reveal, { path: "src/a.ts", kind: "file" }))).toEqual([
+        "Show in Explorer: this file",
+        "Show in Explorer: project folder",
+      ]);
+      expect(names(revealEntries(reveal, { path: "src", kind: "dir" }))[0]).toBe("Show in Explorer: this folder");
+      expect(names(revealEntries(reveal))).toEqual(["Show in Explorer: project folder"]);
+      expect(revealText("Show in Explorer", "file")).toBe("Show in Explorer: this file");
     });
   });
 });

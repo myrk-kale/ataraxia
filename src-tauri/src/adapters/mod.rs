@@ -6,6 +6,7 @@ pub mod fs;
 pub mod git;
 pub mod lsp;
 pub mod pty;
+pub mod shell;
 pub mod sleep;
 pub mod speech;
 pub mod sqlite;

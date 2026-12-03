@@ -37,6 +37,17 @@ const devTasks: { number: number; title: string; notes: string; status: string; 
 type DevMemory = { id: string; kind: string; workspaceId: string | null; title: string; body: string; tags: string[]; source: string; author: string; expiresAt: string | null; createdAt: string; updatedAt: string };
 type DevMemoryLink = { fromId: string; toId: string; relation: string; createdAt: string };
 let memoryEnabled = true;
+type DevContext = { kind: string; workspaceId: string | null; body: string; version: number; updatedAt: string; updatedBy: string };
+const devContext: DevContext[] = [
+  { kind: "user", workspaceId: null, body: "Prefers short answers and Portuguese.", version: 1, updatedAt: "2026-12-01T10:00:00Z", updatedBy: "agent" },
+];
+const contextOf = (kind: string, workspaceId: string | null): DevContext[] =>
+  devContext.filter((item) => item.kind === kind && (kind === "user" || item.workspaceId === workspaceId)).sort((a, b) => b.version - a.version);
+const contextView = (kind: string, workspaceId: string | null) => {
+  const [head, ...history] = contextOf(kind, workspaceId);
+  const doc = head ?? { kind, workspaceId: kind === "user" ? null : workspaceId, body: "", version: 0, updatedAt: "", updatedBy: "agent" };
+  return { ...doc, tokens: Math.ceil(doc.body.length / 3), maxTokens: kind === "user" ? 1000 : 2000, enabled: true, history };
+};
 const mem = (id: string, kind: string, workspaceId: string | null, title: string, body: string, tags: string[], source = "observed", author = "agent"): DevMemory =>
   ({ id, kind, workspaceId, title, body, tags, source, author, expiresAt: kind === "working" ? "2099-01-01T00:00:00Z" : null, createdAt: now, updatedAt: now });
 const devMemories: DevMemory[] = [
@@ -410,6 +421,22 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "wake_set_mode": return args?.mode ?? "display";
     case "memory_snapshot": return { enabled: memoryEnabled, memories: devMemories.slice(), links: devMemoryLinks.slice() };
     case "memory_set_enabled": memoryEnabled = Boolean(args?.enabled); return null;
+    case "memory_context_snapshot": return [contextView("user", null), ...(args?.workspaceId ? [contextView("journal", String(args.workspaceId))] : [])];
+    case "memory_context_write": {
+      const kind = String(args?.kind);
+      const workspaceId = (args?.workspaceId as string | null) ?? null;
+      devContext.push({ kind, workspaceId: kind === "user" ? null : workspaceId, body: String(args?.body), version: Number(args?.baseVersion) + 1, updatedAt: new Date().toISOString(), updatedBy: "developer" });
+      return contextView(kind, workspaceId);
+    }
+    case "memory_context_restore": {
+      const kind = String(args?.kind);
+      const workspaceId = (args?.workspaceId as string | null) ?? null;
+      const old = contextOf(kind, workspaceId).find((item) => item.version === args?.version);
+      const next = Math.max(0, ...contextOf(kind, workspaceId).map((item) => item.version)) + 1;
+      if (old) devContext.push({ ...old, version: next, updatedBy: "developer", updatedAt: new Date().toISOString() });
+      return contextView(kind, workspaceId);
+    }
+    case "memory_context_set_enabled": return null;
     case "memory_create": {
       const input = args?.input as Partial<DevMemory>;
       const made = mem(`m${devMemories.length + 1}-${Date.now()}`, String(input.kind), (input.workspaceId as string | null) ?? null, String(input.title), String(input.body), (input.tags as string[]) ?? [], "user", "developer");
@@ -836,6 +863,8 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     }
     case "schedule_list": return [];
     case "schedule_cancel": return [];
+    case "monitor_list": return [];
+    case "monitor_cancel": return null;
     case "agent_queue_remove": {
       const sessionId = (args?.sessionId as string) ?? "s1";
       const queue = stateOf(sessionId);

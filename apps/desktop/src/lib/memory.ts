@@ -59,6 +59,34 @@ export const memoryLink = (from: string, to: string, relation: Relation) =>
 export const memoryUnlink = (from: string, to: string, relation: Relation) =>
   invoke<void>("memory_unlink", { from, to, relation });
 
+/** The two documents that are always in the agent's context: User is global, the Journal is per workspace. */
+export type ContextKind = "user" | "journal";
+
+/** One version of a contextual document. */
+export type ContextVersion = {
+  kind: ContextKind;
+  workspaceId: WorkspaceId | null;
+  body: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: "agent" | "developer";
+};
+
+/** A document as Settings shows it: its size against its limit, whether it is switched on, and what can be restored. */
+export type ContextView = ContextVersion & { tokens: number; maxTokens: number; enabled: boolean; history: ContextVersion[] };
+
+export const contextSnapshot = (workspaceId: WorkspaceId | null) =>
+  invoke<ContextView[]>("memory_context_snapshot", { workspaceId });
+export const contextWrite = (kind: ContextKind, workspaceId: WorkspaceId | null, baseVersion: number, body: string) =>
+  invoke<ContextView>("memory_context_write", { kind, workspaceId, baseVersion, body });
+export const contextRestore = (kind: ContextKind, workspaceId: WorkspaceId | null, version: number) =>
+  invoke<ContextView>("memory_context_restore", { kind, workspaceId, version });
+export const contextSetEnabled = (kind: ContextKind, enabled: boolean) =>
+  invoke<void>("memory_context_set_enabled", { kind, enabled });
+
+/** The same conservative count the app uses: three characters to a token. */
+export const estimateTokens = (text: string) => Math.ceil([...text.trim()].length / 3);
+
 export const KIND_ORDER: readonly MemoryKind[] = ["semantic", "episodic", "procedural", "working"];
 
 export const KIND_LABEL: Record<MemoryKind, string> = {

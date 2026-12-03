@@ -18,6 +18,8 @@ pub mod health;
 pub mod heuristics;
 pub mod lint;
 pub mod memory;
+pub mod memory_context;
+pub mod monitor;
 pub mod permission_review;
 pub mod queue;
 pub mod review;

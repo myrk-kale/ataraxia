@@ -1,4 +1,4 @@
-import { Bell, Check, CircleAlert, Clock, FileSpreadsheet, FileText, GitFork, GripVertical, LoaderCircle, Pause, Play, Presentation, ShieldAlert, X, Maximize2, Zap } from "lucide-react";
+import { BookOpen, Bell, Check, CircleAlert, Clock, Eye, User, FileSpreadsheet, FileText, GitFork, GripVertical, LoaderCircle, Pause, Play, Presentation, ShieldAlert, X, Maximize2, Zap } from "lucide-react";
 import { interpolate, useCurrentFrame } from "remotion";
 import { mantlePath } from "../../pet/Manta";
 import { Appear, Pointer, Pop, Scene, Typed, Window, progress } from "./kit";
@@ -331,6 +331,96 @@ export function PreviewScene() {
         </div>
       </Appear>
       <Pointer clickAt={92} path={[[40, 360, 300], [88, x + 90, y + 100]]} />
+    </Scene>
+  );
+}
+
+const DOCS = [
+  { name: "About you", icon: User, text: "Prefers short answers, in Portuguese. Wants tests before refactors.", tokens: 312, max: 1000 },
+  { name: "Journal of this workspace", icon: BookOpen, text: "Moving settings to the new panel: 3 of 5 done. Pick up from chat “Settings”.", tokens: 884, max: 2000 },
+] as const;
+
+/** The two notes that are always in front of the agent, with their size against the limit. */
+export function ContextScene() {
+  const frame = useCurrentFrame();
+  return (
+    <Scene label="Two notes, About you and the Journal of the workspace, kept by the agents and always in front of every chat, each with a size limit">
+      <div className="flex w-[500px] flex-col gap-4">
+        {DOCS.map((doc, index) => {
+          const fill = progress(frame, 22 + index * 16, 40) * (doc.tokens / doc.max);
+          return (
+            <Appear key={doc.name} at={6 + index * 14}>
+              <div className="rounded-[14px] border border-cg-line-strong bg-cg-panel p-4 shadow-cg-float">
+                <p className="flex items-center gap-2 text-[16px] font-semibold text-cg-ink">
+                  <doc.icon aria-hidden="true" className="text-cg-accent" size={18} />
+                  {doc.name}
+                </p>
+                <p className="mt-2 text-[14px] leading-6 text-cg-muted-strong">
+                  <Typed perSecond={50} start={14 + index * 16} text={doc.text} />
+                </p>
+                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-cg-control">
+                  <div className="h-full rounded-full bg-cg-accent" style={{ width: `${fill * 100}%` }} />
+                </div>
+                <p className="mt-1.5 text-[12px] text-cg-muted-strong tabular-nums">
+                  {Math.round(fill * doc.max)} / {doc.max} tokens
+                </p>
+              </div>
+            </Appear>
+          );
+        })}
+        <Appear at={92}>
+          <p className="flex items-center justify-center gap-2 text-[14px] font-medium text-cg-muted-strong">
+            <Check aria-hidden="true" className="text-cg-green" size={15} />
+            In front of every chat, rewritten by the agent as it learns
+          </p>
+        </Appear>
+      </div>
+    </Scene>
+  );
+}
+
+/** A monitor that waits on a CI run outside the agent's turn, then wakes the agent. */
+export function MonitorsScene() {
+  const frame = useCurrentFrame();
+  const done = frame >= 96;
+  return (
+    <Scene label="A monitor waits on a CI run outside the agent's turn and, when it ends, sends the agent a message so it gets a turn">
+      <div className="flex w-[500px] flex-col gap-4">
+        <Window title="Waiting on (1)">
+          <div className="flex items-center gap-3 p-4">
+            <Appear at={8} className="flex flex-1 items-center gap-3">
+              <Eye aria-hidden="true" className="flex-none text-cg-muted" size={18} />
+              <span className="flex-1 text-[16px] font-semibold text-cg-ink">release run 123</span>
+              {done ? (
+                <span className="flex items-center gap-1.5 text-[13px] font-semibold text-cg-green">
+                  <Check aria-hidden="true" size={15} /> finished
+                </span>
+              ) : (
+                <span className="flex items-center gap-2 text-[13px] text-cg-muted-strong tabular-nums">
+                  <Spin size={15} /> {Math.min(9, 1 + Math.floor(frame / 10))} min
+                </span>
+              )}
+            </Appear>
+          </div>
+        </Window>
+        <Appear at={30}>
+          <p className="rounded-[12px] border border-dashed border-cg-line-strong px-4 py-3 text-[14px] text-cg-muted-strong">
+            The agent is free to do other work, or to stop. It does not sit in the terminal.
+          </p>
+        </Appear>
+        {done ? (
+          <Pop at={96}>
+            <div className="rounded-[14px] border border-cg-line-strong bg-cg-panel p-4 shadow-cg-float">
+              <p className="flex items-center gap-2 text-[13px] font-semibold text-cg-muted-strong">
+                <Eye aria-hidden="true" size={14} /> Monitor · finished, exit code 0
+              </p>
+              <p className="mt-1.5 text-[15px] text-cg-ink">
+                <Typed perSecond={40} start={104} text="CI is green: merging and tagging the release." />
+              </p>
+            </div>
+          </Pop>
+        ) : null}
+      </div>
     </Scene>
   );
 }

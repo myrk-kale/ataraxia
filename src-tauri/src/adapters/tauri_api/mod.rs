@@ -776,6 +776,28 @@ pub fn schedule_list(
     Ok(state.engine.schedules(session_id))
 }
 
+/// What the chat is waiting on through monitors, oldest first.
+#[tauri::command]
+pub fn monitor_list(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+) -> std::result::Result<Vec<crate::domain::Monitor>, String> {
+    Ok(state.engine.monitors(session_id))
+}
+
+/// Cancels a monitor: it ends, and the agent is sent the message of its ending.
+#[tauri::command]
+pub fn monitor_cancel(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+    id: String,
+) -> std::result::Result<(), String> {
+    state
+        .engine
+        .monitor_cancel(session_id, &id)
+        .map_err(map_error)
+}
+
 /// Cancels one scheduled message.
 #[tauri::command]
 pub fn schedule_cancel(
