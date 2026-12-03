@@ -2,10 +2,11 @@ import { Player } from "@remotion/player";
 import type { ComponentType } from "react";
 import { SCENE } from "./kit";
 import { BrowserScene, MemoryScene, YoursScene } from "./more";
+import { FilesScene, MantaScene, MultitaskScene, PreviewScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
 import { BtwScene, DecisionsScene, FlowScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -18,6 +19,13 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   browser: { component: BrowserScene, seconds: 8, still: 200 },
   memory: { component: MemoryScene, seconds: 8, still: 190 },
   yours: { component: YoursScene, seconds: 8, still: 190 },
+  manta: { component: MantaScene, seconds: 7, still: 140 },
+  windows: { component: WindowsScene, seconds: 7, still: 170 },
+  multitask: { component: MultitaskScene, seconds: 8, still: 200 },
+  scheduled: { component: ScheduledScene, seconds: 7, still: 175 },
+  rules: { component: RulesScene, seconds: 7, still: 190 },
+  files: { component: FilesScene, seconds: 7, still: 175 },
+  preview: { component: PreviewScene, seconds: 6, still: 150 },
 };
 
 /**

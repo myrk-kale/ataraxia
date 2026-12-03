@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
+import { PAGES } from "../../whatsnew/pages";
 import { SLIDES } from "../slides";
 import SlideScene from "./index";
 
@@ -13,8 +14,8 @@ class FakeObserver {
 }
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = FakeObserver;
 
-describe("the animations of the slides", () => {
-  it.each(SLIDES.map((slide) => slide.visual.scene))("%s draws its scene, with a description for a screen reader", async (scene) => {
+describe("the animations of the slides and of What's new", () => {
+  it.each([...new Set([...SLIDES, ...PAGES].map((slide) => slide.visual.scene))])("%s draws its scene, with a description for a screen reader", async (scene) => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);

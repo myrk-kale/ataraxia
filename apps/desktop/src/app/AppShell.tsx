@@ -43,6 +43,8 @@ import { Onboarding } from "../onboarding/Onboarding";
 import { PetBridge } from "../pet/PetBridge";
 import type { TabId as SettingsTab } from "./SettingsDialog";
 import { shouldShowOnboarding } from "../onboarding/store";
+import { WhatsNew } from "../whatsnew/WhatsNew";
+import { shouldShowWhatsNew } from "../whatsnew/store";
 import { BrowserSpace } from "../browser/BrowserSpace";
 import { TasksDrawer } from "../tasks/TasksDrawer";
 import { MemoryGraph } from "../memory/MemoryGraph";
@@ -216,16 +218,25 @@ export function AppShell() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
-  // After the opening animation: every dev start, otherwise only for an unseen tour version.
+  // After the opening animation: the welcome tour for whoever has not seen it (every dev start), otherwise
+  // What's new when there are pages they have not seen.
   const [tourOpen, setTourOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [whatsNewAll, setWhatsNewAll] = useState(false);
   useEffect(() => {
-    if (!import.meta.env.DEV && !shouldShowOnboarding()) {
+    const tour = import.meta.env.DEV || shouldShowOnboarding();
+    if (!tour && !shouldShowWhatsNew()) {
       return;
     }
     const root = document.documentElement;
     const open = () => {
       if (!root.hasAttribute("data-intro-running")) {
-        setTourOpen(true);
+        if (tour) {
+          setTourOpen(true);
+        } else {
+          setWhatsNewAll(false);
+          setWhatsNewOpen(true);
+        }
         observer.disconnect();
       }
     };
@@ -345,6 +356,7 @@ export function AppShell() {
     legendOpen ||
     settingsOpen ||
     tourOpen ||
+    whatsNewOpen ||
     mcpOpen ||
     goToBranchOpen;
   // A dialog a view opens by itself (a diagram full screen) owns the keyboard as well.
@@ -352,7 +364,7 @@ export function AppShell() {
   // The decisions view is read, not typed into: BTW may open over it, and only over it.
   const btwOverDecisions = decisionsOpen && !(
     sessionsOpen || btwOpen || artifactsOpen || tasksOpen || memoryOpen || searchOpen ||
-    legendOpen || settingsOpen || tourOpen || mcpOpen || goToBranchOpen
+    legendOpen || settingsOpen || tourOpen || whatsNewOpen || mcpOpen || goToBranchOpen
   );
   const hasChat = workspace.sessions.some((item) => item.id === workspace.selected_session_id);
 
@@ -1466,8 +1478,14 @@ export function AppShell() {
           setLegendOpen(false);
           setTourOpen(true);
         }}
+        onWhatsNew={() => {
+          setLegendOpen(false);
+          setWhatsNewAll(true);
+          setWhatsNewOpen(true);
+        }}
       />
       <Onboarding isOpen={tourOpen} onClose={() => setTourOpen(false)} />
+      <WhatsNew all={whatsNewAll} isOpen={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />
       <PetBridge
         chats={companionChats}
         viewing={space === "chat" ? workspace.selected_session_id : null}
