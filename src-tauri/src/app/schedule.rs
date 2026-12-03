@@ -152,6 +152,8 @@ impl Engine {
         if let Err(error) = self.automations_recover() {
             eprintln!("ataraxia: automation recovery failed: {error}");
         }
+        self.monitors_attach();
+        self.monitors_recover();
         let engine: Weak<Engine> = Arc::downgrade(self);
         std::thread::spawn(move || {
             loop {
@@ -161,6 +163,7 @@ impl Engine {
                 };
                 let now = unix_now();
                 engine.schedules_tick(now);
+                engine.monitors_deliver();
                 engine.automations_tick();
                 engine.rate_limit_tick(now);
             }
@@ -306,6 +309,22 @@ impl crate::api::Scheduling for Engine {
 
     fn cancel(&self, session: SessionId, id: &str) -> Result<()> {
         self.schedule_cancel(session, id).map(|_| ())
+    }
+
+    fn monitors(&self, session: SessionId) -> Vec<crate::domain::Monitor> {
+        Engine::monitors(self, session)
+    }
+
+    fn monitor_add(
+        &self,
+        session: SessionId,
+        spec: super::monitor::NewMonitor,
+    ) -> Result<crate::domain::Monitor> {
+        Engine::monitor_add(self, session, spec)
+    }
+
+    fn monitor_cancel(&self, session: SessionId, id: &str) -> Result<()> {
+        Engine::monitor_cancel(self, session, id)
     }
 
     fn pause_queue(

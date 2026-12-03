@@ -1,7 +1,7 @@
 import { LogicalPosition } from "@tauri-apps/api/dpi";
 import { Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Eye, File as FileIcon, Folder } from "lucide-react";
 import { useMemo } from "react";
-import type { MenuEntry } from "../app/contextMenu";
+import { revealEntries, type MenuEntry } from "../app/contextMenu";
 import { showContextMenu } from "../app/contextMenuTauri";
 import { revealInProject, revealLabel, revealProject } from "../app/reveal";
 import type { ChangedFile, Level, ReviewMark, ReviewPriority, Unit } from "../lib/insights";
@@ -339,14 +339,17 @@ export function ProjectTree({
       entries.push(action("New file", "create-file"), action("New folder", "create-folder"), { type: "separator" });
     }
     entries.push(action("Rename", "rename"), action("Move…", "move"), action("Move to Trash…", "trash"), { type: "separator" });
-    const reveal = (text: string, run: () => Promise<void>): MenuEntry => ({
-      type: "action",
-      text,
-      run: () => run().catch((err: unknown) => onError(errorText(err))),
-    });
+    // A failed reveal is reported in the app, not lost in the menu.
+    const failed = (err: unknown) => onError(errorText(err));
     entries.push(
-      reveal(`${revealLabel()}: ${node.kind === "dir" ? "this folder" : "this file"}`, () => revealInProject(node.path)),
-      reveal(`${revealLabel()}: project folder`, revealProject),
+      ...revealEntries(
+        {
+          label: revealLabel(),
+          project: () => revealProject().catch(failed),
+          path: (relative) => revealInProject(relative).catch(failed),
+        },
+        { path: node.path, kind: node.kind },
+      ),
     );
     void showContextMenu(entries, new LogicalPosition(x, y)).catch((err: unknown) => onError(errorText(err)));
   }

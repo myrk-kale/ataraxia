@@ -36,6 +36,7 @@ import { StateMessage } from "../ui/State";
 import { GLOBAL, MemoryEditor, scopeName, type WorkspaceName } from "./MemoryEditor";
 import { KindGlyph } from "./KindGlyph";
 import { layoutForce } from "./layout";
+import { foldNodeChanges, type NodeBox } from "./nodeBoxes";
 import { useMemories } from "./useMemories";
 
 type NodeData = { memory: Memory; scope: string; dimmed: boolean; expired: boolean };
@@ -189,21 +190,11 @@ export function MemoryGraph({
     [visible, visibleLinks],
   );
 
-  // Where the reader dragged a node to: it stays there while the rest of the graph reloads.
-  const [moved, setMoved] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map());
+  // Where the reader dragged each node to, and how big the browser measured it: both survive the
+  // rebuild of the node objects, so a drag moves one node and never hides the others.
+  const [boxes, setBoxes] = useState<ReadonlyMap<string, NodeBox>>(new Map());
   const onNodesChange = useCallback((changes: NodeChange<MemoryNode>[]) => {
-    setMoved((current) => {
-      let next = current;
-      for (const change of changes) {
-        if (change.type === "position" && change.position) {
-          if (next === current) {
-            next = new Map(current);
-          }
-          (next as Map<string, { x: number; y: number }>).set(change.id, change.position);
-        }
-      }
-      return next;
-    });
+    setBoxes((current) => foldNodeChanges(current, changes));
   }, []);
 
   const searching = query.trim() !== "";
@@ -217,7 +208,8 @@ export function MemoryGraph({
       visible.map((memory) => ({
         id: memory.id,
         type: "memory",
-        position: moved.get(memory.id) ?? placed.get(memory.id) ?? { x: 0, y: 0 },
+        position: boxes.get(memory.id)?.position ?? placed.get(memory.id) ?? { x: 0, y: 0 },
+        measured: boxes.get(memory.id)?.measured,
         selected: memory.id === selectedId,
         data: {
           memory,
@@ -226,7 +218,7 @@ export function MemoryGraph({
           expired: isExpired(memory),
         },
       })),
-    [visible, placed, moved, selectedId, workspaces, searching, matching],
+    [visible, placed, boxes, selectedId, workspaces, searching, matching],
   );
   const edges = useMemo<MemoryEdge[]>(() => {
     const pair = (link: MemoryLink) => [link.fromId, link.toId].sort().join("|");

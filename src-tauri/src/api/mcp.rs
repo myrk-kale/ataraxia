@@ -9,8 +9,11 @@ use serde_json::{Map, Value, json};
 use super::{ApiError, ApiResult, ApiService};
 use crate::app::code_graph::GraphQuery;
 use crate::app::memory::{self, Detail, Neighbor, NewMemory, Patch, Query, Viewer};
+use crate::app::memory_context;
 use crate::domain::ids::WorkspaceId;
-use crate::domain::{InsightEvent, Memory, MemoryKind, MemorySource, Relation};
+use crate::domain::{
+    ContextDoc, ContextKind, InsightEvent, Memory, MemoryAuthor, MemoryKind, MemorySource, Relation,
+};
 
 const SUPPORTED: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -86,6 +89,14 @@ fn sources() -> Value {
         "type": "string",
         "enum": ["user", "observed", "inferred"],
         "description": "user: the developer said it in so many words. observed: you saw or verified it. inferred: you concluded it."
+    })
+}
+
+fn context_kinds() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["journal", "user"],
+        "description": "journal: this workspace's, kept per workspace. user: the developer's, shared by every workspace."
     })
 }
 
@@ -176,6 +187,24 @@ fn tools() -> Vec<Value> {
             "Remove one link between two memories.",
             json!({ "from": id("The source memory's id."), "to": id("The target memory's id."), "relation": relations() }),
             &["from", "to", "relation"],
+            false,
+        ),
+        tool(
+            "memory_context_get",
+            "Read one of the two contextual documents: `journal` (your trajectory in this workspace, with references to the memories, chats and resources worth picking up again) or `user` (who the developer is and how to work with them). They are already in your context; read one again to get its current `version` before you replace it.",
+            json!({ "kind": context_kinds() }),
+            &["kind"],
+            true,
+        ),
+        tool(
+            "memory_context_put",
+            "Replace a contextual document in full. Summarize what is there and add to it, within `max_tokens`: merge what repeats, drop what is stale, keep a reference (a memory id, a chat title) instead of copying its contents. `base_version` is the version you read; if the document changed since, nothing is written and you get the current text to merge. Never put a secret in one.",
+            json!({
+                "kind": context_kinds(),
+                "body": { "type": "string", "description": "The whole new document." },
+                "base_version": { "type": "integer", "minimum": 0, "description": "The version you read (0 when the document is empty)." }
+            }),
+            &["kind", "body", "base_version"],
             false,
         ),
         tool(
@@ -752,6 +781,53 @@ impl ApiService {
         let store = self.db.as_ref();
         let viewer = self.memory_viewer();
         match name {
+            "memory_context_get" => {
+                let kind = context_kind_arg(args)?;
+                if !memory_context::enabled(store, kind) {
+                    return Err(bad(format!(
+                        "the {} document is switched off in Ataraxia's Settings",
+                        kind.as_str()
+                    )));
+                }
+                let doc = memory_context::read(store, kind, viewer.workspace)?;
+                Ok(context_shown(&doc))
+            }
+            "memory_context_put" => {
+                let kind = context_kind_arg(args)?;
+                if !memory_context::enabled(store, kind) {
+                    return Err(bad(format!(
+                        "the {} document is switched off in Ataraxia's Settings",
+                        kind.as_str()
+                    )));
+                }
+                let body = args
+                    .get("body")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| bad("`body` is required"))?;
+                let base = args
+                    .get("base_version")
+                    .and_then(Value::as_i64)
+                    .filter(|version| *version >= 0)
+                    .ok_or_else(|| bad("`base_version` is required: the version you read"))?;
+                match memory_context::write(
+                    store,
+                    kind,
+                    viewer.workspace,
+                    base,
+                    body,
+                    MemoryAuthor::Agent,
+                ) {
+                    Ok(doc) => Ok(context_shown(&doc)),
+                    Err(memory_context::Refusal::Stale(current)) => Err(bad(format!(
+                        "not written: the {} document is at version {}, not {base}. Merge your change into this text and write again with base_version {}:\n{}",
+                        kind.as_str(),
+                        current.version,
+                        current.version,
+                        current.body
+                    ))),
+                    Err(memory_context::Refusal::Invalid(message)) => Err(bad(message)),
+                }
+            }
             "memory_search" => {
                 let query = Query {
                     text: text(args, "query").unwrap_or("").to_string(),
@@ -923,6 +999,21 @@ impl ApiService {
             },
         })
     }
+}
+
+fn context_kind_arg(args: &Value) -> ApiResult<ContextKind> {
+    ContextKind::parse(text(args, "kind").unwrap_or(""))
+        .ok_or_else(|| bad("`kind` must be journal or user"))
+}
+
+fn context_shown(doc: &ContextDoc) -> Value {
+    json!({
+        "kind": doc.kind.as_str(),
+        "version": doc.version,
+        "body": doc.body,
+        "tokens": doc.tokens(),
+        "max_tokens": doc.kind.max_tokens(),
+    })
 }
 
 /// The links of one memory inside an already loaded graph.

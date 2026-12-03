@@ -2,11 +2,11 @@ import { Player } from "@remotion/player";
 import type { ComponentType } from "react";
 import { SCENE } from "./kit";
 import { BrowserScene, MemoryScene, YoursScene } from "./more";
-import { FilesScene, MantaScene, MultitaskScene, PreviewScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
+import { ContextScene, FilesScene, MantaScene, MonitorsScene, MultitaskScene, PreviewScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
 import { BtwScene, DecisionsScene, FlowScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -26,6 +26,8 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   rules: { component: RulesScene, seconds: 7, still: 190 },
   files: { component: FilesScene, seconds: 7, still: 175 },
   preview: { component: PreviewScene, seconds: 6, still: 150 },
+  context: { component: ContextScene, seconds: 7, still: 170 },
+  monitors: { component: MonitorsScene, seconds: 7, still: 170 },
 };
 
 /**

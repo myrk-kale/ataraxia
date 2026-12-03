@@ -73,6 +73,12 @@ struct Live {
     /// Ataraxia-selected AGENTS.md instructions and portable skill catalog.
     agent_config_preamble: String,
     config_introduced: bool,
+    /// The version of each contextual memory document (journal, user) this process has been given,
+    /// so a message carries only the ones that changed since.
+    context_seen: crate::app::memory_context::Seen,
+    /// What the agent has to be told with its next message: the commands that were refused while
+    /// it ran, and why (a refusal reaches the agent as a bare "denied" in most harnesses).
+    notices: Vec<String>,
     /// The local API token this process runs with, revoked when the process is retired.
     api_token: Option<String>,
     /// The launch profile this process was started with (`None`: the default way). When the
@@ -691,6 +697,33 @@ impl Inner {
                     });
                     return;
                 }
+                // A command that waits in the terminal (a watcher, a polling loop) is refused for
+                // every harness alike: waiting goes through a monitor, which always wakes the chat.
+                if let Some(watcher) = detail
+                    .strip_prefix("Allow running: ")
+                    .and_then(crate::domain::watchers::watcher_in)
+                {
+                    let reason = crate::domain::watchers::refusal(watcher);
+                    let backend = Arc::clone(&live.backend);
+                    std::thread::spawn(move || {
+                        let _ = backend.resolve_permission(&PermissionDecision {
+                            request_id,
+                            allow: false,
+                            remember: false,
+                            answers: Default::default(),
+                        });
+                    });
+                    append_text(&mut live.transcript, ChatRole::System, turn_id, &reason);
+                    self.sink.emit_agent(AgentEvent::Delta {
+                        session_id,
+                        turn_id,
+                        role: ChatRole::System,
+                        text: reason.clone(),
+                        images: Vec::new(),
+                    });
+                    live.notices.push(reason);
+                    return;
+                }
                 let pending = PendingPermission {
                     request_id,
                     turn_id,
@@ -721,6 +754,7 @@ impl Inner {
                     // again, so the agent keeps using what it was given.
                     live.introduced = false;
                     live.config_introduced = false;
+                    live.context_seen.clear();
                     let text = "Conversation compacted.";
                     append_text(&mut live.transcript, ChatRole::System, turn_id, text);
                     self.sink.emit_agent(AgentEvent::Delta {
@@ -1120,7 +1154,14 @@ impl AgentHost {
         self.follow_profile(session_id)?;
         self.ensure_running(session_id)?;
         let guide_index = self.inner.guide.lock().clone();
-        let (backend, guide_intro, config_intro, config_preamble, is_chat) = {
+        let workspace = self
+            .inner
+            .store
+            .get_session(*session_id)
+            .ok()
+            .flatten()
+            .and_then(|session| session.workspace_id);
+        let (backend, guide_intro, config_intro, config_preamble, is_chat, context, notices) = {
             let mut sessions = self.inner.sessions.lock();
             let live = sessions
                 .get_mut(session_id)
@@ -1141,6 +1182,24 @@ impl AgentHost {
             if config_intro {
                 live.config_introduced = true;
             }
+            // The contextual memory (journal, user) that changed since this process last had it. A
+            // helper session is not given it, and a command goes out as it is.
+            let notices = if live.chat && !is_command {
+                std::mem::take(&mut live.notices)
+            } else {
+                Vec::new()
+            };
+            let context = if live.chat && !is_command {
+                let before = live.context_seen.clone();
+                crate::app::memory_context::update_for(
+                    self.inner.store.as_ref(),
+                    workspace,
+                    &mut live.context_seen,
+                )
+                .map(|text| (text, before))
+            } else {
+                None
+            };
             live.active_turn = Some(turn_id);
             live.status = SessionStatus::Working;
             append_user_message(&mut live.transcript, turn_id, text, attachments_of(&images));
@@ -1160,6 +1219,8 @@ impl AgentHost {
                 config_intro,
                 live.agent_config_preamble.clone(),
                 live.chat,
+                context,
+                notices,
             )
         };
 
@@ -1183,6 +1244,14 @@ impl AgentHost {
         }
         if config_intro && !config_preamble.is_empty() {
             sent.push_str(&config_preamble);
+            sent.push_str("\n\n");
+        }
+        if let Some((context, _)) = &context {
+            sent.push_str(context);
+        }
+        for notice in &notices {
+            sent.push_str("[Ataraxia] ");
+            sent.push_str(notice);
             sent.push_str("\n\n");
         }
         if let Some(path) = &handoff {
@@ -1236,7 +1305,7 @@ impl AgentHost {
             if let Some(path) = handoff {
                 self.inner.handoffs.lock().insert(*session_id, path);
             }
-            if guide_intro || config_intro {
+            if guide_intro || config_intro || context.is_some() || !notices.is_empty() {
                 if let Some(live) = self.inner.sessions.lock().get_mut(session_id) {
                     if guide_intro {
                         live.introduced = false;
@@ -1244,6 +1313,11 @@ impl AgentHost {
                     if config_intro {
                         live.config_introduced = false;
                     }
+                    // The agent never got it: the next message gives it again.
+                    if let Some((_, before)) = context {
+                        live.context_seen = before;
+                    }
+                    live.notices = notices;
                 }
             }
             self.inner.handle(
@@ -1972,6 +2046,8 @@ impl AgentRuntime for AgentHost {
                 introduced: resumed,
                 agent_config_preamble,
                 config_introduced: false,
+                context_seen: Default::default(),
+                notices: Vec::new(),
                 api_token,
                 profile,
                 current,
@@ -4156,6 +4232,134 @@ mod tests {
         h.host.forget_session(&h.session.id);
         assert!(!folder.exists());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn contextual_memory_reaches_a_running_chat_when_it_changes_and_only_then() {
+        use crate::app::memory_context::{Refusal, write};
+        use crate::domain::{ContextKind, MemoryAuthor};
+        let mut h = harness();
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        h.host
+            .backends
+            .insert(ProviderKind::Fake, Arc::new(Recorder(Arc::clone(&prompts))));
+        h.host.shutdown_all();
+        h.host.start_session(&h.session).expect("restart");
+        let turns = std::cell::Cell::new(0usize);
+        let ask = |text: &str, h: &Harness| {
+            turns.set(turns.get() + 1);
+            let n = turns.get();
+            h.host.prompt(&h.session.id, text).expect("prompt");
+            h.sink.wait_for("permission", |events| {
+                events
+                    .iter()
+                    .filter(|event| matches!(event, AgentEvent::Permission { .. }))
+                    .count()
+                    >= n
+            });
+            h.host.cancel(&h.session.id, None).expect("cancel");
+            h.sink.wait_for("turn done", |events| {
+                events
+                    .iter()
+                    .filter(|event| matches!(event, AgentEvent::TurnDone { .. }))
+                    .count()
+                    >= n
+            });
+        };
+        let store = h.store.as_ref();
+        write(
+            store,
+            ContextKind::User,
+            None,
+            0,
+            "prefers Portuguese",
+            MemoryAuthor::Agent,
+        )
+        .map_err(|refusal: Refusal| format!("{refusal:?}"))
+        .expect("write");
+
+        ask("first", &h);
+        write(
+            store,
+            ContextKind::User,
+            None,
+            1,
+            "prefers Portuguese and short answers",
+            MemoryAuthor::Developer,
+        )
+        .map_err(|refusal: Refusal| format!("{refusal:?}"))
+        .expect("rewrite");
+        ask("second", &h);
+        ask("third", &h);
+
+        let sent = prompts.lock().clone();
+        assert!(sent[0].contains("prefers Portuguese"), "{}", sent[0]);
+        assert!(sent[0].ends_with("first"), "the message itself comes last");
+        assert!(
+            sent[1].contains("short answers") && sent[1].ends_with("second"),
+            "a change comes with the next message: {}",
+            sent[1]
+        );
+        assert_eq!(sent[2], "third", "an unchanged document is not repeated");
+        // What the developer sees is what they typed.
+        let shown = h.host.snapshot(&h.session.id).expect("snapshot");
+        assert!(shown.items.iter().all(|item| match item {
+            ChatItem::Message(m) => !m.text.contains("contextual memory"),
+            _ => true,
+        }));
+    }
+
+    #[test]
+    fn a_command_that_waits_in_the_terminal_is_refused_for_every_harness_and_the_agent_is_told_why()
+    {
+        let mut h = harness();
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        h.host
+            .backends
+            .insert(ProviderKind::Fake, Arc::new(Recorder(Arc::clone(&prompts))));
+        h.host.shutdown_all();
+        h.host.start_session(&h.session).expect("restart");
+        let turn = TurnId::new();
+        {
+            let mut sessions = h.host.inner.sessions.lock();
+            let live = sessions.get_mut(&h.session.id).unwrap();
+            live.active_turn = Some(turn);
+        }
+        for (detail, refused) in [
+            ("Allow running: gh run watch 123 --exit-status", true),
+            ("Allow running: while true; do sleep 30; done", true),
+            ("Allow running: gh run view 123", false),
+            ("Allow running: tail -f x.log # ataraxia:allow-watch", false),
+        ] {
+            h.host.inner.handle_event(
+                h.session.id,
+                BackendEvent::Permission {
+                    turn_id: turn,
+                    request_id: PermissionRequestId::new(),
+                    tool_name: "Bash".into(),
+                    detail: detail.into(),
+                    allow_always: None,
+                    questions: Vec::new(),
+                },
+            );
+            let sessions = h.host.inner.sessions.lock();
+            let live = sessions.get(&h.session.id).unwrap();
+            assert_eq!(live.pending.is_none(), refused, "{detail}");
+        }
+        // The developer sees why, and the agent is told with its next message.
+        let shown = h.host.snapshot(&h.session.id).expect("snapshot");
+        assert!(
+            shown.items.iter().any(|item| matches!(item,
+            ChatItem::Message(m) if m.role == ChatRole::System && m.text.contains("/v1/monitors")))
+        );
+        {
+            let mut sessions = h.host.inner.sessions.lock();
+            sessions.get_mut(&h.session.id).unwrap().active_turn = None;
+        }
+        h.host.prompt(&h.session.id, "go on").expect("prompt");
+        let sent = prompts.lock().clone();
+        assert!(sent[0].contains("[Ataraxia] Refused:"), "{}", sent[0]);
+        assert!(sent[0].ends_with("go on"));
     }
 
     #[test]
