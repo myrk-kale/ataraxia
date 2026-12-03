@@ -30,24 +30,66 @@ fn show(app: &AppHandle) -> Result<()> {
     if app.get_webview_window(PET_WINDOW).is_some() {
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, PET_WINDOW, WebviewUrl::App("index.html?pet".into()))
-        .title("Ataraxia companion")
-        .inner_size(START_SIZE, START_SIZE)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .minimizable(false)
-        .maximizable(false)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .visible(false)
-        .accept_first_mouse(true)
-        .build()
-        .map(|_| ())
-        .map_err(io)
+    let window =
+        WebviewWindowBuilder::new(app, PET_WINDOW, WebviewUrl::App("index.html?pet".into()))
+            .title("Ataraxia companion")
+            .inner_size(START_SIZE, START_SIZE)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .minimizable(false)
+            .maximizable(false)
+            .always_on_top(true)
+            .visible_on_all_workspaces(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(false)
+            .accept_first_mouse(true)
+            .build()
+            .map_err(io)?;
+    #[cfg(target_os = "macos")]
+    detach_from_app(&window);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window;
+    Ok(())
+}
+
+/// Makes the window stand on its own on macOS, apart from the app's other windows:
+///
+/// - it floats above the windows of every other program, full-screen ones included, and on every
+///   desktop (tao only asks for the floating level and "all workspaces", which a full-screen
+///   program's own space ignores);
+/// - hiding the app (Cmd+H) or switching away from it does not take it off the screen;
+/// - it is out of the Window menu and the window cycle, so it is never picked as "the window"
+///   when someone minimizes or cycles through the app's windows.
+#[cfg(target_os = "macos")]
+fn detach_from_app(window: &tauri::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+
+    /// `NSStatusWindowLevel`: above the floating level, as the system's own overlays are.
+    const STATUS_LEVEL: isize = 25;
+
+    let Ok(pointer) = window.ns_window() else {
+        return;
+    };
+    let address = pointer as usize;
+    let _ = window.run_on_main_thread(move || {
+        // SAFETY: the pointer is this window's `NSWindow`, which lives until the window is
+        // destroyed; the closure runs on the main thread, as AppKit asks, before that can happen
+        // (the window is only destroyed by `hide`, which also goes through the main thread).
+        let ns_window = unsafe { &*(address as *const NSWindow) };
+        ns_window.setLevel(STATUS_LEVEL);
+        ns_window.setHidesOnDeactivate(false);
+        ns_window.setCanHide(false);
+        ns_window.setExcludedFromWindowsMenu(true);
+        ns_window.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Stationary
+                | NSWindowCollectionBehavior::IgnoresCycle,
+        );
+    });
 }
 
 /// Closes the companion's window, when there is one.
@@ -75,5 +117,33 @@ pub fn close_when_alone(app: &AppHandle, closing: &str) {
         .any(|label| label != closing);
     if !others {
         hide(app);
+    }
+}
+
+/// Whether any window of the app is on screen: not hidden, not minimized. The companion does not
+/// count, though macOS does count it.
+pub fn app_on_screen(app: &AppHandle) -> bool {
+    super::windows::labels(app).iter().any(|label| {
+        app.get_window(label).is_some_and(|window| {
+            window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+        })
+    })
+}
+
+/// The app was opened again (the Dock icon, the app switcher, the Applications folder). macOS only
+/// brings a minimized window back when the app has no visible window, and the companion is one, so
+/// that is done here: the first window comes back when nothing else of the app is on screen.
+#[cfg(target_os = "macos")]
+pub fn reopened(app: &AppHandle) {
+    if app_on_screen(app) {
+        return;
+    }
+    let Some(label) = super::windows::labels(app).into_iter().next() else {
+        return;
+    };
+    if let Some(window) = app.get_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }

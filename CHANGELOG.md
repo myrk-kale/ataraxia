@@ -6,6 +6,17 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- macOS: ⌘Q and the app menu's Quit now ask for confirmation before closing the app, as Chrome does.
+
+### Fixed
+
+- Companion (macOS): it now stays on screen over other programs, full-screen ones included, and no longer
+  disappears when the app is hidden or loses focus. It also stopped getting in the way of the app's own
+  windows: because macOS counted it as a visible window, the Dock icon did not bring back a minimized
+  window; now it does.
+
 ## [0.36.0] - 2026-12-03
 
 ### Added
