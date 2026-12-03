@@ -60,6 +60,7 @@ pub fn run() {
             tauri_api::workspace_delete_session,
             tauri_api::windows::window_open,
             tauri_api::windows::window_label,
+            tauri_api::pet::pet_window,
             tauri_api::terminal_ensure,
             tauri_api::terminal_write,
             tauri_api::terminal_resize,

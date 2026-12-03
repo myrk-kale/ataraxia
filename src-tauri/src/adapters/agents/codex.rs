@@ -437,7 +437,6 @@ struct QueuedPermission {
 
 struct ToolMeta {
     id: ToolCallId,
-    name: String,
     input: String,
 }
 
@@ -1123,7 +1122,6 @@ impl CodexShared {
             item_id.to_string(),
             ToolMeta {
                 id,
-                name: name.to_string(),
                 input: input.clone(),
             },
         );

@@ -8,6 +8,7 @@ mod insights;
 mod lsp;
 mod memory;
 pub mod menu;
+pub mod pet;
 mod resources;
 mod rules;
 mod speech;
