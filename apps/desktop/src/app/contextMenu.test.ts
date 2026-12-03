@@ -181,4 +181,56 @@ describe("the right-click menu", () => {
       expect(names(menuFor(document.getElementById("t"), tools()))).toEqual([]);
     });
   });
+
+  describe("the chat's own entries", () => {
+    function inChat(run = vi.fn<NonNullable<MenuTools["run"]>>()) {
+      place("<div data-space='chat'><p id='t'>hello</p></div>");
+      const entries = menuFor(document.getElementById("t"), { ...tools(), run }) as MenuEntry[];
+      return { entries, run };
+    }
+
+    const actions = (entries: MenuEntry[]): Extract<MenuEntry, { type: "action" }>[] =>
+      entries.flatMap((entry) =>
+        entry.type === "action" ? [entry] : entry.type === "submenu" ? actions(entry.items) : [],
+      );
+
+    it("offers what the app can do, each with the chord the keyboard has for it", () => {
+      const { entries } = inChat();
+      expect(names(entries)).toEqual([
+        "Ask BTW…",
+        "Ask BTW, Private…",
+        "Search…",
+        "Go to Branch…",
+        "-",
+        "Panels",
+        "-",
+        "New Window",
+        "Previous Workspace",
+        "Keyboard Shortcuts",
+      ]);
+      const chords = Object.fromEntries(actions(entries).map((entry) => [entry.text, entry.accelerator]));
+      expect(chords["Ask BTW…"]).toBe("CmdOrCtrl+K");
+      expect(chords["Ask BTW, Private…"]).toBe("CmdOrCtrl+Shift+K");
+      expect(chords["Terminal"]).toBe("Ctrl+`");
+      expect(chords["New Window"]).toBe("CmdOrCtrl+Shift+N");
+    });
+
+    it("asks the app for the same action the chord would", () => {
+      const { entries, run } = inChat();
+      for (const entry of actions(entries)) {
+        void entry.run();
+      }
+      expect(run).toHaveBeenCalledWith({ type: "btw", private: true });
+      expect(run).toHaveBeenCalledWith({ type: "terminal" });
+      expect(run).toHaveBeenCalledWith({ type: "legend" });
+    });
+
+    it("keeps the chord on the folder entry", () => {
+      place("<div data-space='chat'><p id='t'>hello</p></div>");
+      const reveal = { label: "Reveal in Finder", project: vi.fn<() => void>(), path: vi.fn<(r: string) => void>() };
+      const entries = menuFor(document.getElementById("t"), { ...tools(), reveal }) as MenuEntry[];
+      const folder = actions(entries).find((entry) => entry.text === "Reveal in Finder: project folder");
+      expect(folder?.accelerator).toBe("CmdOrCtrl+Shift+O");
+    });
+  });
 });

@@ -206,6 +206,13 @@
   --text-body: var(--cg-chat-size, 14.5px);
   --text-ui: calc(13px * var(--cg-ui-scale, 1));
   --text-small: calc(12px * var(--cg-ui-scale, 1));
+  /*
+   * The same steps inside the chat's markdown (tables, code blocks, headings, diagrams): they follow
+   * the chat font size instead of the interface's, and equal the steps above at the defaults.
+   */
+  --text-chat-small: calc(var(--cg-chat-size, 14.5px) * 0.83);
+  --text-chat-heading: calc(var(--cg-chat-size, 14.5px) * 1.1);
+  --text-chat-title: calc(var(--cg-chat-size, 14.5px) * 1.38);
 
   /*
    * Three radii, each tied to a role: sm for rows, chips and icon buttons; md for buttons, inputs
@@ -503,6 +510,35 @@ select:focus-visible {
 }
 @media (prefers-reduced-motion: reduce) {
   .workbench-drawer {
+    animation: none;
+  }
+}
+
+/* The companion's own window shows nothing but the companion: the desktop is seen through the rest. */
+html.pet-window,
+html.pet-window body,
+html.pet-window #root {
+  background: transparent;
+}
+
+.pet-bubble {
+  animation: pet-bubble-in 0.32s cubic-bezier(0.2, 1.35, 0.4, 1) both;
+  transform-origin: 50% 100%;
+}
+
+@keyframes pet-bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-bubble {
     animation: none;
   }
 }
