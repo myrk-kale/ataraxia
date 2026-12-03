@@ -6,6 +6,22 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- What's new: after an update, whoever has been through the welcome tour gets a dialog like the tour's, with
+  an animation made with Remotion for each thing added since: the manta companion, two chats in two windows
+  and forks, multitask and the Workbench, scheduled work, IF/THEN rules and the usage limit guard, file
+  attachments (PDF, Word, Excel, PowerPoint) and the browser preview. Every page is independent and is marked
+  as seen when it comes on screen, so only the pages not yet seen are shown, and a later release adds only its
+  own. Finishing the welcome tour counts every page as seen. Keyboard shortcuts > What's new shows them all again.
+
+### Changed
+
+- The companion is a manta in a glass pool, with a colour, a finish (glass or satin) and wing markings to pick.
+  It knocks on the glass when an agent waits for you.
+- The welcome tour describes the app as it is now: new slides for multitask and automation, and updated ones
+  for chat (files, forks, windows), the browser and the companion.
+
 ## [0.35.0] - 2026-12-02
 
 ### Changed

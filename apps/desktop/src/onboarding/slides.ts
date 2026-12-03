@@ -40,10 +40,25 @@ export const SLIDES: readonly Slide[] = [
     problem: "Every agent has its own window, its own habits and its own account.",
     points: [
       "Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) and Antigravity in the same place",
-      "Keep typing while it works: messages queue, and you can pause the queue",
-      "Choose the account per chat, right next to the model",
+      "Keep typing while it works: messages queue, and you can reorder or pause them",
+      "Attach images, PDF, Word, Excel and PowerPoint files, and pick the account right next to the model",
+      "Fork from any reply, or open a chat in a window of its own to follow two agents",
     ],
     visual: { scene: "chat" },
+  },
+  {
+    id: "multitask",
+    eyebrow: "Multitask",
+    title: "Many agents, one request",
+    problem: "A big change, done one step after another by one agent, takes all afternoon.",
+    points: [
+      "Pick Multitask beside the message field: the chat becomes a manager that splits the work",
+      "Each worker gets its own chat and worktree, and they tell each other what they decided",
+      "The Workbench shows them as drops of liquid, with messages crossing between them",
+      "The manager merges, runs the checks and reports to you",
+    ],
+    keys: [{ keys: ["Ctrl/⌘", "Shift", "E"], label: "Workbench" }],
+    visual: { scene: "multitask" },
   },
   {
     id: "review",
@@ -91,7 +106,7 @@ export const SLIDES: readonly Slide[] = [
     title: "A browser your agent can use",
     problem: "Agents guess at web pages they cannot see.",
     points: [
-      "Tabs, a console and a network panel, kept across pages",
+      "Tabs, a console, a network panel and history, with a live preview that floats over the chat",
       "The agent clicks with a visible mouse; you watch, or take over",
       "It reads the page's own HTTP calls, so a job becomes a script instead of a thousand clicks",
       "Its tabs keep their own cookies: yours are shared only when you say so",
@@ -116,11 +131,23 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "memory" },
   },
   {
+    id: "automate",
+    eyebrow: "Automation",
+    title: "Let it run while you are away",
+    problem: "Some work repeats, and some limits run out at the worst moment.",
+    points: [
+      "Scheduled work: automations that start a fresh chat, and bots that keep their objective between checks",
+      "Rules: IF the limit, the context or the queue reaches a point, THEN send a message, run a skill or a command",
+      "The usage limit guard stops every chat at a level you pick and writes a handoff for each",
+    ],
+    visual: { scene: "rules" },
+  },
+  {
     id: "yours",
     eyebrow: "Make it yours",
     title: "Quick to move, easy on the eyes",
     problem: "A tool you live in should fit the way you work.",
-    points: ["Themes, light and dark, fonts and sounds", "An optional liquid companion to put anywhere on your screen: it only speaks up when an agent is waiting for you", "Dictate a message instead of typing it", "Search every chat, decision and file in one place"],
+    points: ["Themes, light and dark, fonts and sounds", "An optional manta that floats above your screen and knocks on the glass only when an agent is waiting for you", "Dictate a message instead of typing it", "Search every chat, decision and file in one place"],
     keys: [
       { keys: ["Shift", "↑/↓"], label: "Next space" },
       { keys: ["Ctrl/⌘", "B"], label: "Search" },

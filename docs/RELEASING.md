@@ -35,6 +35,10 @@ another project); its binary is still `ataraxia`.
 
 ## Cutting a release
 
+0. Update the welcome tour and What's new for what the release adds: a page for each visible feature at the
+   top of `apps/desktop/src/whatsnew/pages.ts` (a new id, its own animation in
+   `apps/desktop/src/onboarding/scenes/`; never edit or reuse the id of an earlier page) and the same things
+   in `apps/desktop/src/onboarding/slides.ts`, for whoever arrives later.
 1. Put the new version in `src-tauri/Cargo.toml` and in `src-tauri/tauri.conf.json` (the workflow refuses
    to run if they differ), and run `cargo check` so `src-tauri/Cargo.lock` follows.
 2. In `CHANGELOG.md`, move what is under `[Unreleased]` to a new `## [X.Y.Z] - date` section. Its text
