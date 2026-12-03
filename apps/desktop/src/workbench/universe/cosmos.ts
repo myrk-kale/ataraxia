@@ -38,6 +38,10 @@ type Agent = {
   pulse: number;
   working: boolean;
   unread: number;
+  /** Where the user left it, as a share of the width and the height, so a resize keeps it in place. */
+  pin: { fx: number; fy: number } | null;
+  /** The pointer has it: it follows closely and does not drift. */
+  held: boolean;
 };
 
 type Drop = {
@@ -86,6 +90,8 @@ export class Cosmos {
   reduced = false;
   onSpeak: (speech: Speech) => void = () => undefined;
   onRead: (reading: Reading) => void = () => undefined;
+  /** Called when an agent is first moved by hand, or the last one is put back. */
+  onLayout: (moved: boolean) => void = () => undefined;
 
   private agents = new Map<string, Agent>();
   private drops = new Map<string, Drop>();
@@ -104,10 +110,14 @@ export class Cosmos {
   /** Reads the run: who is on it, what they said, and how far each has read. */
   sync(members: readonly MemberView[], entries: readonly EntryView[], calm = false) {
     const alive = new Set(members.map((member) => member.sessionId));
+    const wasMoved = this.moved;
     for (const id of [...this.agents.keys()]) {
       if (!alive.has(id)) {
         this.agents.delete(id);
       }
+    }
+    if (wasMoved && !this.moved) {
+      this.onLayout(false);
     }
     this.order = members.map((member) => member.sessionId);
     members.forEach((member, index) => {
@@ -127,6 +137,8 @@ export class Cosmos {
           pulse: 0,
           working: false,
           unread: 0,
+          pin: null,
+          held: false,
         };
         this.agents.set(member.sessionId, agent);
       }
@@ -229,6 +241,14 @@ export class Cosmos {
         continue;
       }
       agent.r = (agent.role === "manager" ? 46 : 36) * scale;
+      if (agent.pin) {
+        agent.tx = agent.pin.fx * width;
+        agent.ty = agent.pin.fy * height;
+        if (agent.role !== "manager") {
+          slot += 1;
+        }
+        continue;
+      }
       if (agent.role === "manager") {
         agent.tx = width / 2;
         agent.ty = height / 2;
@@ -247,6 +267,58 @@ export class Cosmos {
     }
   }
 
+  /** Whether any agent was moved by hand. */
+  get moved(): boolean {
+    return [...this.agents.values()].some((agent) => agent.pin !== null);
+  }
+
+  /** The pointer takes hold of an agent. */
+  grab(id: string) {
+    const agent = this.agents.get(id);
+    if (agent) {
+      agent.held = true;
+    }
+  }
+
+  /** Where the pointer wants the agent's centre; it stays inside the board and stays there when let go. */
+  drag(id: string, x: number, y: number) {
+    const agent = this.agents.get(id);
+    if (!agent) {
+      return;
+    }
+    const wasMoved = this.moved;
+    const px = Math.min(Math.max(x, agent.r), Math.max(agent.r, this.width - agent.r));
+    const py = Math.min(Math.max(y, agent.r), Math.max(agent.r, this.height - agent.r));
+    agent.pin = { fx: px / this.width, fy: py / this.height };
+    agent.tx = px;
+    agent.ty = py;
+    if (this.reduced) {
+      agent.x = px;
+      agent.y = py;
+    }
+    if (!wasMoved) {
+      this.onLayout(true);
+    }
+  }
+
+  /** The pointer lets go; the agent stays where it was left. */
+  release(id: string) {
+    const agent = this.agents.get(id);
+    if (agent) {
+      agent.held = false;
+    }
+  }
+
+  /** Puts every agent back in its place around the manager. */
+  reset() {
+    for (const agent of this.agents.values()) {
+      agent.pin = null;
+      agent.held = false;
+    }
+    this.place();
+    this.onLayout(false);
+  }
+
   /** Where an agent is, for the labels. */
   position(id: string): { x: number; y: number; r: number } | null {
     const agent = this.agents.get(id);
@@ -256,9 +328,9 @@ export class Cosmos {
   step(dt: number) {
     const span = Math.min(dt, 0.05);
     this.time += span;
-    const follow = 1 - Math.exp(-span * 2.6);
     for (const agent of this.agents.values()) {
-      const drift = this.reduced ? 0 : 7;
+      const follow = 1 - Math.exp(-span * (agent.held ? 28 : 2.6));
+      const drift = this.reduced || agent.held ? 0 : 7;
       const gx = agent.tx + Math.sin(this.time * 0.31 + agent.phase) * drift;
       const gy = agent.ty + Math.cos(this.time * 0.27 + agent.phase * 1.3) * drift;
       agent.x += (gx - agent.x) * follow;

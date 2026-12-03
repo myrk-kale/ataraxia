@@ -16,7 +16,7 @@ function CopyableTable({ children }: { children: ReactNode }) {
   return (
     <div className="group/copy relative my-2">
       <div className="overflow-x-auto">
-        <table ref={table} className="w-full border-collapse text-left text-small">
+        <table ref={table} className="w-full border-collapse text-left text-chat-small">
           {children}
         </table>
       </div>
@@ -43,7 +43,7 @@ function CodeBlock({ children }: { children: ReactNode }) {
   }
   return (
     <div className="group/copy relative my-2">
-      <pre className="overflow-x-auto rounded-cg-md bg-cg-tint p-4.5 font-mono text-small leading-[1.95] [&>code]:bg-transparent [&>code]:p-0">
+      <pre className="overflow-x-auto rounded-cg-md bg-cg-tint p-4.5 font-mono text-chat-small leading-[1.95] [&>code]:bg-transparent [&>code]:p-0">
         {children}
       </pre>
       <CopyButton read={() => ({ text })} what="code" />
@@ -116,8 +116,8 @@ const components: Components = {
   ul: ({ children }) => <ul className="my-2 list-disc pl-6">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal pl-6">{children}</ol>,
   li: ({ children }) => <li className="my-0.5">{children}</li>,
-  h1: ({ children }) => <h1 className="mt-5 mb-2 text-title font-semibold tracking-[-0.3px]">{children}</h1>,
-  h2: ({ children }) => <h2 className="mt-5 mb-2 text-heading font-semibold tracking-[-0.2px]">{children}</h2>,
+  h1: ({ children }) => <h1 className="mt-5 mb-2 text-chat-title font-semibold tracking-[-0.3px]">{children}</h1>,
+  h2: ({ children }) => <h2 className="mt-5 mb-2 text-chat-heading font-semibold tracking-[-0.2px]">{children}</h2>,
   h3: ({ children }) => <h3 className="mt-4 mb-1 text-body font-semibold">{children}</h3>,
   blockquote: ({ children }) => (
     <blockquote className="my-2 border-l-2 border-cg-line-strong pl-3 text-cg-muted-strong">
