@@ -35,7 +35,7 @@ function prepare(source: string): PreparedSvg {
 }
 
 const TOOL =
-  "flex items-center gap-1 rounded-cg-sm border border-cg-line-strong bg-cg-panel px-2 py-1 text-small text-cg-muted-strong hover:text-cg-ink focus-visible:outline-2 focus-visible:outline-cg-accent";
+  "flex items-center gap-1 rounded-cg-sm border border-cg-line-strong bg-cg-panel px-2 py-1 text-chat-small text-cg-muted-strong hover:text-cg-ink focus-visible:outline-2 focus-visible:outline-cg-accent";
 
 /**
  * A fenced `svg` block, drawn as the picture it describes. It is shown through an `<img>`, which
@@ -55,7 +55,7 @@ export function SvgBlock({ source }: { source: string }) {
     if (!quiet) {
       return (
         <figure aria-label="Drawing in progress" className="my-2" role="status">
-          <div className="grid h-40 place-items-center rounded-cg-md border border-dashed border-cg-line-strong text-small text-cg-muted-strong">
+          <div className="grid h-40 place-items-center rounded-cg-md border border-dashed border-cg-line-strong text-chat-small text-cg-muted-strong">
             Drawing…
           </div>
         </figure>
@@ -73,7 +73,7 @@ export function SvgBlock({ source }: { source: string }) {
           </button>
           <CopyButton inline read={() => ({ text: result.source })} what="SVG" />
         </div>
-        <pre className="overflow-x-auto rounded-cg-md bg-cg-tint p-4.5 pr-36 font-mono text-small leading-[1.95]">
+        <pre className="overflow-x-auto rounded-cg-md bg-cg-tint p-4.5 pr-36 font-mono text-chat-small leading-[1.95]">
           <code>{result.source}</code>
         </pre>
       </figure>

@@ -150,3 +150,50 @@ describe("Cosmos", () => {
     expect(balls(cosmos)).toBe(3);
   });
 });
+
+describe("moving an agent by hand", () => {
+  function settled(world: Cosmos) {
+    world.reduced = true;
+    world.resize(800, 600);
+    world.sync([lead, alice, bob], []);
+    return world;
+  }
+
+  it("leaves it where it was dropped, and the others where they were", () => {
+    const world = settled(new Cosmos());
+    const before = world.position("bob");
+    world.grab("alice");
+    world.drag("alice", 100, 120);
+    world.release("alice");
+    world.step(1);
+    expect(world.position("alice")).toMatchObject({ x: 100, y: 120 });
+    expect(world.position("bob")).toEqual(before);
+    expect(world.moved).toBe(true);
+  });
+
+  it("keeps it inside the board", () => {
+    const world = settled(new Cosmos());
+    world.drag("alice", -50, 9999);
+    const at = world.position("alice");
+    expect(at?.x).toBe(at?.r);
+    expect(at?.y).toBe(600 - (at?.r ?? 0));
+  });
+
+  it("keeps its place, in proportion, when the board is resized", () => {
+    const world = settled(new Cosmos());
+    world.drag("alice", 400, 300);
+    world.resize(1600, 1200);
+    expect(world.position("alice")).toMatchObject({ x: 800, y: 600 });
+  });
+
+  it("tells when the first agent is moved and when the last one is put back", () => {
+    const world = settled(new Cosmos());
+    const seen: boolean[] = [];
+    world.onLayout = (moved) => seen.push(moved);
+    world.drag("alice", 100, 100);
+    world.drag("alice", 120, 110);
+    world.reset();
+    expect(seen).toEqual([true, false]);
+    expect(world.moved).toBe(false);
+  });
+});

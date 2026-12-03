@@ -45,11 +45,11 @@ export function DiagramSource({ source, note }: { source: string; note?: string 
   return (
     <figure aria-label="Mermaid diagram" className="group/copy relative my-2">
       <CopyButton read={() => ({ text: source })} what="diagram source" />
-      <pre className="overflow-x-auto rounded-cg-md bg-cg-tint p-4.5 font-mono text-small leading-[1.95]">
+      <pre className="overflow-x-auto rounded-cg-md bg-cg-tint p-4.5 font-mono text-chat-small leading-[1.95]">
         <code>{source}</code>
       </pre>
       {note ? (
-        <figcaption className="mt-1.5 text-small text-cg-muted-strong" role="note">
+        <figcaption className="mt-1.5 text-chat-small text-cg-muted-strong" role="note">
           {note}
         </figcaption>
       ) : null}
