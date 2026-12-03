@@ -62,10 +62,17 @@ fn show(app: &AppHandle) -> Result<()> {
 ///   program's own space ignores);
 /// - hiding the app (Cmd+H) or switching away from it does not take it off the screen;
 /// - it is out of the Window menu and the window cycle, so it is never picked as "the window"
-///   when someone minimizes or cycles through the app's windows.
+///   when someone minimizes or cycles through the app's windows;
+/// - clicking or dragging it does not bring the app forward, so it never pulls the screen away from
+///   the program in front.
+///
+/// A full-screen program's space only lets in non-activating panels of other apps, not ordinary
+/// windows, whatever their level or collection behaviour. So the window becomes one: its class is
+/// switched to [`panel_class`] and it gets the non-activating style.
 #[cfg(target_os = "macos")]
 fn detach_from_app(window: &tauri::WebviewWindow) {
-    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask};
 
     /// `NSStatusWindowLevel`: above the floating level, as the system's own overlays are.
     const STATUS_LEVEL: isize = 25;
@@ -79,6 +86,17 @@ fn detach_from_app(window: &tauri::WebviewWindow) {
         // destroyed; the closure runs on the main thread, as AppKit asks, before that can happen
         // (the window is only destroyed by `hide`, which also goes through the main thread).
         let ns_window = unsafe { &*(address as *const NSWindow) };
+        let object: &AnyObject = ns_window.as_ref();
+        let panel = panel_class();
+        // Only when the object has room for the panel's instance variables, which it has: NSPanel
+        // adds none to NSWindow, and the panel class repeats tao's single one.
+        if panel.instance_size() <= object.class().instance_size() {
+            // SAFETY: the window was made as tao's subclass of NSWindow; the panel class descends
+            // from NSWindow through NSPanel with the same instance variables at the same places
+            // (checked just above for the size), and stays registered for the life of the process.
+            unsafe { AnyObject::set_class(object, panel) };
+            ns_window.setStyleMask(ns_window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+        }
         ns_window.setLevel(STATUS_LEVEL);
         ns_window.setHidesOnDeactivate(false);
         ns_window.setCanHide(false);
@@ -90,6 +108,47 @@ fn detach_from_app(window: &tauri::WebviewWindow) {
                 | NSWindowCollectionBehavior::IgnoresCycle,
         );
     });
+}
+
+/// The class the companion's window takes on macOS: an `NSPanel` that can take the keyboard (so its
+/// buttons answer keys too) but never becomes the app's main window.
+///
+/// It replaces tao's own window class, `TaoWindow`, so it carries the one instance variable tao
+/// keeps there, `focusable`, at the same place: tao still writes it if the window's focusability is
+/// ever changed. What else `TaoWindow` does (dragging by the background, which the companion does
+/// not use) is left out.
+#[cfg(target_os = "macos")]
+fn panel_class() -> &'static objc2::runtime::AnyClass {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::sel;
+    use std::sync::OnceLock;
+
+    extern "C-unwind" fn yes(_: &AnyObject, _: Sel) -> Bool {
+        Bool::YES
+    }
+    extern "C-unwind" fn no(_: &AnyObject, _: Sel) -> Bool {
+        Bool::NO
+    }
+
+    static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let superclass = AnyClass::get(c"NSPanel").expect("AppKit defines NSPanel");
+        let mut builder = ClassBuilder::new(c"AtaraxiaCompanionPanel", superclass)
+            .expect("the companion's panel class is registered once");
+        builder.add_ivar::<Bool>(c"focusable");
+        // SAFETY: both methods have the signature AppKit gives the selectors: no argument, BOOL.
+        unsafe {
+            builder.add_method(
+                sel!(canBecomeKeyWindow),
+                yes as extern "C-unwind" fn(_, _) -> _,
+            );
+            builder.add_method(
+                sel!(canBecomeMainWindow),
+                no as extern "C-unwind" fn(_, _) -> _,
+            );
+        }
+        builder.register()
+    })
 }
 
 /// Closes the companion's window, when there is one.
