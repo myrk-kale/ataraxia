@@ -6,6 +6,18 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- The companion is now a liquid character drawn in 3D, with a face and moods (it follows your pointer, blinks,
+  dozes off, and answers each press differently), in a transparent window of its own that floats above the whole
+  screen, other programs included. It stays quiet until an agent waits for you (a question or a permission), then
+  tells the requests one after another as you press each. It no longer reports working, done or errors. The
+  species, accessories, own picture and Mini mode are gone.
+- On macOS, New Window is in the Ataraxia menu, under About, instead of File.
+- Tables, code blocks, headings and diagram captions in the chat follow the chat font size.
+- Workbench, Universe view: the agents can be dragged with the mouse (Reset layout puts them back).
+- The shortcuts dialog scrolls on a short window. The chat's right-click menu lists the app's actions, each with its shortcut.
+
 ## [0.34.0] - 2026-12-02
 
 ### Added

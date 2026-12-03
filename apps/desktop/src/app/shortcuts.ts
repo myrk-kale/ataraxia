@@ -20,6 +20,9 @@ export type ShortcutAction =
   | { type: "wrap" }
   | { type: "legend" };
 
+/** The window event that asks the app to do what a shortcut does (the context menu uses it); `detail` is the action. */
+export const SHORTCUT_EVENT = "ataraxia:shortcut";
+
 export type ShortcutContext = {
   space: SpaceId;
   /** A dialog, palette or drawer is open and owns the keyboard. */

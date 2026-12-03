@@ -120,7 +120,7 @@ export const SLIDES: readonly Slide[] = [
     eyebrow: "Make it yours",
     title: "Quick to move, easy on the eyes",
     problem: "A tool you live in should fit the way you work.",
-    points: ["Themes, light and dark, fonts and sounds", "An optional pet to switch on, drag anywhere and dress up: it shows what your agents are doing", "Dictate a message instead of typing it", "Search every chat, decision and file in one place"],
+    points: ["Themes, light and dark, fonts and sounds", "An optional liquid companion to put anywhere on your screen: it only speaks up when an agent is waiting for you", "Dictate a message instead of typing it", "Search every chat, decision and file in one place"],
     keys: [
       { keys: ["Shift", "↑/↓"], label: "Next space" },
       { keys: ["Ctrl/⌘", "B"], label: "Search" },

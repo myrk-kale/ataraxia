@@ -242,8 +242,10 @@ voice, power and a switch for the few sounds the app makes.
   </tr>
 </table>
 
-A small companion can float over the app and say what your agents are doing, in any space: working, needs you,
-done, or an error, in a bubble that opens that chat. It is off until you turn it on (`/pet`). The first time
+A small liquid companion can float above everything on your screen, other programs included. It stays quiet
+until an agent waits for you (a question or a permission): then it says what, one request after another, and
+each opens its chat when pressed. It has a face, follows your pointer with its eyes and answers when you
+poke it. It is off until you turn it on (`/pet`). The first time
 the app opens, a short tour with an animation per slide shows what each part is for, and it can be replayed
 from the shortcuts dialog.
 
