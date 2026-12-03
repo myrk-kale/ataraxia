@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.36.2] - 2026-12-03
+
 ### Fixed
 
 - Companion (macOS): it now really shows over programs in full screen. 0.36.1 raised it above other
