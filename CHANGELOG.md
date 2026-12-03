@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-02
+
 ### Changed
 
 - The companion is now a liquid character drawn in 3D, with a face and moods (it follows your pointer, blinks,
