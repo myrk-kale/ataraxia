@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-03
+
 ### Added
 
 - What's new: after an update, whoever has been through the welcome tour gets a dialog like the tour's, with
