@@ -222,6 +222,9 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         return;
     }
     let label = window.label();
+    if is_app_window(label) {
+        super::pet::close_when_alone(window.app_handle(), label);
+    }
     if label == MAIN_WINDOW || !label.starts_with(EXTRA_PREFIX) || QUITTING.load(Ordering::SeqCst) {
         return;
     }

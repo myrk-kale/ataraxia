@@ -40,7 +40,7 @@ import { BrowserNotice } from "../browser/BrowserNotice";
 import { BrowserPictureInPicture } from "../browser/BrowserPictureInPicture";
 import { browserActivate } from "../lib/browser";
 import { Onboarding } from "../onboarding/Onboarding";
-import { Companion } from "../pet/Companion";
+import { PetBridge } from "../pet/PetBridge";
 import type { TabId as SettingsTab } from "./SettingsDialog";
 import { shouldShowOnboarding } from "../onboarding/store";
 import { BrowserSpace } from "../browser/BrowserSpace";
@@ -104,7 +104,7 @@ import { useUsageLimitStop } from "./UsageLimitGuard";
 import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
-import { isSearchKey, isSpaceKey, resolveShortcut } from "./shortcuts";
+import { isSearchKey, isSpaceKey, resolveShortcut, SHORTCUT_EVENT, type ShortcutAction } from "./shortcuts";
 import { TRAFFIC_LIGHTS_INSET, useTitlebarInset } from "./titlebar";
 import { referenceKey, resolveFileRef, selectedWorkspace } from "./workspaceView";
 import type { BranchTarget } from "./branchLink";
@@ -357,12 +357,7 @@ export function AppShell() {
   const hasChat = workspace.sessions.some((item) => item.id === workspace.selected_session_id);
 
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const action = resolveShortcut(event, { space, overlay: anOverlay(), btwOver: btwOverDecisions });
-      if (!action) {
-        return;
-      }
-      event.preventDefault();
+    function run(action: ShortcutAction) {
       const current = space === "code" ? codeBridge.current : space === "flow" ? flowBridge.current : null;
       switch (action.type) {
         case "space":
@@ -425,8 +420,26 @@ export function AppShell() {
           break;
       }
     }
+    function onKeyDown(event: KeyboardEvent) {
+      const action = resolveShortcut(event, { space, overlay: anOverlay(), btwOver: btwOverDecisions });
+      if (!action) {
+        return;
+      }
+      event.preventDefault();
+      run(action);
+    }
+    // The context menu asks for the same actions; an open overlay owns the keyboard, so it is left alone.
+    function onShortcutRequest(event: Event) {
+      if (!anOverlay()) {
+        run((event as CustomEvent<ShortcutAction>).detail);
+      }
+    }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener(SHORTCUT_EVENT, onShortcutRequest);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(SHORTCUT_EVENT, onShortcutRequest);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [space, overlayOpen, hasChat, btwOverDecisions]);
 
@@ -1455,7 +1468,7 @@ export function AppShell() {
         }}
       />
       <Onboarding isOpen={tourOpen} onClose={() => setTourOpen(false)} />
-      <Companion
+      <PetBridge
         chats={companionChats}
         viewing={space === "chat" ? workspace.selected_session_id : null}
         onCustomize={() => {

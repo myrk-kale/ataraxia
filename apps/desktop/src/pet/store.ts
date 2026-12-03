@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { DEFAULT_PET, loadPet, savePet, type PetConfig } from "./config";
 
-// One copy for the window: the pet on screen and its settings read the same thing, and a change
-// made in one shows in the other at once.
+// One copy for the window: the pet's settings and the bridge that sends them to its window read
+// the same thing, and a change made in one shows in the other at once.
 let current: PetConfig | null = null;
 const listeners = new Set<() => void>();
 
@@ -28,7 +28,7 @@ export function updatePet(patch: Partial<PetConfig>): void {
   listeners.forEach((listener) => listener());
 }
 
-/** Back to how it starts: its looks, size and corner. `mode` is the person's choice and stays. */
+/** Back to how it starts: its looks and size. `mode` is the person's choice and stays. */
 export function resetPet(): void {
   updatePet({ ...DEFAULT_PET, mode: config().mode === "off" ? "pet" : config().mode });
 }

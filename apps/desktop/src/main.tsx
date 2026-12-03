@@ -8,7 +8,22 @@ import { Intro } from "./intro/Intro";
 import { introEnabled } from "./intro/timeline";
 import "./styles/index.css";
 
+/** The companion's window is this same page, opened with `?pet`: only the companion is drawn. */
+const isPetWindow = new URLSearchParams(window.location.search).has("pet");
+
 async function start() {
+  if (isPetWindow) {
+    document.documentElement.classList.add("pet-window");
+    const { PetWindow } = await import("./pet/PetWindow");
+    ReactDOM.createRoot(document.getElementById("root")!).render(
+      <React.StrictMode>
+        <AppearanceProvider>
+          <PetWindow />
+        </AppearanceProvider>
+      </React.StrictMode>,
+    );
+    return;
+  }
   if (introEnabled()) {
     document.documentElement.setAttribute("data-intro-running", "");
   }

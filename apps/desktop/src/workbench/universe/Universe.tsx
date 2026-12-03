@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import type { EntryView, MemberView } from "../../lib/workbench";
+import { Button } from "../../ui/Button";
 import { statusOf } from "../model";
 import { Cosmos } from "./cosmos";
 import { createLiquid, type Palette } from "./liquid";
+
+/** How far the pointer must travel before a press is a drag and not a click. */
+const DRAG_SLOP = 4;
 
 /** How long a line of speech, or of reading, stays under a name. */
 const NOTE_MS = 7_000;
@@ -36,7 +40,8 @@ type Note = { text: string; until: number };
  * The run as a small world of liquid: an agent is a drop, a message is a droplet that crosses to
  * the agent it is for, circles it until that agent has read it and is drawn in when it does. Two
  * agents that talk are joined by a thread. Nothing else is drawn: the names are real buttons, and
- * pressing one opens that agent's chat.
+ * pressing one opens that agent's chat. A drop can be dragged to another place and stays there
+ * (the threads are not editable: who talks to whom is the run's doing), until "Reset layout".
  */
 export function Universe({
   members,
@@ -59,6 +64,9 @@ export function Universe({
   const labels = useRef(new Map<string, HTMLElement>());
   const cosmos = useRef<Cosmos | null>(null);
   const [notes, setNotes] = useState<Record<string, Note>>({});
+  const [rearranged, setRearranged] = useState(false);
+  const press = useRef<{ id: string; pointer: number; startX: number; startY: number; dx: number; dy: number; dragging: boolean } | null>(null);
+  const dragged = useRef(false);
   const titles = useMemo(() => new Map(members.map((member) => [member.sessionId, member.title])), [members]);
   const titlesRef = useRef(titles);
   titlesRef.current = titles;
@@ -82,6 +90,7 @@ export function Universe({
       return;
     }
     world.onSpeak = ({ agent, text }) => say(agent, text);
+    world.onLayout = setRearranged;
     world.onRead = ({ reader, author }) => say(reader, `reading ${titlesRef.current.get(author) ?? "a message"}`);
     world.sync(members, entries, calm);
   }, [members, entries, calm]);
@@ -138,9 +147,64 @@ export function Universe({
     };
   }, [visible]);
 
+  const onPointerDown = (event: PointerEvent<HTMLButtonElement>, id: string) => {
+    const at = cosmos.current?.position(id);
+    const box = host.current?.getBoundingClientRect();
+    if (event.button !== 0 || !at || !box) {
+      return;
+    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    press.current = {
+      id,
+      pointer: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      dx: at.x - (event.clientX - box.left),
+      dy: at.y - (event.clientY - box.top),
+      dragging: false,
+    };
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    const current = press.current;
+    const box = host.current?.getBoundingClientRect();
+    if (!current || current.pointer !== event.pointerId || !box) {
+      return;
+    }
+    if (!current.dragging) {
+      if (Math.hypot(event.clientX - current.startX, event.clientY - current.startY) < DRAG_SLOP) {
+        return;
+      }
+      current.dragging = true;
+      cosmos.current?.grab(current.id);
+    }
+    cosmos.current?.drag(current.id, event.clientX - box.left + current.dx, event.clientY - box.top + current.dy);
+  };
+
+  const onPointerEnd = (event: PointerEvent<HTMLButtonElement>) => {
+    const current = press.current;
+    if (!current || current.pointer !== event.pointerId) {
+      return;
+    }
+    press.current = null;
+    cosmos.current?.release(current.id);
+    if (current.dragging) {
+      // The click that follows a drag is not a choice of that agent.
+      dragged.current = true;
+      window.setTimeout(() => {
+        dragged.current = false;
+      }, 0);
+    }
+  };
+
   return (
     <div ref={host} aria-label="Agents on the run" className="relative min-h-0 flex-1 overflow-hidden" role="group">
       <canvas ref={canvas} aria-hidden="true" className="absolute inset-0 h-full w-full" />
+      {rearranged ? (
+        <Button className="absolute top-3 right-3 z-10" size="sm" variant="quiet" onClick={() => cosmos.current?.reset()}>
+          Reset layout
+        </Button>
+      ) : null}
       {members.map((member) => {
         const status = statusOf(member);
         const note = notes[member.sessionId];
@@ -160,9 +224,17 @@ export function Universe({
             <button
               aria-label={`Open the chat of ${member.title}`}
               aria-pressed={selected}
-              className={`pointer-events-auto absolute -top-[var(--r)] -left-[var(--r)] h-[calc(var(--r)*2)] w-[calc(var(--r)*2)] cursor-pointer rounded-full outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-cg-accent ${selected ? "ring-1 ring-cg-line-strong" : ""}`}
+              className={`pointer-events-auto absolute -top-[var(--r)] -left-[var(--r)] h-[calc(var(--r)*2)] w-[calc(var(--r)*2)] cursor-grab touch-none rounded-full outline-none active:cursor-grabbing transition-shadow focus-visible:ring-2 focus-visible:ring-cg-accent ${selected ? "ring-1 ring-cg-line-strong" : ""}`}
               type="button"
-              onClick={() => onSelect(member.sessionId)}
+              onClick={() => {
+                if (!dragged.current) {
+                  onSelect(member.sessionId);
+                }
+              }}
+              onPointerCancel={onPointerEnd}
+              onPointerDown={(event) => onPointerDown(event, member.sessionId)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerEnd}
             />
             <div className="absolute top-[calc(var(--r)+10px)] left-1/2 flex w-[190px] -translate-x-1/2 flex-col items-center text-center">
               <span className={`max-w-full truncate text-ui ${selected ? "font-semibold" : "font-medium"} text-cg-ink`} title={member.title}>

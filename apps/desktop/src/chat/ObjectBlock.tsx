@@ -9,7 +9,7 @@ import { parseObjectBlock } from "./objectSpec";
 const SETTLE_MS = 350;
 
 const TOOL =
-  "flex items-center gap-1 rounded-cg-sm border border-cg-line-strong bg-cg-panel px-2 py-1 text-small text-cg-muted-strong hover:text-cg-ink focus-visible:outline-2 focus-visible:outline-cg-accent";
+  "flex items-center gap-1 rounded-cg-sm border border-cg-line-strong bg-cg-panel px-2 py-1 text-chat-small text-cg-muted-strong hover:text-cg-ink focus-visible:outline-2 focus-visible:outline-cg-accent";
 
 function open(url: string) {
   void openUrl(url).catch(() => undefined);
@@ -31,7 +31,7 @@ export function ObjectBlock({ source }: { source: string }) {
     if (!quiet) {
       return (
         <figure aria-label="File in progress" className="my-2" role="status">
-          <div className="grid h-24 place-items-center rounded-cg-md border border-dashed border-cg-line-strong text-small text-cg-muted-strong">
+          <div className="grid h-24 place-items-center rounded-cg-md border border-dashed border-cg-line-strong text-chat-small text-cg-muted-strong">
             File…
           </div>
         </figure>
@@ -51,10 +51,10 @@ export function ObjectBlock({ source }: { source: string }) {
           type={spec.type}
           onError={() => setFailed(true)}
         >
-          <p className="p-3 text-small text-cg-muted-strong">This file cannot be shown here. Open it or download it below.</p>
+          <p className="p-3 text-chat-small text-cg-muted-strong">This file cannot be shown here. Open it or download it below.</p>
         </object>
       ) : (
-        <div className="flex items-center gap-2 rounded-cg-md border border-cg-line bg-cg-panel px-3 py-2.5 text-small text-cg-muted-strong">
+        <div className="flex items-center gap-2 rounded-cg-md border border-cg-line bg-cg-panel px-3 py-2.5 text-chat-small text-cg-muted-strong">
           <FileWarning aria-hidden="true" className="flex-none" size={14} />
           {failed
             ? "This file is no longer available: files are offered only while Ataraxia is open."
@@ -62,7 +62,7 @@ export function ObjectBlock({ source }: { source: string }) {
         </div>
       )}
       <figcaption className="mt-1.5 flex items-center justify-between gap-3">
-        <span className="min-w-0 truncate text-small text-cg-muted-strong" title={spec.title}>
+        <span className="min-w-0 truncate text-chat-small text-cg-muted-strong" title={spec.title}>
           {spec.title}
         </span>
         <span className="flex flex-none gap-1.5">

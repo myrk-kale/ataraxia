@@ -1,6 +1,7 @@
 //! The application menu (the menu bar on macOS).
 //!
-//! Tauri's default menu, plus a `New Window` entry at the top of `File`. Selecting it opens a window
+//! Tauri's default menu, plus a `New Window` entry in the app menu (the one named after the app),
+//! right under `About`. Selecting it opens a window
 //! the same way the `window_open` command does. The accelerator belongs to the menu alone: on macOS
 //! the menu takes the key press before the page sees it, so the shortcut the interface handles
 //! itself (Ctrl/⌘ Shift N) does not open a second window.
@@ -22,15 +23,15 @@ fn is_new_window(id: &str) -> bool {
 pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+        use tauri::menu::{Menu, MenuItem};
 
         let menu = Menu::default(app)?;
-        let file = menu
+        // On macOS the first submenu is the app menu: `About`, a separator, `Services`, and so on.
+        let app_menu = menu
             .items()?
             .into_iter()
-            .filter_map(|item| item.as_submenu().cloned())
-            .find(|submenu| submenu.text().is_ok_and(|text| text == "File"));
-        if let Some(file) = file {
+            .find_map(|item| item.as_submenu().cloned());
+        if let Some(app_menu) = app_menu {
             let new_window = MenuItem::with_id(
                 app,
                 NEW_WINDOW_ID,
@@ -38,8 +39,8 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
                 true,
                 Some("CmdOrCtrl+Shift+N"),
             )?;
-            file.insert(&new_window, 0)?;
-            file.insert(&PredefinedMenuItem::separator(app)?, 1)?;
+            // Position 1 is right under `About`, ahead of the separator that follows it.
+            app_menu.insert(&new_window, 1)?;
         }
         app.set_menu(menu)?;
     }
