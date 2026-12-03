@@ -228,6 +228,10 @@ pub fn run() {
             if let RunEvent::ExitRequested { .. } = event {
                 tauri_api::windows::quitting();
             }
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                tauri_api::pet::reopened(app_handle);
+            }
             if let RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<tauri_api::AppState>() {
                     state.pty.shutdown_all();
