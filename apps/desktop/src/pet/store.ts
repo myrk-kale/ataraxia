@@ -30,7 +30,7 @@ export function updatePet(patch: Partial<PetConfig>): void {
 
 /** Back to how it starts: its looks and size. `mode` is the person's choice and stays. */
 export function resetPet(): void {
-  updatePet({ ...DEFAULT_PET, mode: config().mode === "off" ? "pet" : config().mode });
+  updatePet({ ...DEFAULT_PET, mode: config().mode });
 }
 
 /** `/pet`: shows it, or tucks it away. */

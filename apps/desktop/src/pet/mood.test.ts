@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Animator, FACES, reactionTo, SERIES_GAP, SLEEP_AFTER } from "./mood";
+import { Animator, FACES, SLEEP_AFTER } from "./mood";
 
 const still = { x: 0, y: 0 };
 function run(animator: Animator, seconds: number) {
@@ -8,20 +8,16 @@ function run(animator: Animator, seconds: number) {
   return pose;
 }
 
-describe("how a click is answered", () => {
-  it("is a small story: surprise, laughter, love, dizziness, then enough", () => {
-    expect([1, 2, 3, 4, 7].map((n) => reactionTo(n).mood)).toEqual(["surprised", "happy", "love", "dizzy", "annoyed"]);
-  });
-
-  it("goes on with the series while the clicks are close, and starts over once they are not", () => {
+describe("petting", () => {
+  it("leans into the hand with closed eyes, then relaxes", () => {
     const animator = new Animator();
+    for (let i = 0; i < 60; i++) animator.step(1 / 60, { x: 1, y: 0 });
     animator.poke();
-    run(animator, 0.3);
-    animator.poke();
-    expect(animator.mood).toBe("happy");
-    run(animator, SERIES_GAP + 0.5);
-    animator.poke();
-    expect(animator.mood).toBe("surprised");
+    const pose = run(animator, .65);
+    expect(animator.mood).toBe("love");
+    expect(pose.nuzzle).toBeGreaterThan(.6);
+    expect(pose.lift).toBe(0);
+    expect(run(animator, 2).nuzzle).toBe(0);
   });
 });
 
@@ -49,15 +45,6 @@ describe("the body", () => {
     expect(waiting.mood).toBe("alert");
   });
 
-  it("hops when poked, and comes back down", () => {
-    const animator = new Animator();
-    animator.poke();
-    let top = 0;
-    for (let i = 0; i < 90; i += 1) top = Math.max(top, animator.step(1 / 60, still).lift);
-    expect(top).toBeGreaterThan(0.05);
-    expect(run(animator, 3).lift).toBeLessThan(0.01);
-  });
-
   it("stays still with reduced motion, and keeps its face", () => {
     const animator = new Animator();
     animator.reduced = true;
@@ -65,7 +52,8 @@ describe("the body", () => {
     const pose = run(animator, 0.3);
     expect(pose.lift).toBeCloseTo(0, 5);
     expect(pose.tilt).toBeCloseTo(0, 5);
-    expect(pose.face.eyeOpen).toBeGreaterThan(1);
+    expect(pose.nuzzle).toBe(0);
+    expect(pose.face.love).toBeGreaterThan(.8);
   });
 
   it("looks where it is told, and glances about while agents work", () => {
@@ -78,5 +66,30 @@ describe("the body", () => {
     const seen = new Set<number>();
     for (let i = 0; i < 300; i += 1) seen.add(Math.round(animator.step(1 / 30, { x: 1, y: 0 }).look.x * 4));
     expect(seen.size).toBeGreaterThan(2);
+  });
+});
+
+describe("movement of the floating window", () => {
+  it("trails a diagonal drag, then settles when movement stops", () => {
+    const swimmer = new Animator();
+    swimmer.drag(60, -40);
+    const look = { x: 0, y: 0 };
+    const first = swimmer.step(.03, look);
+    expect(swimmer.mood).toBe("carried");
+    expect(first.drift.x).toBeLessThan(-.2);
+    expect(first.drift.y).toBeGreaterThan(.15);
+    for (let i = 0; i < 120; i++) swimmer.step(1 / 60, look);
+    const settled = swimmer.step(.01, look);
+    expect(settled.drift.x).toBeCloseTo(0);
+    expect(settled.drift.y).toBeCloseTo(0);
+  });
+
+  it("keeps the carried expression with reduced motion", () => {
+    const swimmer = new Animator();
+    swimmer.reduced = true;
+    swimmer.drag(100, 100);
+    const pose = swimmer.step(.03, { x: 0, y: 0 });
+    expect(swimmer.mood).toBe("carried");
+    expect(Math.hypot(pose.drift.x, pose.drift.y)).toBe(0);
   });
 });
