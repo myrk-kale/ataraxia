@@ -6,6 +6,37 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Contextual memory: two documents that are always in front of the agents, next to the notes of the
+  memory graph. **User** (about you; the only global memory) and the **Journal** (per workspace: the
+  agents' trajectory and references to what to pick up again). Agents read and rewrite them in full with
+  `memory_context_get` and `memory_context_put`, within a token limit (1000 and 2000), against the
+  version they read, so two chats cannot overwrite each other. A change reaches a running chat on its
+  next message, appended at the end so the prompt cache of what came before is kept. In Settings >
+  Memory you can read, edit, restore one of the last 20 versions of, and switch off each one.
+
+- Monitors: an agent waits on a CI run, a build or a deploy with `POST /v1/monitors` instead of a
+  watcher in the terminal. Ataraxia runs the command (or a check that it repeats until it passes)
+  outside the agent's turn, shows it above the message box as "Waiting on", and when it ends, for
+  any reason (finished, failed, timed out, cancelled, or lost because the app was closed), sends the
+  agent a message with the status and the end of the output, so it always gets a turn. It is the same
+  for every agent.
+
+### Changed
+
+- Terminal watchers and polling loops (`gh run watch`, `--watch`, `tail -f`, `docker logs -f`,
+  `while ...; do sleep`) are refused when the agent asks to run them, for every agent, with a message
+  that points to the monitor. `# ataraxia:allow-watch` in the command lets one through. `schedule.md`
+  no longer says a harness watch is fine.
+- The right-click menu is the same in the chat and in the code space: the chat no longer adds its own
+  lines (BTW, Search, Go to Branch, Panels, New Window, Previous Workspace, Keyboard Shortcuts), and the
+  file tree and the editor take their "show in the file manager" lines from the same place.
+
+### Fixed
+
+- Memory graph: dragging a node no longer makes every node disappear.
+
 ## [0.36.2] - 2026-12-03
 
 ### Fixed

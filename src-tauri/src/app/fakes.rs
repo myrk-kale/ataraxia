@@ -119,6 +119,7 @@ pub struct FakeStore {
     preferences: Mutex<HashMap<String, String>>,
     chat_items: Mutex<HashMap<SessionId, Vec<ChatItem>>>,
     agent_refs: Mutex<HashMap<SessionId, String>>,
+    contexts: Mutex<Vec<crate::domain::ContextDoc>>,
 }
 
 impl FakeStore {
@@ -459,6 +460,65 @@ impl Store for FakeStore {
             .get(&id)
             .cloned()
             .unwrap_or_default())
+    }
+
+    fn context_head(
+        &self,
+        kind: crate::domain::ContextKind,
+        workspace: Option<crate::domain::ids::WorkspaceId>,
+    ) -> Result<Option<crate::domain::ContextDoc>> {
+        Ok(self.context_versions(kind, workspace)?.into_iter().next())
+    }
+
+    fn context_versions(
+        &self,
+        kind: crate::domain::ContextKind,
+        workspace: Option<crate::domain::ids::WorkspaceId>,
+    ) -> Result<Vec<crate::domain::ContextDoc>> {
+        let mut docs: Vec<_> = self
+            .contexts
+            .lock()
+            .expect("contexts")
+            .iter()
+            .filter(|doc| doc.kind == kind && doc.workspace_id == workspace)
+            .cloned()
+            .collect();
+        docs.sort_by_key(|doc| std::cmp::Reverse(doc.version));
+        Ok(docs)
+    }
+
+    fn context_write(
+        &self,
+        kind: crate::domain::ContextKind,
+        workspace: Option<crate::domain::ids::WorkspaceId>,
+        base_version: i64,
+        body: &str,
+        by: crate::domain::MemoryAuthor,
+        now: &str,
+        keep: usize,
+    ) -> Result<crate::domain::ContextWrite> {
+        let current = self.context_head(kind, workspace)?;
+        let version = current.as_ref().map_or(0, |doc| doc.version);
+        if version != base_version {
+            return Ok(crate::domain::ContextWrite::Stale(current.unwrap_or_else(
+                || crate::domain::ContextDoc::empty(kind, workspace),
+            )));
+        }
+        let doc = crate::domain::ContextDoc {
+            kind,
+            workspace_id: workspace,
+            body: body.to_string(),
+            version: version + 1,
+            updated_at: now.to_string(),
+            updated_by: by,
+        };
+        let mut all = self.contexts.lock().expect("contexts");
+        all.push(doc.clone());
+        let floor = doc.version - i64::try_from(keep).unwrap_or(i64::MAX);
+        all.retain(|item| {
+            !(item.kind == kind && item.workspace_id == workspace && item.version <= floor)
+        });
+        Ok(crate::domain::ContextWrite::Written(doc))
     }
 
     fn get_preference(&self, key: &str) -> Result<Option<String>> {

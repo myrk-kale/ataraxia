@@ -2,6 +2,7 @@
 
 mod insights;
 mod memory;
+mod memory_context;
 mod migrations;
 mod search;
 mod workbench;
@@ -856,6 +857,37 @@ impl Store for SqliteStore {
 
     fn memory_merge(&self, into: &crate::domain::Memory, absorbed: &[String]) -> Result<()> {
         self.with_conn(|conn| memory::merge(conn, into, absorbed))
+    }
+
+    fn context_head(
+        &self,
+        kind: crate::domain::ContextKind,
+        workspace: Option<WorkspaceId>,
+    ) -> Result<Option<crate::domain::ContextDoc>> {
+        self.with_conn(|conn| memory_context::head(conn, kind, workspace))
+    }
+
+    fn context_versions(
+        &self,
+        kind: crate::domain::ContextKind,
+        workspace: Option<WorkspaceId>,
+    ) -> Result<Vec<crate::domain::ContextDoc>> {
+        self.with_conn(|conn| memory_context::versions(conn, kind, workspace))
+    }
+
+    fn context_write(
+        &self,
+        kind: crate::domain::ContextKind,
+        workspace: Option<WorkspaceId>,
+        base_version: i64,
+        body: &str,
+        by: crate::domain::MemoryAuthor,
+        now: &str,
+        keep: usize,
+    ) -> Result<crate::domain::ContextWrite> {
+        self.with_conn(|conn| {
+            memory_context::write(conn, kind, workspace, base_version, body, by, now, keep)
+        })
     }
 
     fn workbench_crew(

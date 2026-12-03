@@ -5,8 +5,11 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{AppState, map_error};
 use crate::app::memory::{self, NewMemory, Patch, Viewer};
+use crate::app::memory_context::{self, Refusal};
 use crate::domain::ids::WorkspaceId;
-use crate::domain::{Memory, MemoryKind, MemoryLink, MemorySource, Relation};
+use crate::domain::{
+    ContextDoc, ContextKind, Memory, MemoryAuthor, MemoryKind, MemoryLink, MemorySource, Relation,
+};
 
 type Res<T> = std::result::Result<T, String>;
 
@@ -152,4 +155,100 @@ pub fn memory_unlink(
         relation,
     )
     .map_err(map_error)
+}
+
+/// A contextual document as Settings shows it: the text, its size against its limit, whether it is
+/// put in front of the agents, and the earlier versions that can be restored.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextView {
+    #[serde(flatten)]
+    pub doc: ContextDoc,
+    pub tokens: usize,
+    pub max_tokens: usize,
+    pub enabled: bool,
+    pub history: Vec<ContextDoc>,
+}
+
+fn context_view(
+    store: &dyn crate::ports::Store,
+    kind: ContextKind,
+    workspace: Option<WorkspaceId>,
+) -> Res<ContextView> {
+    let doc = memory_context::read(store, kind, workspace).map_err(map_error)?;
+    let history = memory_context::history(store, kind, workspace)
+        .map_err(map_error)?
+        .into_iter()
+        .filter(|earlier| earlier.version != doc.version)
+        .collect();
+    Ok(ContextView {
+        tokens: doc.tokens(),
+        max_tokens: kind.max_tokens(),
+        enabled: memory_context::enabled(store, kind),
+        history,
+        doc,
+    })
+}
+
+/// The User document and the Journal of `workspace_id` (none when no workspace is open).
+#[tauri::command]
+pub fn memory_context_snapshot(
+    state: tauri::State<'_, AppState>,
+    workspace_id: Option<WorkspaceId>,
+) -> Res<Vec<ContextView>> {
+    let store = state.store.as_ref();
+    let mut views = vec![context_view(store, ContextKind::User, None)?];
+    if workspace_id.is_some() {
+        views.push(context_view(store, ContextKind::Journal, workspace_id)?);
+    }
+    Ok(views)
+}
+
+/// The developer replaces a document by hand. A document that changed since it was read is
+/// refused with the words to show, so what an agent just wrote is not lost.
+#[tauri::command]
+pub fn memory_context_write(
+    state: tauri::State<'_, AppState>,
+    kind: ContextKind,
+    workspace_id: Option<WorkspaceId>,
+    base_version: i64,
+    body: String,
+) -> Res<ContextView> {
+    let store = state.store.as_ref();
+    memory_context::write(
+        store,
+        kind,
+        workspace_id,
+        base_version,
+        &body,
+        MemoryAuthor::Developer,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Stale(_) => {
+            "An agent changed this document while you were editing. Reload it and apply your edit again.".to_string()
+        }
+        Refusal::Invalid(message) => message,
+    })?;
+    context_view(store, kind, workspace_id)
+}
+
+#[tauri::command]
+pub fn memory_context_restore(
+    state: tauri::State<'_, AppState>,
+    kind: ContextKind,
+    workspace_id: Option<WorkspaceId>,
+    version: i64,
+) -> Res<ContextView> {
+    let store = state.store.as_ref();
+    memory_context::restore(store, kind, workspace_id, version).map_err(map_error)?;
+    context_view(store, kind, workspace_id)
+}
+
+#[tauri::command]
+pub fn memory_context_set_enabled(
+    state: tauri::State<'_, AppState>,
+    kind: ContextKind,
+    enabled: bool,
+) -> Res<()> {
+    memory_context::set_enabled(state.store.as_ref(), kind, enabled).map_err(map_error)
 }

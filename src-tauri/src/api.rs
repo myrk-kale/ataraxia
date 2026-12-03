@@ -135,6 +135,9 @@ pub enum Endpoint {
     ListSchedules,
     AddSchedule,
     CancelSchedule,
+    ListMonitors,
+    AddMonitor,
+    CancelMonitor,
     PauseQueue,
     AskUser,
     ListTasks,
@@ -279,6 +282,30 @@ pub const ROUTES: &[Route] = &[
         path: "/v1/schedules/{schedule_id}",
         status: 200,
         description: "Cancel a schedule of this chat, by its id or the first characters of it.",
+        write: true,
+    },
+    Route {
+        endpoint: Endpoint::ListMonitors,
+        method: "GET",
+        path: "/v1/monitors",
+        status: 200,
+        description: "List what this chat is waiting on through monitors that are still running.",
+        write: false,
+    },
+    Route {
+        endpoint: Endpoint::AddMonitor,
+        method: "POST",
+        path: "/v1/monitors",
+        status: 201,
+        description: "Wait on something without holding your turn: a CI run, a build, a deploy. Ataraxia runs the command outside your turn and, when it ends for any reason (finished, failed, timed out, cancelled, or lost because the app restarted), sends you a message with the status and the end of its output, and you get a turn. Body: command (required, run with the shell in this chat's folder), description? (what you wait for, shown to the developer), until? (true: the command is a check that Ataraxia runs again every interval_seconds, and the monitor ends when it exits 0; false or absent: the monitor ends when the command ends), interval_seconds? (2 to 3600, default 15, only with until), timeout_minutes? (1 to 240, default 30; a condition that never comes true ends by timeout and still wakes you). Use this instead of watchers (`gh run watch`, `--watch`, `tail -f`, `while ...; do sleep`): they are refused in the terminal. It works the same for every agent. Up to 5 at once.",
+        write: true,
+    },
+    Route {
+        endpoint: Endpoint::CancelMonitor,
+        method: "DELETE",
+        path: "/v1/monitors/{monitor_id}",
+        status: 200,
+        description: "Cancel a monitor of this chat, by its id or the first characters of it. You are sent the message of its ending, as for any other ending.",
         write: true,
     },
     Route {
@@ -443,6 +470,26 @@ pub trait Scheduling: Send + Sync {
         every_secs: Option<i64>,
     ) -> Result<crate::domain::Schedule>;
     fn cancel(&self, session: SessionId, id: &str) -> Result<()>;
+    /// What the chat waits on, through monitors.
+    fn monitors(&self, _session: SessionId) -> Vec<crate::domain::Monitor> {
+        Vec::new()
+    }
+    fn monitor_add(
+        &self,
+        _session: SessionId,
+        _spec: crate::app::monitor::NewMonitor,
+    ) -> Result<crate::domain::Monitor> {
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "monitors are not available here",
+        ))
+    }
+    fn monitor_cancel(&self, _session: SessionId, _id: &str) -> Result<()> {
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "monitors are not available here",
+        ))
+    }
     /// Holds the chat's message queue once the running turn ends.
     fn pause_queue(
         &self,
@@ -813,6 +860,17 @@ impl ApiService {
                 self.scheduler()?.cancel(session, &id)?;
                 Ok(json!({ "cancelled": id }))
             }
+            Endpoint::ListMonitors => {
+                let session = self.session_arg(args)?;
+                Ok(json!(self.scheduler()?.monitors(session)))
+            }
+            Endpoint::AddMonitor => self.add_monitor(args),
+            Endpoint::CancelMonitor => {
+                let session = self.session_arg(args)?;
+                let id = arg_str(args, "monitor_id");
+                self.scheduler()?.monitor_cancel(session, &id)?;
+                Ok(json!({ "cancelled": id }))
+            }
             Endpoint::ListTasks => {
                 let status = match args.get("status").and_then(Value::as_str) {
                     None => None,
@@ -1047,6 +1105,30 @@ impl ApiService {
             .scheduler()?
             .add(session, &prompt, delay, minutes("every_minutes")?)?;
         Ok(json!(schedule))
+    }
+
+    fn add_monitor(&self, args: &Value) -> ApiResult<Value> {
+        let session = self.session_arg(args)?;
+        let number = |key: &str, default: f64| -> ApiResult<f64> {
+            match args.get(key) {
+                None | Some(Value::Null) => Ok(default),
+                Some(value) => value
+                    .as_f64()
+                    .filter(|number| number.is_finite() && *number > 0.0)
+                    .ok_or_else(|| ApiError::invalid(format!("`{key}` must be a positive number"))),
+            }
+        };
+        let monitor = self.scheduler()?.monitor_add(
+            session,
+            crate::app::monitor::NewMonitor {
+                command: arg_str(args, "command"),
+                description: arg_str(args, "description"),
+                until: args.get("until").and_then(Value::as_bool).unwrap_or(false),
+                interval_secs: number("interval_seconds", 15.0)?.round() as i64,
+                timeout_secs: (number("timeout_minutes", 30.0)? * 60.0).round() as i64,
+            },
+        )?;
+        Ok(json!(monitor))
     }
 
     fn record_decision(&self, args: &Value, now: String) -> ApiResult<Value> {
@@ -4253,7 +4335,7 @@ mod tests {
         assert_eq!(answer.status, 200);
         assert_eq!(answer.body["version"], 1);
         let endpoints = answer.body["endpoints"].as_array().unwrap();
-        assert_eq!(endpoints.len(), 19);
+        assert_eq!(endpoints.len(), 22);
         assert!(
             endpoints
                 .iter()

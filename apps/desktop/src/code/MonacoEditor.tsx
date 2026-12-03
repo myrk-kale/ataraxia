@@ -1,5 +1,6 @@
 import type * as MonacoApi from "monaco-editor";
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { revealText } from "../app/contextMenu";
 import { useAppearance } from "../app/appearance/store";
 import { familyFor } from "../app/appearance/fonts";
 import { placeMenu } from "./menuPlacement";
@@ -221,7 +222,7 @@ export function MonacoEditor({
       for (const [id, target] of [["file", "file"], ["project", "project folder"]] as const) {
         editor.addAction({
           id: `ataraxia.reveal.${id}`,
-          label: `${callbacks.current.reveal?.label ?? "Reveal in Finder"}: ${target}`,
+          label: revealText(callbacks.current.reveal?.label ?? "Reveal in Finder", target),
           contextMenuGroupId: "9_reveal",
           contextMenuOrder: id === "file" ? 1 : 2,
           precondition: undefined,

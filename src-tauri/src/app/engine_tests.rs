@@ -3269,3 +3269,336 @@ fn a_usage_stop_during_automation_start_holds_its_first_prompt() {
     );
     assert!(!w.engine.automations().unwrap()[0].draft.enabled);
 }
+
+// ---------------------------------------------------------------- monitors
+
+/// A command that runs on a script: it ends after `after` with `code`, or never.
+#[derive(Clone)]
+struct Script {
+    after: Option<Duration>,
+    code: i32,
+    output: &'static str,
+}
+
+/// Runs scripted commands instead of real ones: the n-th run of a command (counting from 0) is
+/// given by `plan`. Remembers which jobs were killed.
+struct ScriptedShell {
+    plan: Box<dyn Fn(usize) -> Script + Send + Sync>,
+    runs: std::sync::atomic::AtomicUsize,
+    killed: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct ScriptedJob {
+    script: Script,
+    started: Instant,
+    killed: Arc<std::sync::atomic::AtomicUsize>,
+    ended: bool,
+}
+
+impl crate::ports::Shell for ScriptedShell {
+    fn spawn(
+        &self,
+        _command: &str,
+        _cwd: &Path,
+    ) -> crate::domain::Result<Box<dyn crate::ports::ShellJob>> {
+        let run = self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Box::new(ScriptedJob {
+            script: (self.plan)(run),
+            started: Instant::now(),
+            killed: Arc::clone(&self.killed),
+            ended: false,
+        }))
+    }
+}
+
+impl crate::ports::ShellJob for ScriptedJob {
+    fn poll(&mut self) -> crate::domain::Result<Option<Option<i32>>> {
+        Ok(match self.script.after {
+            Some(after) if !self.ended && self.started.elapsed() >= after => {
+                Some(Some(self.script.code))
+            }
+            _ => None,
+        })
+    }
+
+    fn output(&self) -> String {
+        self.script.output.to_string()
+    }
+
+    fn kill(&mut self) {
+        self.ended = true;
+        self.killed
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+fn scripted(
+    plan: impl Fn(usize) -> Script + Send + Sync + 'static,
+) -> (Arc<ScriptedShell>, Arc<std::sync::atomic::AtomicUsize>) {
+    let killed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    (
+        Arc::new(ScriptedShell {
+            plan: Box::new(plan),
+            runs: Default::default(),
+            killed: Arc::clone(&killed),
+        }),
+        killed,
+    )
+}
+
+const QUICK: Duration = Duration::from_millis(5);
+
+fn monitor_world(
+    plan: impl Fn(usize) -> Script + Send + Sync + 'static,
+) -> (World, Arc<std::sync::atomic::AtomicUsize>) {
+    let w = world();
+    let (shell, killed) = scripted(plan);
+    w.engine.set_shell(shell);
+    w.engine.monitors_attach();
+    w.engine.monitors_poll_every(QUICK);
+    (w, killed)
+}
+
+fn spec(command: &str, until: bool, timeout_secs: i64) -> super::monitor::NewMonitor {
+    super::monitor::NewMonitor {
+        command: command.into(),
+        description: "the release run".into(),
+        until,
+        interval_secs: 2,
+        timeout_secs,
+    }
+}
+
+/// The message of the one monitor that ended, once the chat has it.
+fn monitor_message(w: &World) -> String {
+    wait_for("the monitor's message", || {
+        user_texts(w)
+            .into_iter()
+            .find(|text| text.starts_with("[Monitor "))
+    })
+}
+
+#[test]
+fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
+    let (w, _) = monitor_world(|_| Script {
+        after: Some(Duration::from_millis(30)),
+        code: 0,
+        output: "build ok\nall green",
+    });
+    w.host.start_session(&w.session).unwrap();
+    let monitor = w
+        .engine
+        .monitor_add(w.session.id, spec("gh run view 1", false, 60))
+        .unwrap();
+    assert_eq!(
+        w.engine.monitors(w.session.id),
+        std::slice::from_ref(&monitor)
+    );
+
+    let message = monitor_message(&w);
+    assert!(
+        message.starts_with(&format!(
+            "[Monitor {}] finished, exit code 0.",
+            monitor.short_id()
+        )),
+        "{message}"
+    );
+    assert!(message.contains("Waiting on: the release run"));
+    assert!(message.contains("all green"));
+    assert!(
+        w.engine.monitors(w.session.id).is_empty(),
+        "it is off the list once it ended"
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_that_fails_says_the_exit_code() {
+    let (w, _) = monitor_world(|_| Script {
+        after: Some(Duration::from_millis(10)),
+        code: 2,
+        output: "2 tests failed",
+    });
+    w.host.start_session(&w.session).unwrap();
+    w.engine
+        .monitor_add(w.session.id, spec("pnpm test", false, 60))
+        .unwrap();
+    let message = monitor_message(&w);
+    assert!(message.contains("failed, exit code 2"), "{message}");
+    assert!(message.contains("2 tests failed"));
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_that_never_ends_is_stopped_at_its_timeout_and_still_wakes_the_chat() {
+    let (w, killed) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "still going",
+    });
+    w.host.start_session(&w.session).unwrap();
+    w.engine
+        .monitor_add(w.session.id, spec("sleep 999", false, 1))
+        .unwrap();
+    let message = monitor_message(&w);
+    assert!(message.contains("timed out"), "{message}");
+    assert!(message.contains("still going"));
+    assert_eq!(
+        killed.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the command was stopped"
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_condition_that_can_never_match_ends_by_timeout_and_still_wakes_the_chat() {
+    // The `pgrep -f` case of the guide: the check keeps failing, so only the timeout ends it.
+    let (w, _) = monitor_world(|_| Script {
+        after: Some(Duration::from_millis(1)),
+        code: 1,
+        output: "",
+    });
+    w.host.start_session(&w.session).unwrap();
+    w.engine
+        .monitor_add(w.session.id, spec("pgrep -f never", true, 1))
+        .unwrap();
+    let message = monitor_message(&w);
+    assert!(message.contains("timed out"), "{message}");
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_condition_is_checked_again_until_it_comes_true() {
+    let (w, _) = monitor_world(|run| Script {
+        after: Some(Duration::from_millis(1)),
+        code: i32::from(run < 1),
+        output: "",
+    });
+    w.host.start_session(&w.session).unwrap();
+    w.engine
+        .monitor_add(w.session.id, spec("test -f done", true, 60))
+        .unwrap();
+    let message = monitor_message(&w);
+    assert!(message.contains("condition met"), "{message}");
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_cancelled_monitor_still_tells_the_chat() {
+    let (w, killed) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "",
+    });
+    w.host.start_session(&w.session).unwrap();
+    let monitor = w
+        .engine
+        .monitor_add(w.session.id, spec("sleep 999", false, 600))
+        .unwrap();
+    w.engine
+        .monitor_cancel(w.session.id, &monitor.id[..8])
+        .unwrap();
+    let message = monitor_message(&w);
+    assert!(message.contains("cancelled"), "{message}");
+    assert_eq!(killed.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(w.engine.monitors(w.session.id).is_empty());
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_running_when_the_app_closed_ends_as_lost_and_the_chat_is_told_after_the_restart() {
+    let (w, _) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "",
+    });
+    w.host.start_session(&w.session).unwrap();
+    w.engine
+        .monitor_add(w.session.id, spec("sleep 999", false, 600))
+        .unwrap();
+
+    // The app starts again over the same data: another engine, nothing running in it.
+    let again = Engine::new(
+        Arc::new(GitCli),
+        Arc::new(StdFs),
+        Arc::new(TreeSitterSyntax),
+        w.db.clone(),
+        w.host.clone(),
+        w.events.clone(),
+    );
+    assert_eq!(again.monitors(w.session.id).len(), 1, "it was kept on disk");
+    again.monitors_recover();
+    assert!(again.monitors(w.session.id).is_empty());
+    again.monitors_deliver();
+
+    let message = monitor_message(&w);
+    assert!(message.contains("] lost."), "{message}");
+    assert!(message.contains("not resumed"));
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn what_a_monitor_found_waits_for_the_agent_to_run_and_is_sent_once() {
+    let (w, _) = monitor_world(|_| Script {
+        after: Some(Duration::from_millis(5)),
+        code: 0,
+        output: "",
+    });
+    // The agent is not running: the ending is kept, not lost and not sent into the void.
+    w.engine
+        .monitor_add(w.session.id, spec("echo hi", false, 60))
+        .unwrap();
+    wait_for("the monitor to end", || {
+        w.engine.monitors(w.session.id).is_empty().then_some(())
+    });
+    assert!(user_texts(&w).is_empty());
+
+    w.host.start_session(&w.session).unwrap();
+    w.engine.monitors_deliver();
+    let message = monitor_message(&w);
+    assert!(message.contains("finished"));
+    finish_turn(&w);
+    w.engine.monitors_deliver();
+    assert_eq!(
+        user_texts(&w)
+            .iter()
+            .filter(|text| text.starts_with("[Monitor "))
+            .count(),
+        1
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_chat_holds_a_few_monitors_and_an_empty_command_is_refused() {
+    let (w, _) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "",
+    });
+    assert!(
+        w.engine
+            .monitor_add(w.session.id, spec("  ", false, 60))
+            .is_err()
+    );
+    assert!(
+        w.engine
+            .monitor_add(w.session.id, spec("x", false, 0))
+            .is_err()
+    );
+    for _ in 0..super::monitor::MAX_PER_CHAT {
+        w.engine
+            .monitor_add(w.session.id, spec("sleep 999", false, 600))
+            .unwrap();
+    }
+    assert!(
+        w.engine
+            .monitor_add(w.session.id, spec("sleep 999", false, 600))
+            .is_err()
+    );
+    for monitor in w.engine.monitors(w.session.id) {
+        w.engine.monitor_cancel(w.session.id, &monitor.id).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&w.repo);
+}

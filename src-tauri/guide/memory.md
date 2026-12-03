@@ -2,7 +2,8 @@
 
 Ataraxia keeps one memory for every agent and every chat of the developer: a graph of short notes.
 You reach it through the tools of the `ataraxia` MCP server (`memory_search`, `memory_get`,
-`memory_create`, `memory_update`, `memory_delete`, `memory_link`, `memory_unlink`, `memory_merge`).
+`memory_create`, `memory_update`, `memory_delete`, `memory_link`, `memory_unlink`, `memory_merge`,
+`memory_context_get`, `memory_context_put`).
 They are real tools: call them, not curl. Unlike decisions and flows, you do not ask before saving a
 memory: you keep it as you work. The developer can read, edit and delete every one in Settings
 (Memory) and sees them as a graph from the header.
@@ -79,8 +80,38 @@ right. Then do what they decide:
 - both are true in a way: `memory_update` each so they say it, and `memory_link` them;
 - the new one replaces the old: `memory_link` new `supersedes` old, or delete the old.
 
+## Contextual memory: Journal and User
+
+Besides the notes, two documents are always in your context, so you do not have to search for them.
+They arrive at the top of a message, in `<user>` and `<journal>` tags, each with its `version` and
+its `max_tokens`. When one changes (you, the developer or another chat of the workspace changed it),
+the next message carries the new full text; if the text appears more than once in the conversation,
+the latest copy is the one that counts.
+
+- **User** is the only global document: who the developer is, how they like to work, their goals and
+  particularities, so you can talk to them the way they want. Write what is stable and was shown
+  (said or repeatedly confirmed), not a one-off remark.
+- **Journal** belongs to this workspace: your trajectory in it, and where to pick things up again.
+  It is a meta-memory. Prefer references (a memory id to `memory_get`, a chat title to read with
+  `chats_read`, a file, a PR) to copies of their contents.
+
+Both are replaced in full: `memory_context_put` with `kind`, the whole new `body` and the
+`base_version` you read. Summarize what is there and add to it; do not append blindly, and do not
+drop what still matters. The tool refuses, and says why:
+
+- a stale `base_version` (another writer got there first): you get the current text and version.
+  Merge your change into it and write again;
+- a body over the limit (the answer has the count): consolidate it (merge what repeats, drop what is
+  stale, shorten) and write again.
+
+Update the Journal when you finish a piece of work, when the developer changes direction, and before
+a long conversation would be compacted; update User when you learn something lasting about the
+developer. Secrets are refused. The developer can read, edit, restore earlier versions of and switch
+off each document. A subagent does not see them: paste what it needs into its prompt. Helper
+conversations (BTW, decisions, analysis) do not receive them either.
+
 ## Limits
 
-A title has at most 120 characters, a body 6000, a memory 8 tags. A chat in read-only mode (BTW,
+A title has at most 120 characters, a body 6000, a memory 8 tags. User has at most 1000 tokens and the Journal 2000 (counted conservatively, three characters to a token). A chat in read-only mode (BTW,
 decision discussions) can search and read but not change anything. If memory is switched off in
 Settings, the tools say so and do nothing.

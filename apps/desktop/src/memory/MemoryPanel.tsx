@@ -1,5 +1,5 @@
 import { Network, Plus, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { SettingRow } from "../app/appearance/AppearanceSettings";
 import {
   KIND_LABEL,
@@ -16,6 +16,7 @@ import { Toggle } from "../ui/Overlay";
 import { QuietSelect } from "../ui/QuietSelect";
 import { Loading } from "../ui/State";
 import { GLOBAL, MemoryEditor, scopeName, type WorkspaceName } from "./MemoryEditor";
+import { ContextMemory } from "./ContextMemory";
 import { KindGlyph } from "./KindGlyph";
 import { useMemories } from "./useMemories";
 
@@ -53,6 +54,8 @@ export function MemoryPanel({
     [snapshot, query, kind, scope],
   );
 
+  const showContextProblem = useCallback((message: string) => setProblem(message || null), []);
+
   async function toggle(enabled: boolean) {
     setProblem(null);
     try {
@@ -85,6 +88,8 @@ export function MemoryPanel({
           {problem}
         </p>
       ) : null}
+
+      <ContextMemory workspaceId={currentWorkspaceId} onError={showContextProblem} />
 
       <div className="flex flex-col gap-3 pt-4">
         <div className="flex flex-wrap items-center gap-2">

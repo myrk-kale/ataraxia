@@ -31,8 +31,9 @@ hand over, even if nobody asked for decisions or a flow.
 - `review.md`: comments on components, and changing their priority.
 - `tasks.md`: the developer's own numbered tasks ("#12"), and how to read one. Read it when they
   name a task or ask what is ready to be developed, without waiting for a yes to anything.
-- `schedule.md`: how to be sent a message later (check a release again, retry in a while), the
-  same for every agent. Read it when you need to come back to something, without waiting to be
+- `schedule.md`: how to be sent a message later (check a release again, retry in a while) and how to
+  wait on a CI run, a build or a deploy with a monitor that always wakes you (terminal watchers are
+  refused), the same for every agent. Read it when you need to come back to something, without waiting to be
   asked for decisions or a flow.
 - `memory.md`: the memory shared by every agent and chat, and its `memory_*` tools: what to
   search for and when, what is worth saving, the kinds, the links, and how to settle a conflict.

@@ -12,13 +12,62 @@ developer sees what is scheduled in the chat, under the message box, and can can
 
 Read `api.md` first for the environment variables and how to call the API.
 
-## Waiting on a command you started
+## Waiting on a command or a condition: monitors
 
-To wait for something you started yourself in this session (a test run, a build), a watch or a
-background command of your harness is fine: you get a new turn when it ends, and the developer sees
-it as "Waiting on: ..." until then. Make sure its condition can end. `pgrep -f "pytest -q"` inside
-the watch matches the watch's own command line and never ends; wait on the process id, or on a line
-in the output file, instead.
+To wait for something that takes a while (a CI run, a build, a deploy, a test run), register a
+**monitor**. Ataraxia runs it outside your turn, shows it to the developer as "Waiting on: ...", and
+when it ends, **whatever the reason**, it sends this chat a message that starts with
+`[Monitor <id>]` and you get a turn. A monitor never ends silently:
+
+| it ended because | the message says |
+| --- | --- |
+| the command finished with exit code 0, or the condition came true | `finished, exit code 0` / `condition met` |
+| the command exited with another code | `failed, exit code N` |
+| it ran out of time (it is stopped) | `timed out after N min` |
+| you or the developer cancelled it | `cancelled` |
+| the app was closed while it ran (monitors are not resumed) | `lost` |
+
+Each message carries the end of the output (the last 40 lines). It is the same for every agent and
+the ending is kept until this chat is running again, so a restart does not lose it.
+
+```bash
+curl -sS -X POST "$ATARAXIA_API_URL/v1/monitors" \
+  -H "Authorization: Bearer $ATARAXIA_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d @- <<'JSON'
+{"command": "gh run watch 123 --exit-status", "description": "release run 123", "timeout_minutes": 45}
+JSON
+```
+
+Fields:
+
+- `command` (required): run with the shell in this chat's folder, outside your turn. The monitor ends
+  when it ends. (A watcher is fine *here*: it holds nothing of yours.)
+- `description`: what you are waiting for, in a few words. The developer sees it.
+- `until`: `true` when the command is a **check** instead: Ataraxia runs it again every
+  `interval_seconds` (2 to 3600, default 15) and the monitor ends when it exits 0. Use it for a
+  condition: `{"command": "test -f build/done.txt", "until": true}`.
+- `timeout_minutes`: 1 to 240, default 30. A condition that can never come true ends by timeout and
+  still wakes you. `pgrep -f "pytest -q"` as a check matches its own command line, so it is true at
+  once and tells you nothing: wait on a process id, or on a line in an output file, instead.
+
+At most 5 at once per chat. `GET /v1/monitors` lists them, `DELETE /v1/monitors/<id or its first 8
+characters>` cancels one (you are sent the message of its ending too). When the message says it
+timed out or was lost, check by hand whether what you waited for happened before you register
+another.
+
+### Not in the terminal
+
+Do not wait in the terminal: `gh run watch`, `gh pr checks --watch`, `watch`, `tail -f`, any
+`--watch` flag, `docker logs -f`, `while ...; do sleep N; done` and the like hold your turn until the
+tool times out, the chat looks stuck, and nothing resumes you if the process dies. **Ataraxia
+refuses them** when it is asked to approve the command, and tells you to use a monitor. The same
+command inside a monitor is fine. When the developer asked for the exact command in the terminal, add
+`# ataraxia:allow-watch` to it. Where an agent runs commands without asking for approval, nothing
+refuses them, but the rule is the same.
+
+Your harness's own background tasks and watches are not a replacement: they only wake you in the
+harness that has them, and only while its process lives. Use the monitor.
 
 ## Create one
 

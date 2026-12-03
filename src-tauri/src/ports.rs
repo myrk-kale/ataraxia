@@ -736,6 +736,42 @@ pub trait Store: Send + Sync {
         ))
     }
 
+    /// The current version of a contextual document; `None` when nobody has written it.
+    fn context_head(
+        &self,
+        _kind: crate::domain::ContextKind,
+        _workspace: Option<crate::domain::ids::WorkspaceId>,
+    ) -> Result<Option<crate::domain::ContextDoc>> {
+        Ok(None)
+    }
+    /// The kept versions of a contextual document, the newest first.
+    fn context_versions(
+        &self,
+        _kind: crate::domain::ContextKind,
+        _workspace: Option<crate::domain::ids::WorkspaceId>,
+    ) -> Result<Vec<crate::domain::ContextDoc>> {
+        Ok(Vec::new())
+    }
+    /// Writes the next version of a contextual document if it is still at `base_version` (0 when
+    /// nobody has written it), otherwise answers with the current one and writes nothing. Only the
+    /// latest `keep` versions stay. The check and the write are one step.
+    #[allow(clippy::too_many_arguments)]
+    fn context_write(
+        &self,
+        _kind: crate::domain::ContextKind,
+        _workspace: Option<crate::domain::ids::WorkspaceId>,
+        _base_version: i64,
+        _body: &str,
+        _by: crate::domain::MemoryAuthor,
+        _now: &str,
+        _keep: usize,
+    ) -> Result<crate::domain::ContextWrite> {
+        Err(Error::new(
+            ErrorCode::Invalid,
+            "memories are not available here",
+        ))
+    }
+
     // ---- the workbench
 
     fn workbench_crew(
@@ -1102,4 +1138,21 @@ pub trait EngineEvents: Send + Sync {
     fn navigating(&self, id: crate::domain::browser::TabId, url: &str) -> bool;
     /// A page asked for a window of its own (`target=_blank`, `window.open`).
     fn popup(&self, from: crate::domain::browser::TabId, url: &str);
+}
+
+/// Runs shell commands outside the agents, for the monitors.
+pub trait Shell: Send + Sync {
+    /// Starts `command` in `cwd` and returns at once.
+    fn spawn(&self, command: &str, cwd: &std::path::Path) -> Result<Box<dyn ShellJob>>;
+}
+
+/// A command that is running, or has run.
+pub trait ShellJob: Send {
+    /// `None` while it runs; once it has ended, `Some` with its exit code (`None` inside: it was
+    /// ended by a signal).
+    fn poll(&mut self) -> Result<Option<Option<i32>>>;
+    /// What it wrote, the end of it (stdout and stderr together).
+    fn output(&self) -> String;
+    /// Ends it and everything it started.
+    fn kill(&mut self);
 }
