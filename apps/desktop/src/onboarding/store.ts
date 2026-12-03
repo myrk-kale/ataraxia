@@ -1,5 +1,7 @@
 /**
- * Whether the welcome tour has been shown. The mark is kept in the window's storage with the
+ * Whether the welcome tour has been shown. A later tour does not raise the number to bring everybody
+ * back to it: what changed since is told by What's new (see ../whatsnew), a page at a time. Raise it only
+ * for a tour so different that it is worth showing again from the start. The mark is kept in the window's storage with the
  * version of the tour, so a tour that is rewritten later can be shown again by raising the number,
  * and everybody who has used the app before this existed sees it once as well: they have no mark.
  */
@@ -13,6 +15,16 @@ function storage(): Store | null {
     return window.localStorage;
   } catch {
     return null;
+  }
+}
+
+/** True when the tour was seen at some version: whoever has, is told what is new instead of being toured again. */
+export function hasSeenOnboarding(store: Store | null = storage()): boolean {
+  try {
+    const seen = Number(store?.getItem(ONBOARDING_KEY));
+    return Number.isFinite(seen) && seen >= 1;
+  } catch {
+    return false;
   }
 }
 

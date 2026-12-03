@@ -521,24 +521,17 @@ html.pet-window #root {
   background: transparent;
 }
 
-.pet-bubble {
-  animation: pet-bubble-in 0.32s cubic-bezier(0.2, 1.35, 0.4, 1) both;
-  transform-origin: 50% 100%;
+.pet-letter {
+  color: #203b37;
+  background: linear-gradient(135deg, #f6faf2 82%, #e1eee5);
+  border: 1px solid #93aba1;
+  box-shadow: 0 3px 8px #122b2426;
 }
-
-@keyframes pet-bubble-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pet-bubble {
-    animation: none;
+.pet-letter:hover { background: #fffef8; }
+@media (prefers-reduced-motion: no-preference) {
+  .pet-letter { animation: pet-letter-in .26s ease-out both; }
+  @keyframes pet-letter-in {
+    from { opacity: 0; transform: translateX(-8px) rotate(-2deg); }
+    to { opacity: 1; transform: none; }
   }
 }

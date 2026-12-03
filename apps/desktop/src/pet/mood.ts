@@ -58,6 +58,8 @@ export const FACES: Record<Mood, Face> = {
 /** The body: how it is squashed, where it is, how it leans. */
 export type Pose = {
   face: Face;
+  nuzzle: number;
+  drift: { x: number; y: number };
   /** The eyelids, on top of the face: 1 open, 0 shut. */
   blink: number;
   /** Where it looks, from -1 to 1 on each axis. */
@@ -72,30 +74,6 @@ export type Pose = {
 };
 
 /** How a click (or a series of them) is answered. */
-export type Reaction = { mood: Mood; hold: number; hop: number; squish: number };
-
-/**
- * The answer to the nth click of a series (clicks less than `SERIES_GAP` seconds apart). It is a
- * small story: a poke surprises it, the next makes it laugh, then it is in love, then dizzy, and
- * past that it has had enough.
- */
-export const SERIES_GAP = 1.4;
-export function reactionTo(clicks: number): Reaction {
-  switch (Math.max(1, Math.floor(clicks))) {
-    case 1:
-      return { mood: "surprised", hold: 1.1, hop: 0.9, squish: 0.35 };
-    case 2:
-      return { mood: "happy", hold: 1.6, hop: 1.4, squish: 0.2 };
-    case 3:
-      return { mood: "love", hold: 2.2, hop: 1.1, squish: 0.25 };
-    case 4:
-    case 5:
-      return { mood: "dizzy", hold: 2.4, hop: 0.6, squish: 0.3 };
-    default:
-      return { mood: "annoyed", hold: 2.2, hop: 0.2, squish: 0.5 };
-  }
-}
-
 /** Seconds of quiet after which it dozes off, when nothing is asked of the person. */
 export const SLEEP_AFTER = 75;
 
@@ -135,12 +113,22 @@ export class Animator {
   private blinkAt = -1;
   private quiet = 0;
   private lookNow = { x: 0, y: 0 };
-  private clicks = 0;
+  private cheek = 1;
   private sinceClick = Infinity;
   private bounce = new Spring(170, 9);
   private squash = new Spring(210, 11);
   private lean = new Spring(120, 8);
+  private driftX = new Spring(105, 12);
+  private driftY = new Spring(105, 12);
   private pressed = false;
+
+  drag(dx: number, dy: number) {
+    this.sinceClick = Infinity;
+    this.react("carried", .45);
+    if (this.reduced) return;
+    this.driftX.speed = clamp(this.driftX.speed - dx * .24, -17, 17);
+    this.driftY.speed = clamp(this.driftY.speed - dy * .24, -17, 17);
+  }
   reduced = false;
 
   /** The mood that is showing. */
@@ -164,12 +152,9 @@ export class Animator {
 
   /** A click on the body. */
   poke() {
-    this.clicks = this.sinceClick < SERIES_GAP ? this.clicks + 1 : 1;
+    this.cheek = Math.abs(this.lookNow.x) > .08 ? Math.sign(this.lookNow.x) : -this.cheek;
     this.sinceClick = 0;
-    const answer = reactionTo(this.clicks);
-    this.react(answer.mood, answer.hold);
-    this.jump(answer.hop, answer.squish);
-    this.lean.push((this.clicks % 2 === 0 ? 1 : -1) * 2.2);
+    this.react("love", 1.55);
   }
 
   /** The pointer is down on it (a press that is not yet a click): it is pressed flat while held. */
@@ -202,11 +187,6 @@ export class Animator {
       this.face[key] = lerp(this.face[key], target[key], ease);
     }
 
-    // Attention hops now and then, so it is seen without being shouted.
-    if (mood === "alert" && !this.reduced && Math.floor(this.time / 2.4) !== Math.floor((this.time - span) / 2.4)) {
-      this.jump(0.7, 0.2);
-    }
-
     // It looks where the pointer is, a little less than it could, and when it works it glances about.
     const wander = mood === "working" ? { x: Math.sin(this.time * 0.9) * 0.7, y: -0.15 } : mood === "sleepy" ? { x: 0, y: -0.5 } : { x: 0, y: 0 };
     const aim = mood === "working" || mood === "sleepy" ? wander : look;
@@ -227,6 +207,8 @@ export class Animator {
       if (phase >= 1) this.blinkAt = -1;
     }
 
+    this.driftX.step(span);
+    this.driftY.step(span);
     this.bounce.step(span);
     this.squash.step(span, this.pressed ? -0.18 : 0);
     this.lean.step(span);
@@ -237,6 +219,10 @@ export class Animator {
     const squash = this.squash.value * calm + breath;
     return {
       face: this.face,
+      nuzzle: !this.reduced && this.sinceClick < 1.55 && mood === "love"
+        ? this.cheek * Math.sin(Math.PI * this.sinceClick / 1.55) ** 2 * (.82 + .18 * Math.sin(this.sinceClick * 10)) * calm
+        : 0,
+      drift: { x: Math.tanh(this.driftX.value) * calm, y: Math.tanh(this.driftY.value) * calm },
       blink,
       look: this.lookNow,
       sx: 1 - squash * 0.6 - stretch * 0.5,
