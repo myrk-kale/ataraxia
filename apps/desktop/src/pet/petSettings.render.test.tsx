@@ -35,6 +35,23 @@ describe("the companion's settings", () => {
     expect(stored().mode).toBe("pet");
   });
 
+  it("remembers the finish and resets it while hidden", () => {
+    act(() => byText("Satin").click());
+    expect(stored().finish).toBe("satin");
+    expect(byText("Satin").getAttribute("aria-pressed")).toBe("true");
+    act(() => byText("Reset").click());
+    expect(stored()).toMatchObject({ mode: "off", finish: "glass" });
+  });
+
+  it("dives on the second of two quick pokes", () => {
+    const pet = host.querySelector<HTMLElement>(".manta")!;
+    act(() => byLabel("Pet Ata").click());
+    expect(pet.dataset.diving).toBeUndefined();
+    act(() => byLabel("Pet Ata").click());
+    expect(pet.dataset.diving).toBe("true");
+
+  });
+
   it("changes the colour", () => {
     act(() => byLabel("Colour #e2a03f").click());
     expect(stored().color).toBe("#e2a03f");
@@ -53,6 +70,6 @@ describe("the companion's settings", () => {
     act(() => byText("On").click());
     act(() => byLabel("Colour #e0695f").click());
     act(() => byText("Reset").click());
-    expect(stored()).toMatchObject({ mode: "pet", color: "#5b8def" });
+    expect(stored()).toMatchObject({ mode: "pet", color: "#191a1e" });
   });
 });

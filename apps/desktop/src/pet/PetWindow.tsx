@@ -118,11 +118,12 @@ export function PetWindow() {
   useEffect(() => {
     let save = 0;
     const stop = win.onMoved(async ({ payload }) => {
-      if (performance.now() - ownMove.current < 400) return;
+      if (!press.current?.moved && performance.now() - ownMove.current < 400) return;
       const scale = await win.scaleFactor();
       const at = payload.toLogical(scale);
+      const previous = place.current;
       place.current = placeFrom({ x: at.x, y: at.y }, layoutFor(sizeRef.current, sideRef.current));
-      body.current?.react("carried", 0.5);
+      if (previous) body.current?.drag(place.current.x - previous.x, place.current.y - previous.y);
       window.clearTimeout(save);
       save = window.setTimeout(() => savePlace(place.current), 250);
     });
@@ -150,10 +151,10 @@ export function PetWindow() {
     return () => window.clearInterval(timer);
   }, [win]);
 
-  // A new request is noticed: a hop, so the eye is drawn to it without a sound.
+  // Each new request knocks, including consecutive requests in the same chat.
   const headKey = head?.key ?? null;
   useEffect(() => {
-    if (headKey) body.current?.jump();
+    if (headKey) body.current?.knock();
   }, [headKey]);
 
   function openHead() {
@@ -178,7 +179,7 @@ export function PetWindow() {
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < DRAG_FROM) return;
     start.moved = true;
     body.current?.press(false);
-    body.current?.react("carried", 0.6);
+    body.current?.drag(event.clientX - start.x, event.clientY - start.y);
     void win.startDragging();
   }
 
@@ -205,6 +206,7 @@ export function PetWindow() {
     const items = await Menu.new({
       items: [
         { text: "Open Ataraxia", action: command("show-app") },
+        { text: "Dive", action: () => body.current?.dive() },
         { text: "Companion settings…", action: command("settings") },
         { item: "Separator" },
         { text: "Hide the companion", action: command("hide") },
@@ -223,31 +225,38 @@ export function PetWindow() {
       {head && side ? (
         <button
           key={head.key}
-          className="pet-bubble absolute flex flex-col gap-1 rounded-cg-lg border border-cg-line-strong bg-cg-float px-3.5 py-2.5 text-left text-cg-ink shadow-cg-pop hover:bg-cg-tint focus-visible:outline-2 focus-visible:outline-cg-accent"
+          className="pet-letter absolute flex flex-col justify-center gap-1 rounded-cg-lg px-4 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-cg-accent"
           style={{ left: (layout.width - BUBBLE_WIDTH) / 2, top: bubbleTop, width: BUBBLE_WIDTH, height: BUBBLE_HEIGHT - 6 }}
           type="button"
           onClick={openHead}
         >
-          <span className="flex items-center justify-between gap-2 text-small text-cg-muted-strong">
-            <span className="min-w-0 truncate font-medium">{name}: {head.title}</span>
-            {waiting > 1 ? <span className="flex-none rounded-full bg-cg-tint px-1.5 text-cg-muted-strong">{waiting} waiting</span> : null}
+          <span className="flex items-center justify-between gap-2 text-small font-medium">
+            <span>{head.kind === "question" ? "Question for you" : "Permission request"}</span>
+            {waiting > 1 && <span>{waiting} waiting</span>}
           </span>
-          <span className="line-clamp-3 text-ui leading-snug">{head.text}</span>
+          <span className="line-clamp-2 text-ui font-semibold leading-tight">{head.text}</span>
+          <span className="flex items-center justify-between gap-2 text-small">
+            <span className="truncate">{head.title}</span>
+            <span className="shrink-0 font-medium">Open chat ↗</span>
+          </span>
         </button>
       ) : null}
       <div
-        aria-label={head ? `${name} has something for you: ${head.text}. Press to open the chat.` : `${name}. Press to poke it, drag to move it.`}
+        aria-label={head ? `${name} has something for you: ${head.text}. Press to open the chat.` : `${name}. Press to pet it, drag to move it.`}
         className="absolute cursor-grab touch-none rounded-full outline-offset-2 focus-visible:outline-2 focus-visible:outline-cg-accent active:cursor-grabbing"
         role="button"
         style={{ left: layout.body.left, top: layout.body.top, width: size, height: size }}
         tabIndex={0}
         onKeyDown={key}
-        onPointerCancel={up}
+        onPointerCancel={() => {
+          press.current = null;
+          body.current?.press(false);
+        }}
         onPointerDown={down}
         onPointerMove={move}
         onPointerUp={up}
       >
-        <LiquidPet color={view?.config.color ?? "#5b8def"} look={look} mood={mood} ref={body} size={size} />
+        <LiquidPet markings={view?.config.markings} finish={view?.config.finish} color={view?.config.color ?? "#191a1e"} look={look} mood={mood} ref={body} size={size} />
       </div>
     </div>
   );
