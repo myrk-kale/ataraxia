@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-03
+
 ### Added
 
 - Contextual memory: two documents that are always in front of the agents, next to the notes of the
