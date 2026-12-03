@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.36.1] - 2026-12-03
+
 ### Changed
 
 - macOS: ⌘Q and the app menu's Quit now ask for confirmation before closing the app, as Chrome does.
