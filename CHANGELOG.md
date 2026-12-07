@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-07
+
 ### Changed
 
 - Ataraxia runs your MCP servers, not the agent's harness. Every chat reaches them through the
