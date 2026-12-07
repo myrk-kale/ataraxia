@@ -17,6 +17,7 @@ use super::backend::{
     AgentBackend, BackendContext, BackendSession, Launch, api_env, compose_env, profile_args,
     profile_program,
 };
+use super::isolated_home;
 use super::opencode::{Dialect, launch_acp};
 use super::process::resolve_binary;
 use crate::domain::{Error, ErrorCode, Result};
@@ -89,7 +90,31 @@ impl AgentBackend for AntigravityBackend {
             api_env(ctx.session_id, ctx.api.as_ref()),
             ctx.launch.as_ref(),
         ));
-        launch_acp(Dialect::Antigravity, ctx, program, args, env, Vec::new())
+        // Its own servers and skills (~/.gemini/config/mcp_config.json, ...) stay out: the chat's
+        // are Ataraxia's. The sign-in is found through the home, so it gets one that links to
+        // everything else.
+        let launch_env = ctx
+            .launch
+            .as_ref()
+            .map(|launch| launch.env.as_slice())
+            .unwrap_or(&[]);
+        if let Some(home) = isolated_home::for_chat(&ctx.config, ctx.session_id, launch_env) {
+            env.push(("HOME".into(), home.to_string_lossy().into_owned()));
+        } else if ctx.config.mcp_config_path.is_some() {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "could not isolate Antigravity's configuration",
+            ));
+        }
+        launch_acp(
+            Dialect::Antigravity,
+            ctx,
+            program,
+            args,
+            env,
+            Vec::new(),
+            None,
+        )
     }
 }
 

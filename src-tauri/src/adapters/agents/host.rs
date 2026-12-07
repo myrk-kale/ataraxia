@@ -20,7 +20,6 @@ use super::backend::{
     split_command,
 };
 use super::process::resolve_program;
-use super::process_tree::{ProcessDiscovery, ProcessIdentity, ProcessSnapshot};
 use super::registry::ProviderRegistry;
 use super::{
     attachments,
@@ -116,8 +115,9 @@ struct Inner {
     guide: Mutex<Option<PathBuf>>,
     /// Issues the local API tokens that agent processes start with.
     api: Mutex<Option<Arc<dyn ApiGateway>>>,
-    /// Reaches the remote MCP servers Ataraxia signs in to, for the chats that run (see `mcp_proxy`).
-    mcp_proxy: std::sync::OnceLock<Arc<super::mcp_proxy::McpProxy>>,
+    /// Runs the developer's MCP servers for the chats that run, in place of their harness (see
+    /// `mcp_hub`).
+    mcp_hub: std::sync::OnceLock<Arc<super::mcp_hub::McpHub>>,
     /// Reviews permission requests for the harnesses that cannot (set once the engine exists).
     reviewer: std::sync::OnceLock<Arc<dyn crate::ports::PermissionReviewer>>,
     /// What is put in front of a chat's message: the news of the workbench it is on.
@@ -148,7 +148,7 @@ impl AgentHost {
                 handoffs: Mutex::new(HashMap::new()),
                 guide: Mutex::new(None),
                 api: Mutex::new(None),
-                mcp_proxy: std::sync::OnceLock::new(),
+                mcp_hub: std::sync::OnceLock::new(),
                 reviewer: std::sync::OnceLock::new(),
                 preface: std::sync::OnceLock::new(),
                 usage: Mutex::new(HashMap::new()),
@@ -169,10 +169,11 @@ impl AgentHost {
         self
     }
 
-    /// Puts the remote MCP servers Ataraxia signs in to behind the app: an agent is given a local
-    /// address, and the sign-in is presented as it stands at each call (needs the local API).
-    pub fn with_mcp_proxy(self, proxy: Arc<super::mcp_proxy::McpProxy>) -> Self {
-        let _ = self.inner.mcp_proxy.set(proxy);
+    /// Has the app run the developer's MCP servers, reached by every agent through the
+    /// `ataraxia-mcp` server of the local API, instead of each harness starting its own (needs the
+    /// local API).
+    pub fn with_mcp_hub(self, hub: Arc<super::mcp_hub::McpHub>) -> Self {
+        let _ = self.inner.mcp_hub.set(hub);
         self
     }
 
@@ -232,6 +233,9 @@ impl AgentHost {
             backend.shutdown();
             self.inner.revoke(token.as_deref());
         }
+        if let Some(hub) = self.inner.mcp_hub.get() {
+            hub.forget_all();
+        }
     }
 }
 
@@ -266,6 +270,13 @@ impl Inner {
         live.current.store(false, Ordering::SeqCst);
         live.backend.shutdown();
         self.revoke(live.api_token.as_deref());
+    }
+
+    /// Closes the MCP servers the app ran for a chat whose agent is gone.
+    fn close_servers(&self, session_id: SessionId) {
+        if let Some(hub) = self.mcp_hub.get() {
+            hub.forget(session_id);
+        }
     }
 
     fn revoke(&self, token: Option<&str>) {
@@ -1108,13 +1119,16 @@ impl AgentHost {
         &self,
         session_id: &SessionId,
         text: &str,
-        uploads: Vec<ImageUpload>,
+        mut uploads: Vec<ImageUpload>,
     ) -> Result<TurnId> {
         let text = text.trim();
         if text.is_empty() && uploads.is_empty() {
             return Err(Error::new(ErrorCode::Invalid, "prompt is empty"));
         }
-        if let Some((command, args)) = split_command(text) {
+        let slash = split_command(text);
+        let mcp_prompt = slash.filter(|(name, _)| name.starts_with(super::mcp_hub::PROMPT_PREFIX));
+        let is_command = slash.is_some() && mcp_prompt.is_none();
+        if let Some((command, args)) = slash.filter(|_| is_command) {
             let backend = self
                 .inner
                 .sessions
@@ -1149,10 +1163,32 @@ impl AgentHost {
                 }
             }
         }
-        let images = self.store_images(session_id, &uploads)?;
         let turn_id = TurnId::new();
         self.follow_profile(session_id)?;
         self.ensure_running(session_id)?;
+        let expanded = if let Some((command, args)) = mcp_prompt {
+            if self
+                .inner
+                .sessions
+                .lock()
+                .get(session_id)
+                .is_some_and(|live| live.active_turn.is_some())
+            {
+                return Err(Error::new(ErrorCode::Invalid, "a turn is already running"));
+            }
+            let hub =
+                self.inner.mcp_hub.get().ok_or_else(|| {
+                    Error::new(ErrorCode::Unsupported, "MCP prompts are unavailable")
+                })?;
+            let (expanded, images) = hub
+                .expand_prompt_command(*session_id, command, args)
+                .map_err(|error| Error::new(ErrorCode::Invalid, error))?;
+            uploads.extend(images);
+            Some(expanded)
+        } else {
+            None
+        };
+        let images = self.store_images(session_id, &uploads)?;
         let guide_index = self.inner.guide.lock().clone();
         let workspace = self
             .inner
@@ -1172,7 +1208,6 @@ impl AgentHost {
             // The first message of each agent process says what Ataraxia is; later ones do not.
             // A command goes out as it is, since the harness only runs one at the very start of
             // the message; the introduction waits for the next message.
-            let is_command = split_command(text).is_some();
             let guide_intro = live.chat && !live.introduced && guide_index.is_some() && !is_command;
             let config_intro =
                 !live.config_introduced && !live.agent_config_preamble.is_empty() && !is_command;
@@ -1225,7 +1260,7 @@ impl AgentHost {
         };
 
         // The first message after a switch also tells the new agent where the old conversation is.
-        let handoff = if split_command(text).is_some() {
+        let handoff = if is_command {
             None
         } else {
             self.inner.handoffs.lock().remove(session_id)
@@ -1260,7 +1295,7 @@ impl AgentHost {
         // What the other agents of the chat's workbench did while this one was not looking. It
         // goes with the message and is not part of what the chat shows as the person's words.
         if is_chat
-            && split_command(text).is_none()
+            && !is_command
             && let Some(preface) = self
                 .inner
                 .preface
@@ -1269,7 +1304,10 @@ impl AgentHost {
         {
             sent.push_str(&preface);
         }
-        sent.push_str(text);
+        sent.push_str(expanded.as_deref().unwrap_or(text));
+        if text.contains("@\"mcp:") {
+            sent.push_str("\n\n[Ataraxia] To resolve an @\"mcp:SERVER URI\" mention, URL-decode SERVER and call ataraxia-mcp read_resource with that server and the URI.");
+        }
         let files: Vec<ImageFile> = images
             .iter()
             .filter(|image| image.attachment.mime.starts_with("image/"))
@@ -1699,89 +1737,36 @@ impl AgentRuntime for AgentHost {
     }
 
     fn mcp_processes(&self) -> Result<Vec<McpProcessInfo>> {
-        let live_sessions: Vec<_> = self
-            .inner
-            .sessions
-            .lock()
-            .iter()
-            .filter(|(_, live)| live.backend.is_alive())
-            .map(|(session_id, live)| {
-                (
-                    *session_id,
-                    live.backend.process_id(),
-                    live.mcp_servers.clone(),
-                )
-            })
-            .collect();
-        let process_snapshot = ProcessSnapshot::new();
+        let Some(hub) = self.inner.mcp_hub.get() else {
+            return Ok(Vec::new());
+        };
         let mut rows = Vec::new();
-        let mut owners: HashMap<(SessionId, u32), std::collections::HashSet<String>> =
-            HashMap::new();
-
-        for (session_id, harness_pid, servers) in live_sessions {
-            let Some(session) = self.inner.store.get_session(session_id)? else {
+        for state in hub.states() {
+            let Some(session) = self.inner.store.get_session(state.session)? else {
                 continue;
             };
             let (workspace_id, workspace_name) = session_workspace(&*self.inner.store, &session)?;
-            for (server_name, server) in servers {
-                let base = McpProcessInfo {
-                    session_id,
-                    workspace_id,
-                    workspace_name: workspace_name.clone(),
-                    session_title: session.title.clone(),
-                    provider: session.provider,
-                    server_name: server_name.clone(),
-                    status: McpProcessStatus::Unidentified,
-                    pid: None,
-                    process_started_at: None,
-                };
-                let command = server.get("command").and_then(Value::as_str);
-                if command.is_none() && server.get("url").and_then(Value::as_str).is_some() {
-                    let mut row = base;
-                    row.status = McpProcessStatus::Remote;
-                    rows.push(row);
-                    continue;
-                }
-                let discovery = match (harness_pid, command) {
-                    (Some(pid), Some(_)) => process_snapshot.find_mcp_processes(pid, &server),
-                    _ => ProcessDiscovery::Unidentified,
-                };
-                match discovery {
-                    ProcessDiscovery::Running(processes) if !processes.is_empty() => {
-                        for process in processes {
-                            let mut row = base.clone();
-                            row.status = McpProcessStatus::Running;
-                            row.pid = Some(process.pid);
-                            row.process_started_at = Some(process.started_at);
-                            owners
-                                .entry((session_id, process.pid))
-                                .or_default()
-                                .insert(server_name.clone());
-                            rows.push(row);
-                        }
-                    }
-                    ProcessDiscovery::NotDetected => {
-                        let mut row = base;
-                        row.status = McpProcessStatus::NotDetected;
-                        rows.push(row);
-                    }
-                    ProcessDiscovery::Running(_) | ProcessDiscovery::Unidentified => {
-                        rows.push(base);
-                    }
-                }
-            }
-        }
-
-        for row in &mut rows {
-            let Some(pid) = row.pid else { continue };
-            if owners
-                .get(&(row.session_id, pid))
-                .is_some_and(|servers| servers.len() > 1)
-            {
-                row.status = McpProcessStatus::Unidentified;
-                row.pid = None;
-                row.process_started_at = None;
-            }
+            let status = if state.process.is_some() {
+                McpProcessStatus::Running
+            } else if state.error.is_some() && !state.connected {
+                McpProcessStatus::Failed
+            } else if state.remote {
+                McpProcessStatus::Remote
+            } else {
+                McpProcessStatus::Idle
+            };
+            rows.push(McpProcessInfo {
+                session_id: state.session,
+                workspace_id,
+                workspace_name,
+                session_title: session.title.clone(),
+                provider: session.provider,
+                server_name: state.name,
+                status,
+                pid: state.process.map(|(pid, _)| pid),
+                process_started_at: state.process.map(|(_, started)| started),
+                error: state.error.filter(|_| !state.connected),
+            });
         }
         Ok(rows)
     }
@@ -1793,32 +1778,12 @@ impl AgentRuntime for AgentHost {
         pid: u32,
         process_started_at: u64,
     ) -> Result<()> {
-        let (harness_pid, server) = {
-            let sessions = self.inner.sessions.lock();
-            let live = sessions
-                .get(session_id)
-                .filter(|live| live.backend.is_alive())
-                .ok_or_else(|| Error::new(ErrorCode::NotFound, "agent session is not running"))?;
-            let harness_pid = live.backend.process_id().ok_or_else(|| {
-                Error::new(
-                    ErrorCode::Unsupported,
-                    "this harness has no local process id",
-                )
-            })?;
-            let server =
-                live.mcp_servers.get(server_name).cloned().ok_or_else(|| {
-                    Error::new(ErrorCode::NotFound, "MCP server is not configured")
-                })?;
-            (harness_pid, server)
-        };
-        ProcessSnapshot::new().stop_mcp_process(
-            harness_pid,
-            &server,
-            ProcessIdentity {
-                pid,
-                started_at: process_started_at,
-            },
-        )
+        let hub = self
+            .inner
+            .mcp_hub
+            .get()
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "no MCP servers run in the app"))?;
+        hub.stop(*session_id, server_name, pid, process_started_at)
     }
 
     fn start_session(&self, session: &ChatSession) -> Result<()> {
@@ -1901,9 +1866,9 @@ impl AgentRuntime for AgentHost {
                     root.to_path_buf(),
                 )
                 .policy_for(session.workspace_id, session.repository_id);
-                // The proxy needs the chat's API token to be reached by.
-                policy.proxy_oauth =
-                    self.inner.mcp_proxy.get().is_some() && self.inner.api.lock().is_some();
+                // The agent reaches the app's servers with the chat's API token.
+                policy.app_runs_servers =
+                    self.inner.mcp_hub.get().is_some() && self.inner.api.lock().is_some();
                 AgentConfiguration::load_with(
                     &worktree.path,
                     session.id,
@@ -1915,7 +1880,7 @@ impl AgentRuntime for AgentHost {
             None => AgentConfiguration::default(),
         };
         let mut agent_config = agent_config;
-        let agent_config_preamble = if session.provider == ProviderKind::Claude {
+        let mut agent_config_preamble = if session.provider == ProviderKind::Claude {
             agent_config.instructions_preamble.clone()
         } else {
             agent_config.preamble.clone()
@@ -1955,14 +1920,50 @@ impl AgentRuntime for AgentHost {
             .as_ref()
             .map(|gateway| gateway.issue(session_id, !session.kind.read_only()));
         let api_token = api.as_ref().map(|access| access.token.clone());
-        // The remote servers Ataraxia signs in to are reached through the app, so a token that
-        // runs out, or a sign-in made later, needs no restart of the agent.
-        if let (Some(access), Some(proxy)) = (&api, self.inner.mcp_proxy.get()) {
-            agent_config.route_through_proxy(session_id, access, proxy);
+        // The developer's servers are the app's to run: the harness is given none of them, only
+        // the `ataraxia-mcp` server that reaches them. A server that fails to start, dies or needs
+        // signing in again is then started again on the next call, whatever the harness.
+        let hub = self.inner.mcp_hub.get().filter(|_| api.is_some());
+        if let Some(hub) = hub {
+            let servers = std::mem::take(&mut agent_config.mcp_servers);
+            // The servers are read again while the chat runs, so one added, changed or switched
+            // off in Settings reaches it without a restart. Nothing is written for it.
+            let resolver: super::mcp_hub::Resolver = {
+                let store = Arc::clone(&self.inner.store);
+                let root = config_root.clone();
+                let path = worktree.path.clone();
+                let fingerprint = repository_mcp_fingerprint.clone();
+                let (workspace, repository) = (session.workspace_id, session.repository_id);
+                Arc::new(move || {
+                    let root = root.as_ref()?;
+                    let mut policy =
+                        super::resources::ResourceManager::new(Arc::clone(&store), root.clone())
+                            .policy_for(workspace, repository);
+                    policy.app_runs_servers = true;
+                    AgentConfiguration::load_with(
+                        &path,
+                        session_id,
+                        None,
+                        fingerprint.as_deref(),
+                        &policy,
+                    )
+                    .ok()
+                    .map(|config| config.mcp_servers)
+                })
+            };
+            hub.register(session_id, &worktree.path, &servers, Some(resolver));
+            let summary = hub.summary(&servers);
+            if !summary.is_empty() {
+                if !agent_config_preamble.is_empty() {
+                    agent_config_preamble.push_str("\n\n");
+                }
+                agent_config_preamble.push_str(&summary);
+                agent_config_preamble.push_str("\n\n");
+            }
         }
         // The app's own MCP server uses the same token as the chat's local API.
         if let Some(access) = &api
-            && let Err(error) = agent_config.attach_ataraxia_server(access)
+            && let Err(error) = agent_config.attach_ataraxia_server(access, hub.is_some())
         {
             self.inner.revoke(api_token.as_deref());
             return Err(error);
@@ -2398,6 +2399,7 @@ impl AgentRuntime for AgentHost {
             self.inner.persist_subagents(*session_id, &live.subagents);
             self.inner.retire(&live);
         }
+        self.inner.close_servers(*session_id);
     }
 
     fn session_commands(&self, session_id: &SessionId) -> Result<Vec<SlashCommand>> {
@@ -2412,6 +2414,14 @@ impl AgentRuntime for AgentHost {
             .unwrap_or_default())
     }
 
+    fn mcp_composer_items(&self, session: SessionId, mentions: bool) -> Vec<ComposerResource> {
+        self.inner
+            .mcp_hub
+            .get()
+            .map(|hub| hub.composer_items(session, mentions))
+            .unwrap_or_default()
+    }
+
     fn session_composer_resources(&self, session_id: &SessionId) -> Result<Vec<ComposerResource>> {
         let session = {
             let sessions = self.inner.sessions.lock();
@@ -2419,7 +2429,11 @@ impl AgentRuntime for AgentHost {
                 (
                     Arc::clone(&live.backend),
                     live.skills.clone(),
-                    live.mcp_servers.keys().cloned().collect::<Vec<_>>(),
+                    // The servers the app runs for the chat; the harness's own are only the app's.
+                    match self.inner.mcp_hub.get() {
+                        Some(hub) => hub.names(*session_id),
+                        None => live.mcp_servers.keys().cloned().collect::<Vec<_>>(),
+                    },
                 )
             })
         };
@@ -2517,6 +2531,9 @@ impl AgentRuntime for AgentHost {
             }
             Arc::clone(&live.backend)
         };
+        if let Some(hub) = self.inner.mcp_hub.get() {
+            hub.cancel_session(*session_id);
+        }
         backend.cancel()
     }
 
@@ -4174,6 +4191,34 @@ mod tests {
                 Arc::new(Wrapped(inner, prompts)) as Arc<dyn BackendSession>
             })
         }
+    }
+
+    #[test]
+    fn an_mcp_prompt_command_expands_for_the_agent_and_stays_literal_in_the_chat() {
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let h = harness_with_backend(Arc::new(Recorder(Arc::clone(&prompts))));
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Arc::new(super::super::mcp_hub::McpHub::new(dir.path().to_path_buf()));
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mock_mcp_server.py"
+        );
+        let servers = serde_json::json!({"sample": {"command": "python3", "args": [fixture]}});
+        hub.register(h.session.id, dir.path(), servers.as_object().unwrap(), None);
+        assert!(h.host.inner.mcp_hub.set(Arc::clone(&hub)).is_ok());
+
+        let command = "/mcp__sample__greet Ada";
+        h.host.prompt(&h.session.id, command).unwrap();
+        assert!(prompts.lock()[0].contains("Hello Ada"));
+        assert!(!prompts.lock()[0].contains(command));
+        let chat = h.host.snapshot(&h.session.id).unwrap();
+        assert!(
+            chat.items
+                .iter()
+                .any(|item| matches!(item, ChatItem::Message(message)
+            if message.role == ChatRole::User && message.text == command))
+        );
+        hub.forget(h.session.id);
     }
 
     #[test]

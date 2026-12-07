@@ -9,7 +9,7 @@
 //! The server speaks only what `curl` needs: HTTP/1.1, one request per connection, JSON in and out.
 
 mod chats;
-mod mcp;
+pub(crate) mod mcp;
 pub(crate) use mcp::CODE_GRAPH_INSTRUCTIONS;
 
 use std::io::{ErrorKind, Read, Write};
@@ -30,10 +30,7 @@ use crate::domain::{
     DecisionState, Error, ErrorCode, InsightEvent, PermissionQuestion, QuestionOption, Result,
 };
 use crate::files::FileServer;
-use crate::ports::{
-    AgentRuntime, ApiAccess, ApiGateway, Database, Git, InsightSink, McpForward, McpForwarded,
-    RemoteMcp,
-};
+use crate::ports::{AgentRuntime, ApiAccess, ApiGateway, Database, Git, InsightSink};
 
 // ------------------------------------------------------------------ errors
 
@@ -144,6 +141,12 @@ pub enum Endpoint {
     GetTask,
     ShareFile,
     UnshareFile,
+    McpTools,
+    McpCall,
+    McpResources,
+    McpReadResource,
+    McpPrompts,
+    McpGetPrompt,
 }
 
 pub struct Route {
@@ -348,6 +351,54 @@ pub const ROUTES: &[Route] = &[
         description: "Read one of the developer's tasks by its number (the 12 of \"#12\"): title, notes and status.",
         write: false,
     },
+    Route {
+        endpoint: Endpoint::McpTools,
+        method: "GET",
+        path: "/v1/mcp/tools",
+        status: 200,
+        description: "The developer's MCP servers, which Ataraxia runs for this chat, with their tools. Query: server? (that server's tools with input schemas), tool? (one of them). The same as the list_tools tool of the ataraxia-mcp MCP server.",
+        write: false,
+    },
+    Route {
+        endpoint: Endpoint::McpCall,
+        method: "POST",
+        path: "/v1/mcp/call",
+        status: 200,
+        description: "Call a tool of one of the developer's MCP servers. Body: server, tool, arguments? (object). Answers with the server's result (content, isError). The same as the call_tool tool of the ataraxia-mcp MCP server.",
+        write: false,
+    },
+    Route {
+        endpoint: Endpoint::McpResources,
+        method: "GET",
+        path: "/v1/mcp/resources",
+        status: 200,
+        description: "The resources and resource templates of the developer's MCP servers. Query: server? (one of them). The same as the list_resources tool of the ataraxia-mcp MCP server.",
+        write: false,
+    },
+    Route {
+        endpoint: Endpoint::McpReadResource,
+        method: "GET",
+        path: "/v1/mcp/resource",
+        status: 200,
+        description: "Read a resource of one of the developer's MCP servers. Query: server, uri. Text comes back as text, a picture as a picture, other binary content as the path of a saved file.",
+        write: false,
+    },
+    Route {
+        endpoint: Endpoint::McpPrompts,
+        method: "GET",
+        path: "/v1/mcp/prompts",
+        status: 200,
+        description: "The prompts of the developer's MCP servers, with their arguments. Query: server? (one of them).",
+        write: false,
+    },
+    Route {
+        endpoint: Endpoint::McpGetPrompt,
+        method: "POST",
+        path: "/v1/mcp/prompt",
+        status: 200,
+        description: "Get a prompt of one of the developer's MCP servers, filled in. Body: server, prompt, arguments? (object of strings).",
+        write: false,
+    },
 ];
 
 impl Endpoint {
@@ -439,6 +490,31 @@ fn arg_str(args: &Value, key: &str) -> String {
         .unwrap_or_default()
         .trim()
         .to_string()
+}
+
+fn optional_text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn required_text<'a>(args: &'a Value, key: &str) -> ApiResult<&'a str> {
+    optional_text(args, key).ok_or_else(|| ApiError::invalid(format!("`{key}` is required")))
+}
+
+/// An object argument: absent is empty, and one sent as a JSON string (as some models do) is read.
+fn object_arg(args: &Value, key: &str) -> ApiResult<Value> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(json!({})),
+        Some(Value::Object(map)) => Ok(Value::Object(map.clone())),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(json!({})),
+        Some(Value::String(text)) => match serde_json::from_str::<Value>(text) {
+            Ok(Value::Object(map)) => Ok(Value::Object(map)),
+            _ => Err(ApiError::invalid(format!("`{key}` must be a JSON object"))),
+        },
+        Some(_) => Err(ApiError::invalid(format!("`{key}` must be a JSON object"))),
+    }
 }
 
 fn not_found(message: &str) -> ApiError {
@@ -544,6 +620,93 @@ impl Browsing for crate::app::browser::Browser {
     }
 }
 
+pub struct McpResourceEvents {
+    pub(crate) receiver: std::sync::mpsc::Receiver<Value>,
+    pub(crate) remove_listener: Box<dyn Fn() + Send>,
+}
+
+impl Drop for McpResourceEvents {
+    fn drop(&mut self) {
+        (self.remove_listener)();
+    }
+}
+
+/// The developer's MCP servers, which the app runs for each chat.
+pub trait McpServers: Send + Sync {
+    /// Every server of the chat, how it stands, and its tools in a line each.
+    fn catalog(&self, session: SessionId) -> Value;
+    /// A server's tools with their input schemas, or one of them.
+    fn tools(
+        &self,
+        session: SessionId,
+        server: &str,
+        tool: Option<&str>,
+    ) -> std::result::Result<Value, String>;
+    /// Calls a tool; the server's result as it is. A chat that may not write calls only the
+    /// tools that say they only read.
+    fn call(
+        &self,
+        session: SessionId,
+        server: &str,
+        tool: &str,
+        arguments: Value,
+        write: bool,
+        call_id: Option<&str>,
+    ) -> std::result::Result<Value, String>;
+    /// The agent gave up on its call `call_id`: the server is told to stop.
+    fn cancel(&self, session: SessionId, call_id: &str);
+    /// The resources and resource templates of one server, or of every one.
+    fn resources(
+        &self,
+        session: SessionId,
+        server: Option<&str>,
+    ) -> std::result::Result<Value, String>;
+    /// Reads a resource, as tool content (text, a picture, or the path of a saved file).
+    fn read_resource(
+        &self,
+        session: SessionId,
+        server: &str,
+        uri: &str,
+    ) -> std::result::Result<Value, String>;
+    fn resource_contents(
+        &self,
+        _session: SessionId,
+        _server: &str,
+        _uri: &str,
+    ) -> std::result::Result<Value, String> {
+        Err("native MCP resource reads are unavailable".into())
+    }
+
+    fn resource_subscription(
+        &self,
+        _session: SessionId,
+        _server: &str,
+        _uri: &str,
+        _subscribe: bool,
+    ) -> std::result::Result<(), String> {
+        Err("MCP resource subscriptions are unavailable".into())
+    }
+
+    fn resource_events(&self, _session: SessionId) -> Option<McpResourceEvents> {
+        None
+    }
+
+    /// The prompts of one server, or of every one.
+    fn prompts(
+        &self,
+        session: SessionId,
+        server: Option<&str>,
+    ) -> std::result::Result<Value, String>;
+    /// A prompt filled in with its arguments, as tool content.
+    fn prompt(
+        &self,
+        session: SessionId,
+        server: &str,
+        prompt: &str,
+        arguments: Value,
+    ) -> std::result::Result<Value, String>;
+}
+
 /// Files an agent can put on offer on the local file server.
 pub trait FileSharing: Send + Sync {
     /// Offers a file. The path is already vetted: canonical, a file, and one the chat may publish.
@@ -578,6 +741,10 @@ pub struct ApiService {
     workbench: Option<Arc<dyn Workbench>>,
     files: Option<Arc<dyn FileSharing>>,
     browser: Option<Arc<dyn Browsing>>,
+    mcp_servers: Option<Arc<dyn McpServers>>,
+    /// Answering as the `ataraxia-mcp` MCP server (`/mcp/servers`): only the tools that reach the
+    /// developer's servers.
+    gateway: bool,
     runtime: Option<Weak<dyn AgentRuntime>>,
     /// Tells the window what a write changed, so an open tab shows it without being reloaded.
     sink: Option<Arc<dyn InsightSink>>,
@@ -595,9 +762,102 @@ impl ApiService {
             workbench: None,
             files: None,
             browser: None,
+            mcp_servers: None,
+            gateway: false,
             runtime: None,
             sink: None,
         }
+    }
+
+    pub fn with_mcp_servers(mut self, servers: Option<Arc<dyn McpServers>>) -> Self {
+        self.mcp_servers = servers;
+        self
+    }
+
+    fn mcp_hub(&self) -> ApiResult<&Arc<dyn McpServers>> {
+        self.mcp_servers
+            .as_ref()
+            .ok_or_else(|| not_found("MCP servers are not available here"))
+    }
+
+    /// `GET /v1/mcp/tools`, and the `list_tools` tool.
+    fn mcp_tools(&self, args: &Value) -> ApiResult<Value> {
+        let hub = self.mcp_hub()?;
+        let server = args
+            .get("server")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty());
+        let tool = args
+            .get("tool")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty());
+        match server {
+            None if tool.is_some() => Err(ApiError::invalid("name the `server` of the tool")),
+            None => Ok(hub.catalog(self.scope)),
+            Some(server) => hub
+                .tools(self.scope, server, tool)
+                .map_err(ApiError::invalid),
+        }
+    }
+
+    /// `GET /v1/mcp/resources`, and the `list_resources` tool.
+    fn mcp_resources(&self, args: &Value) -> ApiResult<Value> {
+        let server = optional_text(args, "server");
+        self.mcp_hub()?
+            .resources(self.scope, server)
+            .map_err(ApiError::invalid)
+    }
+
+    /// `GET /v1/mcp/resource`, and the `read_resource` tool.
+    fn mcp_read_resource(&self, args: &Value) -> ApiResult<Value> {
+        let server = required_text(args, "server")?;
+        let uri = required_text(args, "uri")?;
+        self.mcp_hub()?
+            .read_resource(self.scope, server, uri)
+            .map_err(ApiError::invalid)
+    }
+
+    /// `GET /v1/mcp/prompts`, and the `list_prompts` tool.
+    fn mcp_prompts(&self, args: &Value) -> ApiResult<Value> {
+        let server = optional_text(args, "server");
+        self.mcp_hub()?
+            .prompts(self.scope, server)
+            .map_err(ApiError::invalid)
+    }
+
+    /// `POST /v1/mcp/prompt`, and the `get_prompt` tool.
+    fn mcp_prompt(&self, args: &Value) -> ApiResult<Value> {
+        let server = required_text(args, "server")?;
+        let prompt = required_text(args, "prompt")?;
+        let arguments = object_arg(args, "arguments")?;
+        self.mcp_hub()?
+            .prompt(self.scope, server, prompt, arguments)
+            .map_err(ApiError::invalid)
+    }
+
+    /// `POST /v1/mcp/call`, and the `call_tool` tool.
+    fn mcp_call(&self, args: &Value, call_id: Option<&str>) -> ApiResult<Value> {
+        let hub = self.mcp_hub()?;
+        let server = args
+            .get("server")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| ApiError::invalid("`server` is required"))?;
+        let tool = args
+            .get("tool")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| ApiError::invalid("`tool` is required"))?;
+        let arguments = object_arg(args, "arguments")?;
+        hub.call(
+            self.scope,
+            server,
+            tool,
+            arguments,
+            self.allow_write,
+            call_id,
+        )
+        .map_err(ApiError::invalid)
     }
 
     pub fn with_workbench(mut self, workbench: Option<Arc<dyn Workbench>>) -> Self {
@@ -812,6 +1072,12 @@ impl ApiService {
         let now = now_rfc3339()?;
         match endpoint {
             Endpoint::Index => Ok(index()),
+            Endpoint::McpTools => self.mcp_tools(args),
+            Endpoint::McpCall => self.mcp_call(args, None),
+            Endpoint::McpResources => self.mcp_resources(args),
+            Endpoint::McpReadResource => self.mcp_read_resource(args),
+            Endpoint::McpPrompts => self.mcp_prompts(args),
+            Endpoint::McpGetPrompt => self.mcp_prompt(args),
             Endpoint::ListArtifacts => {
                 let session = self.session_arg(args)?;
                 let kind = match args.get("kind").and_then(Value::as_str) {
@@ -1453,10 +1719,11 @@ struct ServerInner {
     browser: std::sync::OnceLock<Arc<dyn Browsing>>,
     runtime: std::sync::OnceLock<Weak<dyn AgentRuntime>>,
     sink: std::sync::OnceLock<Arc<dyn InsightSink>>,
-    remote_mcp: std::sync::OnceLock<Arc<dyn RemoteMcp>>,
+    mcp_hub: std::sync::OnceLock<Arc<dyn McpServers>>,
     port: u16,
     stop: AtomicBool,
     active: AtomicUsize,
+    mcp_streams: AtomicUsize,
 }
 
 impl ServerInner {
@@ -1513,10 +1780,11 @@ impl ApiServer {
             browser: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
             sink: std::sync::OnceLock::new(),
-            remote_mcp: std::sync::OnceLock::new(),
+            mcp_hub: std::sync::OnceLock::new(),
             port,
             stop: AtomicBool::new(false),
             active: AtomicUsize::new(0),
+            mcp_streams: AtomicUsize::new(0),
         });
         let accepting = Arc::clone(&inner);
         thread::Builder::new()
@@ -1559,10 +1827,9 @@ impl ApiServer {
         let _ = self.inner.runtime.set(Arc::downgrade(runtime));
     }
 
-    /// Lets agents reach the remote MCP servers of their chat through the app (see
-    /// `adapters::agents::mcp_proxy`).
-    pub fn set_remote_mcp(&self, remote: Arc<dyn RemoteMcp>) {
-        let _ = self.inner.remote_mcp.set(remote);
+    /// The developer's MCP servers, run by the app for each chat (see `mcp_hub`).
+    pub fn set_mcp_servers(&self, servers: Arc<dyn McpServers>) {
+        let _ = self.inner.mcp_hub.set(servers);
     }
 
     /// Lets agents put files on the local file server.
@@ -1665,8 +1932,6 @@ struct Reply {
     status: u16,
     body: Value,
     headers: Vec<(&'static str, &'static str)>,
-    /// What a remote MCP server answered: written as it arrives, with its own type and no length.
-    passthrough: Option<McpForwarded>,
 }
 
 impl Reply {
@@ -1675,16 +1940,6 @@ impl Reply {
             status,
             body,
             headers: Vec::new(),
-            passthrough: None,
-        }
-    }
-
-    fn passed_on(forwarded: McpForwarded) -> Self {
-        Self {
-            status: forwarded.status,
-            body: Value::Null,
-            headers: Vec::new(),
-            passthrough: Some(forwarded),
         }
     }
 
@@ -1720,46 +1975,7 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-/// What a remote MCP server answered, given to the agent as it comes: the head first, then the body
-/// until the server ends it (a JSON answer, or an event stream that closes with the result).
-fn write_passed_on(
-    stream: &mut TcpStream,
-    status: u16,
-    forwarded: &mut McpForwarded,
-) -> std::io::Result<()> {
-    let mut head = format!(
-        "HTTP/1.1 {status} {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n",
-        reason(status)
-    );
-    for (name, value) in &forwarded.headers {
-        // The values came from a server's headers: no line may end inside one.
-        if !value.contains(['\r', '\n']) {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-    }
-    head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    stream.flush()?;
-    let mut chunk = [0u8; 8192];
-    loop {
-        match forwarded.body.read(&mut chunk) {
-            Ok(0) => return Ok(()),
-            Ok(n) => {
-                stream.write_all(&chunk[..n])?;
-                // An event is worth nothing to the agent while it sits in a buffer.
-                stream.flush()?;
-            }
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            // The server cut the answer short: the agent sees it end, the same as any other.
-            Err(_) => return Ok(()),
-        }
-    }
-}
-
 fn write_reply(stream: &mut TcpStream, reply: &mut Reply) -> std::io::Result<()> {
-    if let Some(forwarded) = reply.passthrough.as_mut() {
-        return write_passed_on(stream, reply.status, forwarded);
-    }
     // A null body is no body: what the MCP endpoint answers to a notification.
     let body = if reply.body.is_null() {
         String::new()
@@ -1790,8 +2006,6 @@ struct Head {
     content_length: usize,
     chunked: bool,
     expect_continue: bool,
-    /// The headers an MCP server reads, for a request the app passes on (names in lower case).
-    mcp: Vec<(String, String)>,
     /// Bytes of the body that came in with the headers.
     early_body: Vec<u8>,
 }
@@ -1865,7 +2079,6 @@ fn parse_head(raw: &[u8], early_body: Vec<u8>) -> ApiResult<Head> {
         content_length: 0,
         chunked: false,
         expect_continue: false,
-        mcp: Vec::new(),
         early_body,
     };
     let (mut saw_length, mut saw_host, mut saw_auth) = (false, false, false);
@@ -1900,11 +2113,6 @@ fn parse_head(raw: &[u8], early_body: Vec<u8>) -> ApiResult<Head> {
             }
             "transfer-encoding" => head.chunked = true,
             "expect" => head.expect_continue = value.eq_ignore_ascii_case("100-continue"),
-            name @ ("accept"
-            | "content-type"
-            | "mcp-session-id"
-            | "mcp-protocol-version"
-            | "last-event-id") => head.mcp.push((name.to_string(), value.to_string())),
             _ => {}
         }
     }
@@ -2025,18 +2233,6 @@ fn respond(
         )));
     };
 
-    // A request an agent makes to one of its remote MCP servers: passed on, not one of our calls.
-    let target_path = head
-        .target
-        .split_once('?')
-        .map_or(head.target.as_str(), |(path, _)| path);
-    if let Some(name) = target_path.strip_prefix("/mcp-proxy/") {
-        let name = percent_decode(name.trim_end_matches('/')).unwrap_or_default();
-        return Ok(respond_remote_mcp(
-            inner, session, &name, &mut head, stream, deadline,
-        ));
-    }
-
     // From here on the caller is known, so every call is audited.
     let mut service = ApiService::new(Arc::clone(&inner.db), session, write)
         .with_anchor(inner.anchor.get().cloned())
@@ -2044,12 +2240,35 @@ fn respond(
         .with_workbench(inner.workbench.get().cloned())
         .with_files(inner.files.get().cloned())
         .with_browser(inner.browser.get().cloned())
+        .with_mcp_servers(inner.mcp_hub.get().cloned())
         .with_sink(inner.sink.get().cloned());
     service.code_graph = inner.code_graph.get().cloned();
     service.runtime = inner.runtime.get().cloned();
     let target = head.target.clone();
     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
     if path.trim_end_matches('/') == "/mcp" {
+        return Ok(respond_mcp(&service, &mut head, stream, deadline));
+    }
+    if path.trim_end_matches('/') == "/mcp/servers" {
+        service.gateway = true;
+        if head.method == "GET"
+            && let Some(events) = service
+                .mcp_servers
+                .as_ref()
+                .and_then(|hub| hub.resource_events(session))
+        {
+            if inner.mcp_streams.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS / 4 {
+                inner.mcp_streams.fetch_sub(1, Ordering::SeqCst);
+                return Ok(Reply::error(
+                    &ApiError::new(ApiCode::Internal, "too many MCP event streams"),
+                    503,
+                ));
+            }
+            let token = bearer(head.authorization.as_deref()).unwrap_or_default();
+            stream_mcp_resources(inner, stream, token, events);
+            inner.mcp_streams.fetch_sub(1, Ordering::SeqCst);
+            return Err(Failure::Close);
+        }
         return Ok(respond_mcp(&service, &mut head, stream, deadline));
     }
     let (route, params) = match find_route(&head.method, path) {
@@ -2087,6 +2306,32 @@ fn respond(
     })
 }
 
+fn stream_mcp_resources(
+    inner: &ServerInner,
+    stream: &mut TcpStream,
+    token: &str,
+    events: McpResourceEvents,
+) {
+    if stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n: connected\n\n").is_err() {
+        return;
+    }
+    while !inner.stop.load(Ordering::Relaxed) && inner.authenticate(token).is_some() {
+        let written = match events.receiver.recv_timeout(Duration::from_secs(10)) {
+            Ok(event) => {
+                if inner.authenticate(token).is_none() {
+                    return;
+                }
+                writeln!(stream, "data: {event}\n")
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => stream.write_all(b": keepalive\n\n"),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        };
+        if written.is_err() {
+            return;
+        }
+    }
+}
+
 /// The MCP endpoint: one JSON-RPC message in the body of a POST, answered with JSON.
 fn respond_mcp(
     service: &ApiService,
@@ -2097,7 +2342,11 @@ fn respond_mcp(
     if head.method != "POST" {
         let mut reply = Reply::from_error(&ApiError::new(
             ApiCode::MethodNotAllowed,
-            "the memory MCP server takes JSON-RPC messages by POST",
+            if service.gateway {
+                "the MCP gateway takes JSON-RPC requests by POST and supports GET for resource notifications on live chats"
+            } else {
+                "the memory MCP server takes JSON-RPC messages by POST"
+            },
         ));
         reply.headers.retain(|(name, _)| *name != "Allow");
         reply.headers.push(("Allow", "POST"));
@@ -2125,62 +2374,6 @@ fn respond_mcp(
             None => Reply::ok(202, Value::Null),
         },
         Err(error) => Reply::from_error(&error),
-    }
-}
-
-/// A request to one of the chat's remote MCP servers (`/mcp-proxy/<name>`): the app passes it on with
-/// the sign-in it holds for that server, and gives the answer back as it arrives.
-fn respond_remote_mcp(
-    inner: &ServerInner,
-    session: SessionId,
-    name: &str,
-    head: &mut Head,
-    stream: &mut TcpStream,
-    deadline: Instant,
-) -> Reply {
-    let Some(remote) = inner.remote_mcp.get() else {
-        return Reply::from_error(&not_found("remote MCP servers are not available here"));
-    };
-    if head.method != "POST" && head.method != "DELETE" {
-        // The standing GET stream is optional in streamable HTTP: a server may refuse it, and each
-        // answer comes back on the POST that asked.
-        let mut reply = Reply::from_error(&ApiError::new(
-            ApiCode::MethodNotAllowed,
-            "a remote MCP server is reached by POST (and DELETE to end its session)",
-        ));
-        reply.headers.retain(|(name, _)| *name != "Allow");
-        reply.headers.push(("Allow", "POST, DELETE"));
-        return reply;
-    }
-    let body = (|| {
-        if head.chunked {
-            return Err(ApiError::invalid(
-                "chunked request bodies are not supported, send a Content-Length",
-            ));
-        }
-        if head.content_length > MAX_BODY {
-            return Err(ApiError::new(
-                ApiCode::TooLarge,
-                format!("the body may be at most {MAX_BODY} bytes"),
-            ));
-        }
-        read_body(stream, head, deadline)
-    })();
-    let body = match body {
-        Ok(body) => body,
-        Err(error) => return Reply::from_error(&error),
-    };
-    let request = McpForward {
-        method: head.method.clone(),
-        headers: head.mcp.clone(),
-        body,
-    };
-    match remote.forward(session, name, request) {
-        Ok(forwarded) => Reply::passed_on(forwarded),
-        Err(error) if error.code == ErrorCode::NotFound => {
-            Reply::from_error(&not_found(&error.message))
-        }
-        Err(error) => Reply::from_error(&ApiError::new(ApiCode::Internal, error.message)),
     }
 }
 
@@ -2911,209 +3104,284 @@ mod tests {
         assert_eq!(db.audit_count(), 1);
     }
 
-    // ---------------------------------------------------------------- remote MCP
+    // ---------------------------------------------------------------- the developer's MCP servers
 
-    /// Stands in for the app's proxy: records what it was asked and answers as told.
-    struct FakeRemote {
-        seen: Mutex<Vec<(SessionId, String, McpForward)>>,
-        answer: Box<dyn Fn() -> Result<McpForwarded> + Send + Sync>,
+    type FakeCall = (SessionId, String, String, Value, bool);
+
+    /// Stands in for the app's MCP hub: one server, `docs`, with one tool.
+    #[derive(Default)]
+    struct FakeServers {
+        calls: Mutex<Vec<FakeCall>>,
+        call_ids: Mutex<Vec<Option<String>>>,
+        cancelled: Mutex<Vec<(SessionId, String)>>,
     }
 
-    impl RemoteMcp for FakeRemote {
-        fn forward(
-            &self,
-            session: SessionId,
-            name: &str,
-            request: McpForward,
-        ) -> Result<McpForwarded> {
-            self.seen.lock().push((session, name.to_string(), request));
-            (self.answer)()
+    impl McpServers for FakeServers {
+        fn catalog(&self, _session: SessionId) -> Value {
+            json!({ "servers": [{ "server": "docs", "status": "running", "tools": [{ "name": "search" }] }] })
         }
-    }
 
-    fn json_answer(body: &str) -> Result<McpForwarded> {
-        Ok(McpForwarded {
-            status: 200,
-            headers: vec![
-                ("content-type".into(), "application/json".into()),
-                ("mcp-session-id".into(), "s-9".into()),
-            ],
-            body: Box::new(std::io::Cursor::new(body.as_bytes().to_vec())),
-        })
-    }
-
-    fn with_remote(
-        server: &ApiServer,
-        answer: impl Fn() -> Result<McpForwarded> + Send + Sync + 'static,
-    ) -> Arc<FakeRemote> {
-        let remote = Arc::new(FakeRemote {
-            seen: Mutex::new(Vec::new()),
-            answer: Box::new(answer),
-        });
-        server.set_remote_mcp(remote.clone());
-        remote
-    }
-
-    #[test]
-    fn a_request_to_a_remote_mcp_server_is_passed_on_for_the_chat_that_made_it() {
-        let (db, a, ..) = seeded();
-        let server = start(&db);
-        let remote = with_remote(&server, || {
-            json_answer(r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#)
-        });
-        let access = server.issue_token(a, true);
-        let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
-        let raw = format!(
-            "POST /mcp-proxy/metabase%2Densino HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nMcp-Session-Id: s-1\r\nCookie: nope=1\r\nContent-Length: {}\r\n\r\n{body}",
-            server.port(),
-            access.token,
-            body.len()
-        );
-        let answer = send(server.port(), raw.as_bytes());
-        assert_eq!(answer.status, 200);
-        assert_eq!(answer.body["result"]["tools"], json!([]));
-        let head = answer.head.to_ascii_lowercase();
-        // The server's own type and session come back, and the body ends when the connection does.
-        assert!(head.contains("content-type: application/json"));
-        assert!(head.contains("mcp-session-id: s-9"));
-        assert!(head.contains("connection: close"));
-        assert!(!head.contains("content-length"));
-
-        let seen = remote.seen.lock();
-        assert_eq!(seen.len(), 1);
-        let (session, name, request) = &seen[0];
-        // Whose request it is comes from the token, the server from the path, decoded.
-        assert_eq!(*session, a);
-        assert_eq!(name, "metabase-ensino");
-        assert_eq!(request.method, "POST");
-        assert_eq!(request.body, body.as_bytes());
-        let names: Vec<&str> = request
-            .headers
-            .iter()
-            .map(|(name, _)| name.as_str())
-            .collect();
-        assert!(names.contains(&"accept"));
-        assert!(names.contains(&"content-type"));
-        assert!(names.contains(&"mcp-session-id"));
-        // Nothing else of the agent's request goes to a server that is not ours: not the chat token,
-        // not a cookie.
-        assert!(!names.contains(&"authorization"));
-        assert!(!names.contains(&"cookie"));
-        assert_eq!(db.audit_count(), 0);
-    }
-
-    #[test]
-    fn a_remote_mcp_needs_the_chat_token_and_declines_the_standing_get_stream() {
-        let (db, a, ..) = seeded();
-        let server = start(&db);
-        let remote = with_remote(&server, || json_answer("{}"));
-        let access = server.issue_token(a, true);
-
-        let anonymous = req("POST", "/mcp-proxy/docs", None)
-            .with(json!({}))
-            .go(&server);
-        assert_eq!(anonymous.status, 401);
-        let get = req("GET", "/mcp-proxy/docs", Some(&access.token)).go(&server);
-        assert_eq!((get.status, code(&get)), (405, "method_not_allowed"));
-        assert!(get.head.contains("Allow: POST, DELETE"));
-        // Neither reached the server.
-        assert!(remote.seen.lock().is_empty());
-
-        let delete = req("DELETE", "/mcp-proxy/docs", Some(&access.token)).go(&server);
-        assert_eq!(delete.status, 200);
-        assert_eq!(remote.seen.lock()[0].2.method, "DELETE");
-    }
-
-    #[test]
-    fn a_server_the_chat_does_not_have_is_not_found() {
-        let (db, a, ..) = seeded();
-        let server = start(&db);
-        with_remote(&server, || {
-            Err(Error::new(
-                ErrorCode::NotFound,
-                "this chat has no remote MCP server called docs",
-            ))
-        });
-        let access = server.issue_token(a, true);
-        let answer = req("POST", "/mcp-proxy/docs", Some(&access.token))
-            .with(json!({}))
-            .go(&server);
-        assert_eq!((answer.status, code(&answer)), (404, "not_found"));
-    }
-
-    #[test]
-    fn without_remote_servers_the_route_says_so() {
-        let (db, a, ..) = seeded();
-        let server = start(&db);
-        let access = server.issue_token(a, true);
-        let answer = req("POST", "/mcp-proxy/docs", Some(&access.token))
-            .with(json!({}))
-            .go(&server);
-        assert_eq!(answer.status, 404);
-    }
-
-    /// Hands out what it is sent, one piece at a time, and ends when the sender is dropped.
-    struct Pieces(std::sync::mpsc::Receiver<Vec<u8>>);
-
-    impl Read for Pieces {
-        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-            match self.0.recv() {
-                Ok(piece) => {
-                    out[..piece.len()].copy_from_slice(&piece);
-                    Ok(piece.len())
-                }
-                Err(_) => Ok(0),
+        fn tools(
+            &self,
+            _session: SessionId,
+            server: &str,
+            _tool: Option<&str>,
+        ) -> std::result::Result<Value, String> {
+            if server == "docs" {
+                Ok(
+                    json!({ "server": "docs", "tools": [{ "name": "search", "inputSchema": { "type": "object" } }] }),
+                )
+            } else {
+                Err(format!("there is no MCP server \"{server}\""))
             }
         }
+
+        fn call(
+            &self,
+            session: SessionId,
+            server: &str,
+            tool: &str,
+            arguments: Value,
+            write: bool,
+            call_id: Option<&str>,
+        ) -> std::result::Result<Value, String> {
+            self.call_ids.lock().push(call_id.map(str::to_string));
+            self.calls
+                .lock()
+                .push((session, server.into(), tool.into(), arguments, write));
+            Ok(
+                json!({ "content": [{ "type": "image", "data": "AAAA", "mimeType": "image/png" }], "isError": false }),
+            )
+        }
+
+        fn cancel(&self, session: SessionId, call_id: &str) {
+            self.cancelled.lock().push((session, call_id.to_string()));
+        }
+
+        fn resources(
+            &self,
+            _session: SessionId,
+            server: Option<&str>,
+        ) -> std::result::Result<Value, String> {
+            Ok(
+                json!({ "servers": [{ "server": server.unwrap_or("docs"), "resources": [{ "uri": "mem://a" }] }] }),
+            )
+        }
+
+        fn read_resource(
+            &self,
+            _session: SessionId,
+            _server: &str,
+            uri: &str,
+        ) -> std::result::Result<Value, String> {
+            Ok(json!({ "content": [{ "type": "text", "text": uri }], "isError": false }))
+        }
+
+        fn prompts(
+            &self,
+            _session: SessionId,
+            _server: Option<&str>,
+        ) -> std::result::Result<Value, String> {
+            Ok(json!({ "servers": [{ "server": "docs", "prompts": [{ "name": "greet" }] }] }))
+        }
+
+        fn prompt(
+            &self,
+            _session: SessionId,
+            _server: &str,
+            prompt: &str,
+            arguments: Value,
+        ) -> std::result::Result<Value, String> {
+            Ok(
+                json!({ "content": [{ "type": "text", "text": format!("{prompt} {arguments}") }], "isError": false }),
+            )
+        }
+    }
+
+    fn gateway(server: &ApiServer, token: &str, method: &str, params: Value) -> Answer {
+        req("POST", "/mcp/servers", Some(token))
+            .with(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+            .go(server)
     }
 
     #[test]
-    fn an_event_stream_reaches_the_agent_while_the_server_is_still_talking() {
+    fn gateway_cancellation_uses_the_rpc_id_and_chat_scope() {
+        let (db, chat, ..) = seeded();
+        let server = start(&db);
+        let servers = Arc::new(FakeServers::default());
+        server.set_mcp_servers(servers.clone());
+        let token = server.issue_token(chat, true).token;
+        gateway(
+            &server,
+            &token,
+            "tools/call",
+            json!({
+                "name": "call_tool",
+                "arguments": { "server": "docs", "tool": "search", "_call_id": "ignored" }
+            }),
+        );
+        let result = req("POST", "/mcp/servers", Some(&token))
+            .with(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": { "requestId": 1 }
+            }))
+            .go(&server);
+        assert_eq!(result.status, 202);
+        assert_eq!(*servers.call_ids.lock(), vec![Some("1".into())]);
+        assert_eq!(*servers.cancelled.lock(), vec![(chat, "1".into())]);
+    }
+
+    #[test]
+    fn the_gateway_server_lists_and_calls_the_developers_servers_for_the_chat() {
         let (db, a, ..) = seeded();
         let server = start(&db);
-        let (sender, receiver) = std::sync::mpsc::channel::<Vec<u8>>();
-        let receiver = Mutex::new(Some(receiver));
-        with_remote(&server, move || {
-            Ok(McpForwarded {
-                status: 200,
-                headers: vec![("content-type".into(), "text/event-stream".into())],
-                body: Box::new(Pieces(receiver.lock().take().expect("asked once"))),
-            })
-        });
-        let access = server.issue_token(a, true);
-        let body = "{}";
-        let mut stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        stream
-            .write_all(
-                format!(
-                    "POST /mcp-proxy/docs HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
-                    server.port(),
-                    access.token,
-                    body.len()
-                )
-                .as_bytes(),
-            )
-            .unwrap();
-        let first = "data: {\"progress\":1}\n\n";
-        sender.send(first.as_bytes().to_vec()).unwrap();
-        // The first event arrives although the server has not finished: read until it shows.
-        let mut seen = Vec::new();
-        let mut chunk = [0u8; 1024];
-        while !String::from_utf8_lossy(&seen).contains(first) {
-            let n = stream.read(&mut chunk).unwrap();
-            assert!(n > 0, "the stream ended before the first event came");
-            seen.extend_from_slice(&chunk[..n]);
-        }
-        assert!(String::from_utf8_lossy(&seen).contains("content-type: text/event-stream"));
-        sender
-            .send(b"data: {\"result\":true}\n\n".to_vec())
-            .unwrap();
-        drop(sender);
-        stream.read_to_end(&mut seen).unwrap();
-        assert!(String::from_utf8_lossy(&seen).ends_with("data: {\"result\":true}\n\n"));
+        let servers = Arc::new(FakeServers::default());
+        server.set_mcp_servers(servers.clone());
+        let writer = server.issue_token(a, true).token;
+        let reader = server.issue_token(a, false).token;
+
+        let init = gateway(
+            &server,
+            &writer,
+            "initialize",
+            json!({ "protocolVersion": "2025-06-18" }),
+        );
+        assert_eq!(init.body["result"]["serverInfo"]["name"], "ataraxia-mcp");
+        assert!(
+            init.body["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("Settings > Skills & MCP")
+        );
+        let listed = gateway(&server, &writer, "tools/list", json!({}));
+        let names: Vec<&str> = listed.body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "list_tools",
+                "list_resources",
+                "read_resource",
+                "list_prompts",
+                "get_prompt",
+                "call_tool"
+            ]
+        );
+        // The app's own server does not have them.
+        let own = rpc(&server, &writer, 1, "tools/list", json!({}));
+        assert!(!own.body.to_string().contains("call_tool"));
+
+        let catalog = gateway(
+            &server,
+            &writer,
+            "tools/call",
+            json!({ "name": "list_tools", "arguments": {} }),
+        );
+        assert!(
+            catalog.body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"docs\"")
+        );
+        let unknown = gateway(
+            &server,
+            &writer,
+            "tools/call",
+            json!({ "name": "list_tools", "arguments": { "server": "nope" } }),
+        );
+        assert_eq!(unknown.body["result"]["isError"], true);
+
+        // The server's own result comes back as it was, a picture included.
+        let called = gateway(
+            &server,
+            &writer,
+            "tools/call",
+            json!({ "name": "call_tool", "arguments": { "server": "docs", "tool": "search", "arguments": "{\"q\":\"x\"}" } }),
+        );
+        assert_eq!(called.body["result"]["content"][0]["type"], "image");
+        gateway(
+            &server,
+            &reader,
+            "tools/call",
+            json!({ "name": "call_tool", "arguments": { "server": "docs", "tool": "search" } }),
+        );
+        let calls = servers.calls.lock().clone();
+        assert_eq!(
+            calls[0],
+            (a, "docs".into(), "search".into(), json!({ "q": "x" }), true)
+        );
+        assert_eq!(
+            calls[1],
+            (a, "docs".into(), "search".into(), json!({}), false)
+        );
+
+        // Resources and prompts: what is read comes back as tool content.
+        let read = gateway(
+            &server,
+            &reader,
+            "tools/call",
+            json!({ "name": "read_resource", "arguments": { "server": "docs", "uri": "mem://a" } }),
+        );
+        assert_eq!(read.body["result"]["content"][0]["text"], "mem://a");
+        let missing = gateway(
+            &server,
+            &reader,
+            "tools/call",
+            json!({ "name": "read_resource", "arguments": { "server": "docs" } }),
+        );
+        assert_eq!(missing.body["result"]["isError"], true);
+        assert!(
+            missing.body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("`uri` is required")
+        );
+        let prompt = gateway(
+            &server,
+            &reader,
+            "tools/call",
+            json!({ "name": "get_prompt", "arguments": { "server": "docs", "prompt": "greet", "arguments": "{\"who\":\"Ana\"}" } }),
+        );
+        assert_eq!(
+            prompt.body["result"]["content"][0]["text"],
+            "greet {\"who\":\"Ana\"}"
+        );
+        let listed = gateway(
+            &server,
+            &reader,
+            "tools/call",
+            json!({ "name": "list_prompts", "arguments": {} }),
+        );
+        assert!(
+            listed.body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("greet")
+        );
+        let resources = req("GET", "/v1/mcp/resources?server=docs", Some(&writer)).go(&server);
+        assert_eq!(
+            resources.body["servers"][0]["resources"][0]["uri"],
+            "mem://a"
+        );
+        let via_http = req("POST", "/v1/mcp/prompt", Some(&writer))
+            .with(json!({ "server": "docs", "prompt": "greet" }))
+            .go(&server);
+        assert_eq!(via_http.body["content"][0]["text"], "greet {}");
+
+        // The same over plain HTTP, for a script.
+        let tools = req("GET", "/v1/mcp/tools?server=docs", Some(&writer)).go(&server);
+        assert_eq!(tools.status, 200);
+        assert_eq!(tools.body["tools"][0]["name"], "search");
+        let call = req("POST", "/v1/mcp/call", Some(&writer))
+            .with(json!({ "server": "docs", "tool": "search", "arguments": { "q": "y" } }))
+            .go(&server);
+        assert_eq!(call.status, 200);
+        assert_eq!(call.body["content"][0]["type"], "image");
     }
 
     // ---------------------------------------------------------------- memory over MCP
@@ -4335,7 +4603,7 @@ mod tests {
         assert_eq!(answer.status, 200);
         assert_eq!(answer.body["version"], 1);
         let endpoints = answer.body["endpoints"].as_array().unwrap();
-        assert_eq!(endpoints.len(), 22);
+        assert_eq!(endpoints.len(), 28);
         assert!(
             endpoints
                 .iter()

@@ -714,7 +714,7 @@ export function ChatPanel({
     ) {
       return;
     }
-    const resolveSkill = commandName && commandName !== "compact";
+    const resolveSkill = commandName && commandName !== "compact" && !commandName.startsWith("mcp__");
     const resolveGlobs = /@(?:"[^"]*[*?][^"]*"|[^\s]*[*?][^\s]*)/.test(text);
     if (resolveSkill || resolveGlobs) {
       preparingSend.current = true;

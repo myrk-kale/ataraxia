@@ -36,15 +36,22 @@ pub struct McpProcessInfo {
     pub status: McpProcessStatus,
     pub pid: Option<u32>,
     pub process_started_at: Option<u64>,
+    /// Why the server could not be reached, the last time it was tried.
+    pub error: Option<String>,
 }
 
+/// A server the app runs for a chat (see `mcp_hub`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpProcessStatus {
+    /// A local process that runs.
     Running,
-    NotDetected,
+    /// Not started yet: it starts on the chat's first call to it.
+    Idle,
+    /// A remote server.
     Remote,
-    Unidentified,
+    /// The last attempt to reach it failed; the next call tries again.
+    Failed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -193,6 +200,8 @@ pub enum ComposerResourceKind {
     Command,
     Skill,
     Mcp,
+    McpPrompt,
+    McpResource,
 }
 
 /// Commands whose names and meanings belong to Ataraxia, regardless of the active harness.

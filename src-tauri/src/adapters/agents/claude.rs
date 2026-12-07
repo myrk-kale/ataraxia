@@ -155,9 +155,18 @@ impl ClaudeBackend {
                         "--mcp-config".into(),
                         path.to_string_lossy().into_owned(),
                         // The memory tools are Ataraxia's own and are checked on its side (a
-                        // read-only chat cannot write), so they never ask for permission.
+                        // read-only chat cannot write), so they never ask for permission. So does
+                        // listing the developer's servers; calling one of their tools asks like
+                        // any other server's tool.
                         "--allowedTools".into(),
-                        format!("mcp__{}", super::config::ATARAXIA_MCP),
+                        std::iter::once(format!("mcp__{}", super::config::ATARAXIA_MCP))
+                            .chain(
+                                GATEWAY_READS.iter().map(|tool| {
+                                    format!("mcp__{}__{tool}", super::config::GATEWAY_MCP)
+                                }),
+                            )
+                            .collect::<Vec<_>>()
+                            .join(","),
                     ]);
                 }
                 // Workspace and Ataraxia skill directories. The flag takes a list, so it goes
@@ -176,6 +185,16 @@ impl ClaudeBackend {
         }
     }
 }
+
+/// The tools of `ataraxia-mcp` that only read the developer's servers: they run without asking.
+/// `call_tool` is not among them.
+const GATEWAY_READS: [&str; 5] = [
+    "list_tools",
+    "list_resources",
+    "read_resource",
+    "list_prompts",
+    "get_prompt",
+];
 
 /// Claude's built-in scheduling tools, replaced by Ataraxia's schedule.
 const HARNESS_SCHEDULING_TOOLS: [&str; 5] = [

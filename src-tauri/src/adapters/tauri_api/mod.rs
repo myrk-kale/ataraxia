@@ -669,6 +669,17 @@ pub fn agent_list_composer_resources(
 }
 
 #[tauri::command(async)]
+pub fn agent_list_mcp_composer_items(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+    mentions: bool,
+) -> Vec<ComposerResource> {
+    state
+        .agent_runtime()
+        .mcp_composer_items(session_id, mentions)
+}
+
+#[tauri::command(async)]
 pub fn agent_get_options(
     state: tauri::State<'_, AppState>,
     session_id: SessionId,

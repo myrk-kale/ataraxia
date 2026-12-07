@@ -153,6 +153,7 @@ impl AgentBackend for OpenCodeBackend {
                 "OPENCODE_CONFIG_DIR".into(),
                 "OPENCODE_PERMISSION".into(),
             ],
+            None,
         )
     }
 }
@@ -248,9 +249,11 @@ pub(super) fn launch_acp(
     args: Vec<String>,
     env: Vec<(String, String)>,
     env_remove: Vec<String>,
+    skill_policy: Option<tempfile::TempDir>,
 ) -> Result<Arc<dyn BackendSession>> {
     let shared = Arc::new(AcpShared {
         dialect,
+        skill_policy,
         config: Mutex::new(Vec::new()),
         initial: Mutex::new(HashMap::new()),
         emit: Arc::clone(&ctx.emit),
@@ -312,7 +315,17 @@ pub(super) fn launch_acp(
         let session_id = shared.session_id;
         thread::spawn(move || reviewer.warm(session_id));
     }
-    let opener = hello.and_then(|hello| Opener::new(dialect, &hello, &ctx));
+    let opener = hello.and_then(|hello| {
+        if let Some(policy) = &shared.skill_policy
+            && std::fs::read(policy.path().join("ready")).as_deref().ok() != Some(b"ready")
+        {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "Cursor Agent did not load Ataraxia's skill policy",
+            ));
+        }
+        Opener::new(dialect, &hello, &ctx)
+    });
     let opener = match opener {
         Ok(opener) => opener,
         Err(error) => return Err(shared.fail_start(&client, error)),
@@ -931,6 +944,7 @@ fn parse_config_options(value: &Value) -> Vec<ConfigOption> {
 
 struct AcpShared {
     dialect: Dialect,
+    skill_policy: Option<tempfile::TempDir>,
     /// Config options as last reported, and the values the session started with.
     config: Mutex<Vec<ConfigOption>>,
     initial: Mutex<HashMap<String, String>>,

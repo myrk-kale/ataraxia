@@ -424,3 +424,45 @@ export function MonitorsScene() {
     </Scene>
   );
 }
+
+/** The developer's MCP servers run by the app: one starts on the first call, one fails and says why. */
+export function McpScene() {
+  const frame = useCurrentFrame();
+  const called = frame >= 70;
+  const servers = [
+    { name: "docs", state: called ? "running" : "not started" },
+    { name: "tickets", state: "failed: npx not found" },
+  ];
+  return (
+    <Scene label="Ataraxia runs the developer's MCP servers: one starts on the agent's first call, and one that failed says why">
+      <div className="flex w-[500px] flex-col gap-4">
+        <Window title="MCP servers of this chat">
+          <div className="flex flex-col gap-3 p-4">
+            {servers.map((server, index) => (
+              <Appear key={server.name} at={8 + index * 12} className="flex items-center gap-3">
+                <span className="flex-1 text-[16px] font-semibold text-cg-ink">{server.name}</span>
+                {server.name === "docs" && called ? <Check aria-hidden="true" className="text-cg-green" size={15} /> : null}
+                <span className={`text-[13px] ${server.state.startsWith("failed") ? "text-cg-red" : "text-cg-muted-strong"}`}>{server.state}</span>
+              </Appear>
+            ))}
+          </div>
+        </Window>
+        <Appear at={36}>
+          <p className="rounded-[12px] border border-dashed border-cg-line-strong px-4 py-3 text-[14px] text-cg-muted-strong">
+            The agent calls call_tool. The app starts the server, or starts it again, and answers.
+          </p>
+        </Appear>
+        {called ? (
+          <Pop at={70}>
+            <div className="rounded-[14px] border border-cg-line-strong bg-cg-panel p-4 shadow-cg-float">
+              <p className="text-[13px] font-semibold text-cg-muted-strong">docs · search</p>
+              <p className="mt-1.5 text-[15px] text-cg-ink">
+                <Typed perSecond={40} start={78} text="3 pages found about the release process." />
+              </p>
+            </div>
+          </Pop>
+        ) : null}
+      </div>
+    </Scene>
+  );
+}
