@@ -6,6 +6,52 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- Ataraxia runs your MCP servers, not the agent's harness. Every chat reaches them through the
+  app's `ataraxia-mcp` server (`list_tools`, `call_tool`; also `GET /v1/mcp/tools` and
+  `POST /v1/mcp/call`). A server starts on the chat's first call to it. A server whose `npx` failed,
+  that exited, that forgot its session or whose sign-in ran out is started or signed in again on the
+  next call, with no restart of the chat. The agent is told why a call failed, in the server's own
+  words. A new chat is told which servers there are and what their tools are called before any of
+  them runs. Settings > MCP processes shows each server as running, not started, remote or failed
+  (with the reason).
+- Grok Build and Antigravity use an isolated home per chat. Global MCP and skill directories such
+  as `~/.cursor/mcp.json`, `~/.claude/skills` and `~/.gemini/config/mcp_config.json` stay outside
+  that home. Ataraxia places the selected skills in it. Claude Code, Codex and OpenCode already
+  isolate their provider configuration. The Node-based `cursor-agent` also restricts workspace
+  skill discovery to the skills selected by Ataraxia.
+- The developer's servers' resources and prompts are reachable too (`list_resources`,
+  `read_resource`, `list_prompts`, `get_prompt`), and `list_tools` passes on each server's own
+  instructions. The chat composer offers prompts under `/` and resource references under `@mcp:`.
+- MCP configs are read the way the harnesses read them: `${VAR}` and `${VAR:-default}`, `~/`,
+  Codex's `bearer_token_env_var`, `http_headers` and `env_http_headers`, and `type` spellings. A
+  server added, changed or switched off in Settings reaches a running chat on its next call, and a
+  restarted agent keeps the servers whose config did not change running.
+- Stopping a turn or timing out sends a cancellation to the MCP server. Servers can ask questions
+  in the chat, and HTTP servers can send notifications on a separate stream. When a tool response
+  stream drops, Ataraxia uses its last event ID to resume it. An older server is
+  asked again with an older protocol version, and a remote one with no `type` that refuses the POST
+  is tried over SSE. A session a server forgot is opened again, whether it says so with a 404 or a
+  400. A refused authorization says what to do for that kind of server.
+- The MCP gateway supports native resource subscriptions and forwards updates on an authenticated
+  stream. Servers can request text sampling when a model endpoint is configured. The developer
+  approves the model request and the reply shown to the server separately.
+- Grok Build disables native project MCPs in the chat's isolated home, including servers approved in
+  the user's regular home.
+- Codex waits up to an hour on the app's own tools (`ask_user`, `call_tool`) instead of one minute.
+
+### Fixed
+
+- Codex chats could not call an MCP tool that needed approval: Codex asks for it with an MCP
+  elicitation, which Ataraxia refused. It is now shown as a permission request.
+- A process (a harness or an MCP server) that printed bytes that are not UTF-8 was taken for gone.
+
+### Removed
+
+- The `/mcp-proxy/<server>` route of the local API: remote servers are reached through
+  `ataraxia-mcp` now.
+
 ## [0.37.0] - 2026-12-03
 
 ### Added

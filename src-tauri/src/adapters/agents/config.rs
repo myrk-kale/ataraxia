@@ -32,10 +32,9 @@ pub struct ResourcePolicy {
     pub workspace_dir: Option<PathBuf>,
     pub disabled_skills: std::collections::HashSet<String>,
     pub disabled_mcps: std::collections::HashSet<String>,
-    /// The remote servers Ataraxia signs in to are reached through the app (see `mcp_proxy`), so
-    /// their access token is not written into the chat's config: the caller points them at the
-    /// proxy with [`AgentConfiguration::route_through_proxy`].
-    pub proxy_oauth: bool,
+    /// The servers are run by the app (see `mcp_hub`), which presents each sign-in as it stands
+    /// at the call, so no access token is written into the chat's config.
+    pub app_runs_servers: bool,
 }
 
 /// The folder of the user's Ataraxia configuration (`~/.config/ataraxia` or under `XDG_CONFIG_HOME`).
@@ -126,27 +125,24 @@ pub struct AgentConfiguration {
     pub skill_roots: Vec<PathBuf>,
 }
 
-/// A server name as one segment of a URL path.
-fn path_segment(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
 /// The name of the MCP server Ataraxia adds to every chat: its tools reach the app itself.
 pub const ATARAXIA_MCP: &str = "ataraxia";
 
+/// The name of the MCP server through which a chat reaches the developer's own servers, which the
+/// app runs (see `mcp_hub`). Apart from [`ATARAXIA_MCP`] so that calling one of them goes through
+/// the harness's approval like any other server's tool, while the app's own tools do not.
+pub const GATEWAY_MCP: &str = "ataraxia-mcp";
+
 impl AgentConfiguration {
-    /// Adds the `ataraxia` MCP server, reached over the local API with the
-    /// chat's own token, and writes it into the chat's MCP file. It replaces a server a user
-    /// configured under the same name.
-    pub fn attach_ataraxia_server(&mut self, access: &crate::ports::ApiAccess) -> Result<()> {
+    /// Adds the `ataraxia` MCP server, reached over the local API with the chat's own token, and
+    /// writes it into the chat's MCP file. It replaces a server a user configured under the same
+    /// name. With `gateway`, the `ataraxia-mcp` server joins it: the developer's servers are then
+    /// the app's to run, and the caller has taken them out of [`Self::mcp_servers`].
+    pub fn attach_ataraxia_server(
+        &mut self,
+        access: &crate::ports::ApiAccess,
+        gateway: bool,
+    ) -> Result<()> {
         self.mcp_servers.insert(
             ATARAXIA_MCP.into(),
             json!({
@@ -154,35 +150,19 @@ impl AgentConfiguration {
                 "headers": { "Authorization": format!("Bearer {}", access.token) }
             }),
         );
+        if gateway {
+            self.mcp_servers.insert(
+                GATEWAY_MCP.into(),
+                json!({
+                    "url": format!("{}/mcp/servers", access.url),
+                    "headers": { "Authorization": format!("Bearer {}", access.token) }
+                }),
+            );
+        }
         if let Some(path) = &self.mcp_config_path {
             write_mcp_config(path, &self.mcp_servers)?;
         }
         Ok(())
-    }
-
-    /// Points the remote servers Ataraxia signs in to at the app's own proxy, with the chat's token:
-    /// the agent holds an address and a token that do not expire, and the app presents the
-    /// server's sign-in as it stands at each call. Returns the names it routed. Call it before
-    /// [`Self::attach_ataraxia_server`], which writes the file.
-    pub fn route_through_proxy(
-        &mut self,
-        session_id: SessionId,
-        access: &crate::ports::ApiAccess,
-        proxy: &super::mcp_proxy::McpProxy,
-    ) -> Vec<String> {
-        proxy.forget(session_id);
-        let mut routed = Vec::new();
-        for (name, server) in self.mcp_servers.iter_mut() {
-            if !proxy.register(session_id, name, server) {
-                continue;
-            }
-            *server = json!({
-                "url": format!("{}/mcp-proxy/{}", access.url, path_segment(name)),
-                "headers": { "Authorization": format!("Bearer {}", access.token) }
-            });
-            routed.push(name.clone());
-        }
-        routed
     }
 
     pub fn load(
@@ -301,7 +281,7 @@ impl AgentConfiguration {
         });
         if let (Some(root), Some(path)) = (data_dir, &mcp_config_path) {
             for server in servers.values_mut() {
-                if !(policy.proxy_oauth && super::mcp_proxy::McpProxy::handles(server)) {
+                if !policy.app_runs_servers {
                     super::mcp_oauth::apply(root, server);
                 }
             }
@@ -1027,7 +1007,9 @@ mod tests {
             url: "http://127.0.0.1:4010".into(),
             token: "tok-123".into(),
         };
-        config.attach_ataraxia_server(&access).expect("attach");
+        config
+            .attach_ataraxia_server(&access, false)
+            .expect("attach");
 
         let server = &config.mcp_servers[ATARAXIA_MCP];
         assert_eq!(server["url"], "http://127.0.0.1:4010/mcp");

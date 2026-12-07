@@ -6,6 +6,8 @@ const ICONS = {
   command: Slash,
   skill: BookOpen,
   mcp: Server,
+  "mcp-prompt": Slash,
+  "mcp-resource": File,
   file: File,
   chat: MessageSquare,
 } as const;
@@ -14,6 +16,8 @@ const KIND_LABELS = {
   command: "Command",
   skill: "Skill",
   mcp: "MCP server",
+  "mcp-prompt": "MCP prompt",
+  "mcp-resource": "MCP resource",
   file: "File",
   chat: "Conversation",
 } as const;

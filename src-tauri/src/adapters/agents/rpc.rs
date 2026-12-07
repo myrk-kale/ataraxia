@@ -111,8 +111,43 @@ impl RpcClient {
         self.send(json!({ "id": id, "error": { "code": code, "message": message } }))
     }
 
+    /// Stops waiting for request `id`: whoever waits gets `reason` as its error. False when it was
+    /// not waited for anymore.
+    pub fn abandon(&self, id: u64, reason: &str) -> bool {
+        match self.pending.lock().remove(&id) {
+            Some(sender) => sender.send(Err(reason.to_string())).is_ok(),
+            None => false,
+        }
+    }
+
     /// Sends a request and blocks for its response.
     pub fn request(&self, method: &str, params: Value, timeout: Option<Duration>) -> Result<Value> {
+        self.request_or_cancel(method, params, timeout, None)
+    }
+
+    /// [`Self::request`], and when it times out the notification `cancel` is sent with
+    /// `{ "requestId": <id>, "reason": ... }`, so the other side can stop the work (MCP's
+    /// `notifications/cancelled`).
+    pub fn request_or_cancel(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+        cancel: Option<&str>,
+    ) -> Result<Value> {
+        self.request_with(method, params, timeout, cancel, &|_| {})
+    }
+
+    /// [`Self::request_or_cancel`], and `sent` learns the request's id once it is on its way, so
+    /// another thread can [`Self::abandon`] it.
+    pub fn request_with(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+        cancel: Option<&str>,
+        sent: &dyn Fn(u64),
+    ) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel();
         self.pending.lock().insert(id, sender);
@@ -120,6 +155,7 @@ impl RpcClient {
             self.pending.lock().remove(&id);
             return Err(error);
         }
+        sent(id);
         let outcome = match timeout {
             Some(limit) => receiver.recv_timeout(limit).map_err(|error| match error {
                 mpsc::RecvTimeoutError::Timeout => format!("{method} timed out"),
@@ -132,7 +168,13 @@ impl RpcClient {
         match outcome {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(message)) | Err(message) => {
-                self.pending.lock().remove(&id);
+                let waited = self.pending.lock().remove(&id).is_some();
+                if let (true, Some(cancel)) = (waited && self.is_alive(), cancel) {
+                    let _ = self.notify(
+                        cancel,
+                        json!({ "requestId": id, "reason": format!("{method} timed out") }),
+                    );
+                }
                 Err(Error::new(ErrorCode::Agent, message))
             }
         }
@@ -180,7 +222,7 @@ const DETAIL_KEYS: [&str; 4] = ["details", "message", "error", "reason"];
 /// What an agent says went wrong: the `message` of its JSON-RPC error, plus whatever it explains
 /// in `data`. Cursor answers a bare `Internal error` and keeps the cause in `data.details`; a
 /// request it refuses lists the fields it did not accept there.
-fn error_text(error: &Value) -> String {
+pub(super) fn error_text(error: &Value) -> String {
     let message = error
         .get("message")
         .and_then(Value::as_str)

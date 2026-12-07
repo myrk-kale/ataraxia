@@ -235,7 +235,7 @@ impl ResourceManager {
             workspace_dir: workspace.map(|id| self.workspace_dir(id)),
             disabled_skills: off(Kind::Skill),
             disabled_mcps: off(Kind::Mcp),
-            proxy_oauth: false,
+            app_runs_servers: false,
         }
     }
 

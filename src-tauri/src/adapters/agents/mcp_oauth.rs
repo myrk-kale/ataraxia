@@ -554,8 +554,8 @@ pub(super) fn sign_in(
 }
 
 /// Whether Ataraxia holds the sign-in of this server: a remote one over https with no
-/// `Authorization` of its own. Those are the servers a chat reaches through the local proxy
-/// (`mcp_proxy`), so a sign-in made while it runs, or a token that expired meanwhile, is not
+/// `Authorization` of its own. Those are the servers the app runs for a chat
+/// (`mcp_hub`), so a sign-in made while it runs, or a token that expired meanwhile, is not
 /// something the agent process has to be restarted for.
 pub(super) fn signs_in(config: &Value) -> bool {
     oauth_resource(config).is_some()

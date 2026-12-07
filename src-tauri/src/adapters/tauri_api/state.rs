@@ -74,14 +74,18 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     if let Some(index) = guide.clone() {
         host = host.with_guide(index);
     }
-    if let Some(api) = &api {
+    let mcp_hub = if let Some(api) = &api {
         host = host.with_api(Arc::clone(api) as Arc<dyn ApiGateway>);
-        // The remote MCP servers the app signs in to are reached through it, so the agents hold
-        // no token that can expire.
-        let proxy = Arc::new(crate::adapters::agents::McpProxy::new(data_dir.clone()));
-        api.set_remote_mcp(Arc::clone(&proxy) as Arc<dyn crate::ports::RemoteMcp>);
-        host = host.with_mcp_proxy(proxy);
-    }
+        // The developer's MCP servers are run by the app and reached through it, so a server that
+        // failed to start, died or lost its sign-in is started again on the next call, whatever
+        // the agent's harness.
+        let hub = Arc::new(crate::adapters::agents::McpHub::new(data_dir.clone()));
+        api.set_mcp_servers(Arc::clone(&hub) as Arc<dyn crate::api::McpServers>);
+        host = host.with_mcp_hub(Arc::clone(&hub));
+        Some(hub)
+    } else {
+        None
+    };
     let agents = Arc::new(
         host.with_insights(sqlite.clone())
             .with_handoff_dir(data_dir.join("handoffs"))
@@ -100,6 +104,20 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     let runtime: Arc<dyn AgentRuntime> = agents.clone();
     if let Some(api) = &api {
         api.set_runtime(&runtime);
+    }
+    if let Some(hub) = mcp_hub {
+        let runtime = Arc::downgrade(&runtime);
+        hub.set_asker(Arc::new(move |session, question| {
+            runtime
+                .upgrade()
+                .ok_or_else(|| {
+                    crate::domain::Error::new(
+                        crate::domain::ErrorCode::NotFound,
+                        "agent host has shut down",
+                    )
+                })?
+                .ask_user(session, question)
+        }));
     }
     let git: Arc<dyn Git> = Arc::new(GitCli);
     let engine = Engine::new(

@@ -41,6 +41,9 @@ const COMMANDS_TIMEOUT: Duration = Duration::from_secs(10);
 
 const COMMAND_APPROVAL: &str = "item/commandExecution/requestApproval";
 const FILE_CHANGE_APPROVAL: &str = "item/fileChange/requestApproval";
+/// How Codex asks to approve a call to a tool of an MCP server (and how a server asks the user
+/// something): an MCP elicitation, answered with an action instead of a decision.
+const MCP_ELICITATION: &str = "mcpServer/elicitation/request";
 
 enum Launcher {
     Resolve,
@@ -144,6 +147,9 @@ pub(super) fn codex_mcp_servers_for_test(servers: &Map<String, Value>) -> Map<St
     codex_mcp_servers(servers)
 }
 
+/// How long Codex waits on a tool of the app's servers.
+const TOOL_TIMEOUT_SECS: u64 = 3600;
+
 fn codex_mcp_servers(servers: &Map<String, Value>) -> Map<String, Value> {
     servers
         .iter()
@@ -157,6 +163,11 @@ fn codex_mcp_servers(servers: &Map<String, Value>) -> Map<String, Value> {
                 // transport names other harnesses need are not part of its config.
                 config.remove("type");
                 config.remove("transport");
+                // Codex gives up on a tool after a minute. The app's own wait on the developer
+                // (ask_user) and on the servers it runs (call_tool), which have limits of their own.
+                if name == super::config::ATARAXIA_MCP || name == super::config::GATEWAY_MCP {
+                    config.insert("tool_timeout_sec".into(), json!(TOOL_TIMEOUT_SECS));
+                }
             }
             (name.clone(), server)
         })
@@ -433,6 +444,8 @@ struct QueuedPermission {
     rpc_id: Value,
     tool_name: String,
     detail: String,
+    /// The form of an MCP elicitation, which is answered with an action; `None` for a decision.
+    elicitation: Option<Value>,
 }
 
 struct ToolMeta {
@@ -493,6 +506,8 @@ impl CodexShared {
             Incoming::Request { id, method, params } => {
                 if method == COMMAND_APPROVAL || method == FILE_CHANGE_APPROVAL {
                     self.on_approval(id, &method, &params);
+                } else if method == MCP_ELICITATION {
+                    self.on_elicitation(id, &params);
                 } else if let Some(client) = self.client.get() {
                     let _ = client.respond_error(&id, -32601, "method not supported by Ataraxia");
                 }
@@ -1174,6 +1189,38 @@ impl CodexShared {
             rpc_id,
             tool_name: tool_name.to_string(),
             detail,
+            elicitation: None,
+        });
+        self.pump_permissions(&mut state);
+    }
+
+    /// An MCP elicitation: Codex asking to call a tool of a server, or a server asking the user.
+    /// A form is put to the person as a permission; a link to open is declined.
+    fn on_elicitation(&self, rpc_id: Value, params: &Value) {
+        let mut state = self.state.lock();
+        let form = params
+            .get("requestedSchema")
+            .filter(|_| params.get("mode").and_then(Value::as_str) != Some("url"));
+        let (Some(turn_id), Some(form)) = (state.turn, form) else {
+            drop(state);
+            self.reply(&rpc_id, Some(&Value::Null), None);
+            return;
+        };
+        let server = params
+            .get("serverName")
+            .and_then(Value::as_str)
+            .unwrap_or("MCP server");
+        let message = params
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Allow this tool call?");
+        state.queue.push_back(QueuedPermission {
+            request_id: PermissionRequestId::new(),
+            turn_id,
+            rpc_id,
+            tool_name: format!("mcp:{server}"),
+            detail: format!("{server}: {message}"),
+            elicitation: Some(form.clone()),
         });
         self.pump_permissions(&mut state);
     }
@@ -1198,6 +1245,28 @@ impl CodexShared {
     fn answer(&self, rpc_id: &Value, decision: &str) {
         if let Some(client) = self.client.get() {
             let _ = client.respond(rpc_id, json!({ "decision": decision }));
+        }
+    }
+
+    /// Answers a request as its kind wants: a decision, or an elicitation's action. `allow` is
+    /// `None` to cancel. An accepted form is sent with its defaults filled in.
+    fn reply(&self, rpc_id: &Value, elicitation: Option<&Value>, allow: Option<bool>) {
+        let Some(form) = elicitation else {
+            let decision = match allow {
+                Some(true) => "accept",
+                Some(false) => "decline",
+                None => "cancel",
+            };
+            self.answer(rpc_id, decision);
+            return;
+        };
+        let answer = match allow {
+            Some(true) => json!({ "action": "accept", "content": form_defaults(form) }),
+            Some(false) => json!({ "action": "decline" }),
+            None => json!({ "action": "cancel" }),
+        };
+        if let Some(client) = self.client.get() {
+            let _ = client.respond(rpc_id, answer);
         }
     }
 
@@ -1424,18 +1493,27 @@ impl BackendSession for CodexSession {
     }
 
     fn cancel(&self) -> Result<()> {
-        let pending: Vec<Value> = {
+        let pending: Vec<(Value, Option<Value>)> = {
             let mut state = self.shared.state.lock();
             if state.turn.is_none() {
                 return Ok(());
             }
             state.cancel_requested = true;
-            let mut ids: Vec<Value> = state.queue.drain(..).map(|item| item.rpc_id).collect();
-            ids.extend(state.active.take().map(|item| item.rpc_id));
+            let mut ids: Vec<(Value, Option<Value>)> = state
+                .queue
+                .drain(..)
+                .map(|item| (item.rpc_id, item.elicitation))
+                .collect();
+            ids.extend(
+                state
+                    .active
+                    .take()
+                    .map(|item| (item.rpc_id, item.elicitation)),
+            );
             ids
         };
-        for rpc_id in pending {
-            self.shared.answer(&rpc_id, "cancel");
+        for (rpc_id, elicitation) in pending {
+            self.shared.reply(&rpc_id, elicitation.as_ref(), None);
         }
         let shared = Arc::clone(&self.shared);
         thread::spawn(move || shared.interrupt());
@@ -1452,10 +1530,12 @@ impl BackendSession for CodexSession {
             if !matches_active {
                 return Err(Error::new(ErrorCode::Invalid, "no matching permission"));
             }
-            state.active.take().expect("checked above").rpc_id
+            let active = state.active.take().expect("checked above");
+            (active.rpc_id, active.elicitation)
         };
+        let (rpc_id, elicitation) = rpc_id;
         self.shared
-            .answer(&rpc_id, if decision.allow { "accept" } else { "decline" });
+            .reply(&rpc_id, elicitation.as_ref(), Some(decision.allow));
         let mut state = self.shared.state.lock();
         self.shared.pump_permissions(&mut state);
         Ok(())
@@ -1477,6 +1557,38 @@ impl BackendSession for CodexSession {
             client.kill();
         }
     }
+}
+
+/// The content of an accepted elicitation form: each field's default, or its first choice, so a
+/// form that only asks for approval is accepted as it was offered.
+fn form_defaults(form: &Value) -> Value {
+    let mut content = Map::new();
+    let Some(properties) = form.get("properties").and_then(Value::as_object) else {
+        return Value::Object(content);
+    };
+    for (name, field) in properties {
+        let value = field
+            .get("default")
+            .filter(|value| !value.is_null())
+            .cloned()
+            .or_else(|| {
+                field
+                    .get("enum")
+                    .and_then(Value::as_array)
+                    .and_then(|choices| choices.first().cloned())
+                    .or_else(|| {
+                        field
+                            .get("oneOf")
+                            .and_then(Value::as_array)
+                            .and_then(|choices| choices.first())
+                            .and_then(|choice| choice.get("const").cloned())
+                    })
+            });
+        if let Some(value) = value {
+            content.insert(name.clone(), value);
+        }
+    }
+    Value::Object(content)
 }
 
 /// Codex picks a custom agent by name in the prompt.
@@ -2382,6 +2494,102 @@ mod tests {
         assert_eq!(result["content"][0]["text"], "ataraxia-mcp-ok");
     }
 
+    /// A real Codex, as the app starts it, calls a server the app runs: it lists the tools and
+    /// calls one, and a request to approve the call is allowed. Needs `codex` signed in; run with
+    /// `cargo test --lib codex::tests::the_real_codex_calls -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_real_codex_calls_a_server_the_app_runs_after_approval() {
+        use super::super::config::AgentConfiguration;
+        use super::super::mcp_hub::McpHub;
+
+        let root = tempfile::tempdir().unwrap();
+        let cwd = root.path().canonicalize().unwrap();
+        let db = Arc::new(crate::adapters::sqlite::SqliteStore::open_in_memory().unwrap());
+        let api = crate::api::ApiServer::start(db).unwrap();
+        let hub = Arc::new(McpHub::new(cwd.join("data")));
+        api.set_mcp_servers(Arc::clone(&hub) as Arc<dyn crate::api::McpServers>);
+        let session_id = crate::domain::ids::SessionId::new();
+        let mock = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mock_mcp_server.py"
+        );
+        hub.register(
+            session_id,
+            &cwd,
+            &serde_json::from_value(json!({ "mock": { "command": "python3", "args": [mock] } }))
+                .unwrap(),
+            None,
+        );
+        let access = api.issue_token(session_id, true);
+        let mut config = AgentConfiguration {
+            mcp_config_path: Some(cwd.join("agent-config/session.mcp.json")),
+            ..AgentConfiguration::default()
+        };
+        std::fs::create_dir_all(cwd.join("agent-config")).unwrap();
+        config.attach_ataraxia_server(&access, true).unwrap();
+        let (sender, events) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let session = CodexBackend::new()
+            .start(BackendContext {
+                launch: None,
+                reviewer: None,
+                read_only: false,
+                session_id,
+                cwd: cwd.clone(),
+                extra_dirs: Vec::new(),
+                model: None,
+                effort: None,
+                agent: None,
+                resume: None,
+                api: Some(access),
+                config,
+                emit: Arc::new(move |event| {
+                    let _ = sender.lock().send(event);
+                }),
+            })
+            .expect("start codex");
+        session
+            .prompt(
+                TurnId::new(),
+                "Use the list_tools tool of the ataraxia-mcp MCP server, then its call_tool tool to call the tool echo of server mock with arguments {\"text\": \"zebra\"}. Reply with exactly the text the tool returned.",
+            )
+            .expect("prompt");
+        let deadline = Instant::now() + Duration::from_secs(240);
+        let mut said = String::new();
+        let mut asked = Vec::new();
+        while Instant::now() < deadline {
+            let Ok(event) = events.recv_timeout(Duration::from_millis(200)) else {
+                continue;
+            };
+            match event {
+                BackendEvent::Permission {
+                    request_id,
+                    tool_name,
+                    detail,
+                    ..
+                } => {
+                    asked.push(format!("{tool_name}: {detail}"));
+                    session
+                        .resolve_permission(&PermissionDecision {
+                            request_id,
+                            allow: true,
+                            remember: false,
+                            answers: Default::default(),
+                        })
+                        .unwrap();
+                }
+                BackendEvent::Delta { text, .. } => said.push_str(&text),
+                BackendEvent::TurnDone { .. } => break,
+                _ => {}
+            }
+        }
+        session.shutdown();
+        hub.forget(session_id);
+        eprintln!("asked: {asked:?}\nsaid: {said}");
+        assert!(said.contains(":zebra"), "{said}");
+    }
+
     /// Codex's own skills show up as commands. Needs `codex` installed
     /// (`cargo test -- --ignored`).
     #[test]
@@ -2533,6 +2741,79 @@ mod tests {
             BackendEvent::ToolResult { ok: true, output, .. } if output == "created"
         )));
         assert_eq!(deltas(&seen), "All done.");
+    }
+
+    #[test]
+    fn codex_waits_on_the_apps_own_tools_longer_than_a_minute() {
+        let servers: Map<String, Value> = serde_json::from_value(json!({
+            "ataraxia": { "url": "http://127.0.0.1:1/mcp", "headers": { "Authorization": "Bearer x" } },
+            "ataraxia-mcp": { "url": "http://127.0.0.1:1/mcp/servers", "headers": { "Authorization": "Bearer x" } },
+            "other": { "url": "https://example.test/mcp" }
+        }))
+        .unwrap();
+        let converted = codex_mcp_servers(&servers);
+        assert_eq!(converted["ataraxia"]["tool_timeout_sec"], TOOL_TIMEOUT_SECS);
+        assert_eq!(
+            converted["ataraxia-mcp"]["tool_timeout_sec"],
+            TOOL_TIMEOUT_SECS
+        );
+        assert_eq!(
+            converted["ataraxia-mcp"]["http_headers"]["Authorization"],
+            "Bearer x"
+        );
+        assert!(converted["other"].get("tool_timeout_sec").is_none());
+    }
+
+    #[test]
+    fn an_accepted_form_is_sent_with_its_defaults_or_first_choices() {
+        let form = json!({ "type": "object", "properties": {
+            "persist": { "type": "string", "enum": ["once", "always"] },
+            "scope": { "type": "string", "oneOf": [{ "const": "session", "title": "Session" }] },
+            "note": { "type": "string", "default": "ok" },
+            "free": { "type": "string" }
+        } });
+        assert_eq!(
+            form_defaults(&form),
+            json!({ "persist": "once", "scope": "session", "note": "ok" })
+        );
+        assert_eq!(form_defaults(&json!({})), json!({}));
+    }
+
+    /// Approving a call to an MCP tool comes as an elicitation and is put to the person.
+    fn run_mcp_call_turn(allow: bool) -> Vec<BackendEvent> {
+        let h = start();
+        h.session.prompt(TurnId::new(), "mcpcall").expect("prompt");
+        let mut seen = h.until("permission", |event| {
+            matches!(event, BackendEvent::Permission { .. })
+        });
+        let request_id = match seen.last() {
+            Some(BackendEvent::Permission { request_id, .. }) => *request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        h.session
+            .resolve_permission(&PermissionDecision {
+                request_id,
+                allow,
+                remember: false,
+                answers: Default::default(),
+            })
+            .expect("resolve");
+        seen.extend(h.until("turn done", is_turn_done));
+        h.session.shutdown();
+        seen
+    }
+
+    #[test]
+    fn an_mcp_tool_call_codex_asks_about_is_put_to_the_person() {
+        let seen = run_mcp_call_turn(true);
+        assert!(seen.iter().any(|event| matches!(
+            event,
+            BackendEvent::Permission { tool_name, detail, .. }
+                if tool_name == "mcp:ataraxia-mcp" && detail == "ataraxia-mcp: Approve app tool call?"
+        )));
+        assert_eq!(deltas(&seen), "accept:{\"persist\": \"once\"}");
+        let declined = run_mcp_call_turn(false);
+        assert_eq!(deltas(&declined), "decline:null");
     }
 
     #[test]

@@ -9,6 +9,19 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "mcp",
+    eyebrow: "New in 0.38",
+    title: "Your MCP servers, run by Ataraxia",
+    problem: "A server that fails to start, dies or needs signing in again stays broken until the chat restarts.",
+    points: [
+      "Every chat reaches your servers through the app, whatever its agent",
+      "A server starts on the first call, and starts or signs in again on the next one if it failed",
+      "Settings > MCP processes shows each one as running, not started, remote or failed, with the reason",
+      "Prompts appear under / and resources under @mcp:",
+    ],
+    visual: { scene: "mcp" },
+  },
+  {
     id: "monitors",
     eyebrow: "New in 0.37",
     title: "Waiting that always wakes the agent",

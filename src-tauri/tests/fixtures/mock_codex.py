@@ -85,6 +85,21 @@ def run_tool():
     complete()
 
 
+def run_mcp_call():
+    """Asks to approve a call to an MCP tool the way Codex 0.167 does: an elicitation form."""
+    start_turn()
+    send({"id": "elic-1", "method": "mcpServer/elicitation/request", "params": {
+        "threadId": THREAD, "turnId": TURN, "serverName": "ataraxia-mcp", "mode": "form",
+        "message": "Approve app tool call?",
+        "requestedSchema": {"type": "object", "properties": {
+            "persist": {"type": "string", "enum": ["once", "session"], "default": "once"}}}}})
+    answer = wait_for(lambda f: f.get("id") == "elic-1" and "method" not in f)
+    result = answer["result"]
+    said = result["action"] + ":" + json.dumps(result.get("content"), sort_keys=True)
+    notify("item/agentMessage/delta", turnId=TURN, itemId="msg1", delta=said)
+    complete()
+
+
 def child_notify(method, **params):
     send({"method": method, "params": {"threadId": CHILD, **params}})
 
@@ -241,6 +256,8 @@ def main():
                 run_echo(frame["params"]["input"])
             elif text.startswith("tool"):
                 run_tool()
+            elif text.startswith("mcpcall"):
+                run_mcp_call()
             elif text.startswith("spawnquiet"):
                 run_spawnquiet()
             elif text.startswith("spawnfirst"):
