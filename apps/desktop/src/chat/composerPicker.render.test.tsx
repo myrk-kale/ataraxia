@@ -7,9 +7,10 @@ import { useComposerPicker } from "./useComposerPicker";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const api = vi.hoisted(() => ({ commands: vi.fn(), paths: vi.fn(), chats: vi.fn() }));
+const api = vi.hoisted(() => ({ commands: vi.fn(), mcpItems: vi.fn(), paths: vi.fn(), chats: vi.fn() }));
 vi.mock("../lib/agent", () => ({
   agentListComposerResources: api.commands,
+  agentListMcpComposerItems: api.mcpItems,
   sessionPaths: api.paths,
   sessionChats: api.chats,
 }));
@@ -86,6 +87,7 @@ function press(key: string) {
 beforeEach(() => {
   // jsdom does not scroll.
   Element.prototype.scrollIntoView = vi.fn();
+  api.mcpItems.mockResolvedValue([]);
   api.commands.mockResolvedValue([
     { kind: "command", name: "help", description: "List Ataraxia commands", hint: null, source: "Ataraxia" },
     { kind: "command", name: "new", description: "Create a new chat and keep this one", hint: null, source: "Ataraxia" },
@@ -113,6 +115,28 @@ afterEach(() => {
 });
 
 describe("the / and @ pickers of the message field", () => {
+  it("inserts an MCP prompt and leaves room for its arguments", async () => {
+    api.mcpItems.mockResolvedValue([
+      { kind: "mcp-prompt", name: "mcp__sample__greet", description: "Greet someone", hint: "[name]", source: "sample" },
+    ]);
+    await act(async () => root.render(<Harness />));
+    await type("/mcp__sample");
+    expect(rows()[0]).toContain("Greet someone");
+    press("Tab");
+    expect(field().value).toBe("/mcp__sample__greet ");
+  });
+
+  it("inserts a resource reference with the server name and the URI", async () => {
+    api.mcpItems.mockResolvedValue([
+      { kind: "mcp-resource", name: "mem://notes/weekly", description: "Weekly notes", hint: null, source: "team docs" },
+    ]);
+    await act(async () => root.render(<Harness />));
+    await type("Summarize @mcp:notes");
+    expect(rows()[0]).toContain("Weekly notes");
+    press("Tab");
+    expect(field().value).toBe('Summarize @"mcp:team%20docs mem://notes/weekly" ');
+  });
+
   it("opens Ataraxia's commands on a slash and narrows them as the name is typed", async () => {
     act(() => root.render(<Harness />));
     await type("/");

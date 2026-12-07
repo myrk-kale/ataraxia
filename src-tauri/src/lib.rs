@@ -75,6 +75,7 @@ pub fn run() {
             tauri_api::agent_switch_provider,
             tauri_api::agent_get_options,
             tauri_api::agent_list_composer_resources,
+            tauri_api::agent_list_mcp_composer_items,
             tauri_api::agent_message_subagent,
             tauri_api::agent_prompt,
             tauri_api::agent_attachment,

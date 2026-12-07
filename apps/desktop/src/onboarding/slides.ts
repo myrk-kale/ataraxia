@@ -167,6 +167,19 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "monitors" },
   },
   {
+    id: "mcp",
+    eyebrow: "MCP servers",
+    title: "Your MCP servers, run by Ataraxia",
+    problem: "A server that fails to start, dies or needs signing in again stays broken until the chat restarts.",
+    points: [
+      "Every chat reaches your servers through the app, whatever its agent",
+      "A server starts on the first call, and starts or signs in again on the next one if it failed",
+      "Settings > MCP processes shows each one as running, not started, remote or failed, with the reason",
+      "Prompts appear under / and resources under @mcp:",
+    ],
+    visual: { scene: "mcp" },
+  },
+  {
     id: "yours",
     eyebrow: "Make it yours",
     title: "Quick to move, easy on the eyes",

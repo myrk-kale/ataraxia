@@ -4,6 +4,7 @@ import {
   type MentionChat,
   type MentionPath,
   agentListComposerResources,
+  agentListMcpComposerItems,
   sessionChats,
   sessionPaths,
 } from "../lib/agent";
@@ -15,6 +16,7 @@ import {
   commandItems,
   findTrigger,
   mentionItems,
+  mcpMentionItems,
 } from "./pickerChoices";
 import { pickerOptionId } from "./ComposerPicker";
 
@@ -39,6 +41,8 @@ export function useComposerPicker({
   const listId = useId();
   const [caret, setCaret] = useState(0);
   const [resources, setResources] = useState<ComposerResource[]>([]);
+  const [mcpPrompts, setMcpPrompts] = useState<ComposerResource[]>([]);
+  const [mcpResources, setMcpResources] = useState<ComposerResource[]>([]);
   const [paths, setPaths] = useState<MentionPath[]>([]);
   const [chats, setChats] = useState<MentionChat[]>([]);
   const [cursor, setCursor] = useState({ for: "", index: 0 });
@@ -53,15 +57,24 @@ export function useComposerPicker({
     if (!trigger) {
       return [];
     }
-    return trigger.kind === "command"
-      ? commandItems(resources, trigger.query)
-      : [
-          ...chatItems(chats, trigger.query),
-          ...(/^chat:/i.test(trigger.query) ? [] : mentionItems(paths, trigger.query)),
-        ];
+    if (trigger.kind === "command") {
+      return commandItems([...resources, ...mcpPrompts], trigger.query);
+    }
+    if (/^mcp:/i.test(trigger.query)) {
+      return mcpMentionItems(mcpResources, trigger.query);
+    }
+    const conversations = chatItems(chats, trigger.query);
+    if (/^chat:/i.test(trigger.query)) {
+      return conversations;
+    }
+    return [
+      ...conversations,
+      ...mentionItems(paths, trigger.query),
+      ...mcpMentionItems(mcpResources, trigger.query),
+    ];
     // `trigger` is rebuilt each render; what it holds is what matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trigger?.kind, trigger?.query, resources, paths, chats]);
+  }, [trigger?.kind, trigger?.query, resources, mcpPrompts, mcpResources, paths, chats]);
 
   const active = cursor.for === query ? Math.min(cursor.index, Math.max(items.length - 1, 0)) : 0;
   const open = trigger !== null && items.length > 0;
@@ -84,7 +97,13 @@ export function useComposerPicker({
       void agentListComposerResources(sessionId)
         .then(setResources)
         .catch(() => setResources([]));
+      void agentListMcpComposerItems(sessionId, false)
+        .then(setMcpPrompts)
+        .catch(() => setMcpPrompts([]));
     } else {
+      void agentListMcpComposerItems(sessionId, true)
+        .then(setMcpResources)
+        .catch(() => setMcpResources([]));
       void sessionPaths(sessionId)
         .then(setPaths)
         .catch(() => setPaths([]));
@@ -151,7 +170,7 @@ export function useComposerPicker({
     items,
     active,
     activeId: open ? pickerOptionId(listId, items[active]) : undefined,
-    label: trigger?.kind === "command" ? "Commands, skills, and MCP servers" : "Files and conversations",
+    label: trigger?.kind === "command" ? "Commands, skills, and MCP" : "Files, conversations, and MCP resources",
     pick,
     hover: (index: number) => setCursor({ for: query, index }),
     onKeyDown,
