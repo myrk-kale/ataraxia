@@ -43,29 +43,97 @@ Repository servers go in `.mcp.json` at the repository root. Both files use the 
 }
 ```
 
-Repository entries override a user entry with the same server name. Ataraxia writes a private
-merged MCP file for each chat and passes it to the active harness. Use normal MCP stdio fields
-(`command`, `args`, `env`) or remote server fields (`url`, `headers`).
+Repository entries override a user entry with the same server name. Use normal MCP stdio fields
+(`command`, `args`, `env`, `cwd`) or remote server fields (`url`, `headers`, and `type` `sse` for
+the older transport). The config is read the way the harnesses read it:
 
-For OAuth servers such as Notion or Metabase, use **Settings → Skills & MCP → MCP servers → Sign in**.
-Complete authorization in the browser. Every chat reaches those servers through Ataraxia: the
-agent (Claude Code, Codex, OpenCode, Grok Build (formerly Cursor) or Antigravity) is given a local address and its own
-chat token, and Ataraxia presents the server's sign-in on each call, renewing it when it ran out or
-the server refused it. So a token that expires in the middle of a long chat, or signing in again,
-takes effect in a chat that is already running, with no restart, and no access token is written to
-the chat's configuration or handed to the agent's process. When the server still refuses, the agent
-gets a message that says to sign in again in Ataraxia, instead of blaming its own settings.
+- `${VAR}` and `${VAR:-default}` are expanded in `command`, `args`, `env`, `cwd`, `url` and
+  `headers`, from Ataraxia's own environment. An app opened from the Dock does not see the
+  variables of your shell, and a server that fails names the variables that had no value.
+- `~/` in `command`, `args` and `cwd` is your home folder, and a relative `cwd` is under the chat's
+  folder.
+- Codex's `bearer_token_env_var`, `http_headers` and `env_http_headers` become headers.
+- `type` may be `stdio`, `http`, `streamable-http` or `sse`. A remote server with no `type` that
+  refuses the first POST is tried over the older SSE transport, as the MCP spec says a client does.
 
-This covers HTTPS servers that Ataraxia signs in to and that speak streamable HTTP. A server with an
-`Authorization` header of your own, a plain `http` address, a local program and a server on the older
-SSE transport are given to the agent as configured. Grok Build (Cursor) also loads the servers of its own
-(`~/.cursor/mcp.json`, `.cursor/mcp.json`) next to Ataraxia's, and signs in to those itself
-(`cursor-agent mcp login`, or `grok mcp login`; the Grok Build CLI reads `~/.cursor/mcp.json` too unless its `[compat.cursor] mcps` is off): when the same server is set up in both places, the agent sees two with
-different names, and only the one in Ataraxia follows the sign-in made here.
+**Ataraxia runs the servers, not the agent's harness.** No harness (Claude Code, Codex, OpenCode,
+Grok Build or Antigravity) is given your servers. Each chat gets two servers of the app's own, both
+on the local API with the chat's token: `ataraxia` (memory, chats, browser, questions) and
+`ataraxia-mcp`, which reaches your servers through these tools:
 
-Sign-in supports HTTPS MCP servers that publish OAuth metadata, support S256 PKCE, and allow
-dynamic client registration. If you configured an Authorization header, the harness uses that
-header directly.
+- `list_tools`: every server of the chat, its status and its tools in a line each; with `server`,
+  that server's tools with their input schemas; with `tool` as well, just that one.
+- `call_tool`: calls a tool with `server`, `tool` and `arguments`, and gives back the server's own
+  result (text, pictures, `isError`).
+- `list_resources` and `read_resource`: a server's resources and resource templates, and the
+  content of one. Text comes back as text and a picture as a picture. Other binary content is saved
+  under the app's data folder (`mcp-files/<chat>`) and its path is given.
+- `list_prompts` and `get_prompt`: a server's prompts, and the messages one makes with its
+  arguments.
+
+`list_tools` also gives each server's own instructions (what a harness would put in its system
+prompt) and what it says about itself. The same is open to scripts as `GET /v1/mcp/tools`,
+`POST /v1/mcp/call`, `GET /v1/mcp/resources`, `GET /v1/mcp/resource`, `GET /v1/mcp/prompts` and
+`POST /v1/mcp/prompt`. What this changes:
+
+- A server starts on the chat's first call to it, not with the agent, so a chat with ten servers
+  does not start ten processes it may never use.
+- A local server that failed to start (an `npx` that could not download, say) or exited is started
+  again on the next call. The agent is told why it failed, in the server's own words.
+- A remote server that forgot its session gets a new one, and the call goes through.
+- For a server Ataraxia signs in to, each call carries the sign-in as it stands at that moment. It
+  is renewed when it ran out or the server refused it. So a sign-in made while a chat runs works in
+  that chat at once, and no access token is written to a file or given to a process.
+- The tools of each server are kept on disk once seen. A new chat is told, in its first message,
+  which servers there are and what their tools are called, before any of them ran.
+- A server added, changed or switched off in Settings reaches a running chat on its next call. A
+  restarted agent (a new model, say) keeps the servers whose config did not change running.
+- Stopping the chat's turn or cancelling the gateway request sends a cancellation to the
+  server. Tool calls also have a 10-minute timeout.
+- The app answers `ping` and `roots/list` with the chat's folder. When a server asks a question
+  during an active chat turn, Ataraxia shows it in the chat (MCP elicitation).
+- Streamable HTTP can receive notifications on a separate GET connection. For a dropped answer
+  stream, Ataraxia uses `Last-Event-ID` when the server supplied an event ID. The app reports a
+  lost tool call if the response cannot be resumed and avoids repeating its POST.
+- An older server that refuses the newest protocol version is asked again with an older one. A
+  server that prints other things or bytes that are not UTF-8 on its output still works.
+- A read-only chat (an investigation) can call only the tools that declare `readOnlyHint`.
+
+Open the `/` picker for prompts (`/mcp__server__prompt`). For a prompt with one argument, type its
+value after the command. For multiple arguments, supply a JSON object keyed by argument name.
+The chat keeps the command you typed and sends the expanded prompt to the agent. Use `@mcp:` to
+find a resource by name or URI and insert a reference the agent can read through the gateway.
+Opening a picker can connect to configured servers to discover their prompts or resources.
+
+Clients that support native MCP resources can subscribe on `ataraxia-mcp`. The gateway lists
+concrete resources, assigns each a URI scoped to its upstream server, and forwards updates through
+the authenticated GET event stream. It restores upstream subscriptions when the server reconnects.
+A client can unsubscribe at any time. The gateway keeps subscriptions in memory for the active chat.
+
+Text sampling is optional. Set these variables in the environment that launches Ataraxia:
+
+- `ATARAXIA_MCP_SAMPLING_URL` is the full Chat Completions endpoint URL for an OpenAI-compatible
+  model. HTTPS is required outside localhost.
+- `ATARAXIA_MCP_SAMPLING_MODEL` is the model ID to use.
+- `ATARAXIA_MCP_SAMPLING_TOKEN` is the optional bearer token for that endpoint.
+
+Once configured, a server can ask to sample during an active chat turn. Ataraxia shows the proposed
+input and model destination for approval, then asks again before sharing the model output. It sends
+the request's text messages and optional system prompt. It uses the configured model and keeps the
+chat's transcript out of the request. This integration supports text without tools and caps each
+completion at 4,096 tokens.
+
+Calling a tool through `call_tool` asks for approval like any tool of an MCP server; Codex's request
+to approve one (an MCP elicitation) is shown in Ataraxia. Claude Code runs the tools that only read
+(`list_tools`, `list_resources`, `read_resource`, `list_prompts`, `get_prompt`) without asking. Settings → MCP processes lists the servers of the running chats:
+running (with its PID, and Stop, after which the next call starts it again), not started, remote,
+or failed with the reason.
+
+For OAuth servers such as Notion or Metabase, use **Settings → Skills & MCP → MCP servers → Sign in**
+and complete authorization in the browser. When a server refuses the sign-in, the agent is told to
+ask you to sign in again in Ataraxia instead of looking in its own settings. Sign-in supports HTTPS
+MCP servers that publish OAuth metadata, support S256 PKCE, and allow dynamic client registration.
+A server with an `Authorization` header of your own is sent that header as it is.
 
 ## Instructions
 
@@ -79,14 +147,33 @@ compatible agent tools.
 
 ## Provider isolation
 
-Claude Code uses strict MCP configuration and loads the selected portable skills as a temporary
-session plugin. Skill commands use the `ataraxia:` namespace; Claude's built-in skills may also
-remain available. Codex receives a private `CODEX_HOME` for each chat with the selected MCP servers
-and the active account's credentials. Ataraxia disables native project instructions, Codex apps
-and plugins, and enables the selected skills in the Codex catalog.
-OpenCode receives remote servers and local servers with a custom working directory through its
-native configuration. It receives the remaining stdio servers through ACP. Ataraxia disables project configuration,
-external skills, Claude compatibility files, and external plugins, then replaces the global config
-directory with an empty per-chat directory. OpenCode denies skills by default and allows only the
-Ataraxia-selected skill IDs. MCP credentials in generated files are restricted to the current user
-on Unix systems.
+Ataraxia gives each harness the servers and skills selected for the chat. It keeps the harness's
+sign-in available and isolates provider configuration where the harness supports it.
+
+Claude Code runs with no setting sources and a strict MCP configuration, and loads the selected
+portable skills as a temporary session plugin. Skill commands use the `ataraxia:` namespace;
+Claude's built-in skills may also remain available. Codex receives a private `CODEX_HOME` for each
+chat with only the app's servers and the active account's credentials. Ataraxia disables native
+project instructions, Codex apps and plugins, and enables the selected skills in the Codex catalog.
+OpenCode gets the app's servers through ACP. Ataraxia disables project configuration, external
+skills, Claude compatibility files and external plugins, then replaces the global config directory
+with an empty per-chat directory. OpenCode denies skills by default and allows only the
+Ataraxia-selected skill IDs.
+
+Grok Build (`cursor-agent` or `grok`) and Antigravity (`agy`) have no switch to ignore their own
+servers and skills, so each chat starts them with a home of its own: every entry of your home is a
+link to the real one (so the sign-in, the shell's settings and every other tool's files are where
+they were), except `~/.cursor/mcp.json`, `~/.cursor/skills`, `~/.cursor/rules`, `~/.cursor/plugins`,
+`~/.claude/skills`, `~/.claude/plugins`, `~/.claude/agents`, `~/.claude/commands`,
+`~/.claude/CLAUDE.md`, `~/.codex/skills`, `~/.codex/AGENTS.md`, `~/.gemini/skills`,
+`~/.gemini/GEMINI.md` and the `mcp_config.json` files of `~/.gemini`. `~/.agents/skills` there holds
+only the skills Ataraxia selected. A profile that sets `HOME` has its home linked the same way. The
+agent's own commands run under that home too, so a file it creates directly in `~` stays in the
+chat's home under the app's data folder. For Grok Build, Ataraxia disables the entries it finds in
+the project's `.cursor/mcp.json` at chat startup. The disabled list lives in the chat's home.
+
+For the Node-based `cursor-agent`, Ataraxia also restricts skill discovery to the files selected for
+the chat. The restriction is loaded by that CLI before its ACP session opens and applies to its Node
+workers. Workspace files and the CLI installation stay intact. Restart the harness when changing
+the chat's skill selection. The separate native `grok` executable still handles workspace skill
+discovery itself. MCP credentials in generated files are restricted to the current user on Unix systems.

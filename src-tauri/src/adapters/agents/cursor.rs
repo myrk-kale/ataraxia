@@ -17,6 +17,7 @@ use super::backend::{
     AgentBackend, BackendContext, BackendSession, Launch, api_env, compose_env, profile_args,
     profile_program,
 };
+use super::isolated_home;
 use super::opencode::{Dialect, launch_acp};
 use super::process::resolve_binary;
 use crate::domain::{
@@ -68,9 +69,15 @@ enum Flavor {
 
 impl Flavor {
     fn of(program: &std::path::Path) -> Self {
-        match program.file_stem().and_then(|name| name.to_str()) {
-            Some(GROK_BINARY_NAME) => Self::Grok,
-            _ => Self::Cursor,
+        let target = program.canonicalize().ok();
+        if [Some(program), target.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|path| path.file_stem().and_then(|name| name.to_str()) == Some(GROK_BINARY_NAME))
+        {
+            Self::Grok
+        } else {
+            Self::Cursor
         }
     }
 
@@ -148,6 +155,67 @@ impl Default for CursorBackend {
     }
 }
 
+fn prepare_skill_policy(
+    home: &std::path::Path,
+    skills: &[super::config::SkillDefinition],
+    env: &mut Vec<(String, String)>,
+) -> Result<tempfile::TempDir> {
+    use std::fs;
+    let policy = tempfile::Builder::new()
+        .prefix("cursor-skill-policy-")
+        .tempdir_in(home)
+        .map_err(|error| {
+            Error::new(
+                ErrorCode::Io,
+                format!("could not prepare Cursor skill policy: {error}"),
+            )
+        })?;
+    let loader = policy.path().join("policy.cjs");
+    fs::write(&loader, include_str!("cursor_skill_policy.cjs")).map_err(|error| {
+        Error::new(
+            ErrorCode::Io,
+            format!("could not write Cursor skill policy: {error}"),
+        )
+    })?;
+    let inherited = env
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "NODE_OPTIONS")
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var("NODE_OPTIONS").ok());
+    let paths: Vec<String> = skills
+        .iter()
+        .flat_map(|skill| std::iter::once(skill.path.clone()).chain(skill.path.canonicalize().ok()))
+        .map(|path| {
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| Error::new(ErrorCode::Invalid, "a Cursor skill path is not UTF-8"))
+        })
+        .collect::<Result<_>>()?;
+    let loader_path = loader
+        .to_str()
+        .ok_or_else(|| Error::new(ErrorCode::Invalid, "Cursor skill policy path is not UTF-8"))?;
+    let quoted = serde_json::to_string(loader_path)
+        .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
+    let config = serde_json::to_vec(&serde_json::json!({
+        "skills": paths,
+        "nodeOptions": inherited,
+    }))
+    .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
+    fs::write(policy.path().join("policy.json"), config).map_err(|error| {
+        Error::new(
+            ErrorCode::Io,
+            format!("could not write Cursor skill settings: {error}"),
+        )
+    })?;
+    let options = format!(
+        "{} --require={quoted}",
+        inherited.as_deref().unwrap_or_default()
+    );
+    env.push(("NODE_OPTIONS".into(), options));
+    Ok(policy)
+}
+
 impl AgentBackend for CursorBackend {
     fn availability(&self) -> std::result::Result<(), String> {
         self.command(None).map(|_| ())
@@ -159,8 +227,51 @@ impl AgentBackend for CursorBackend {
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
         let mut base = api_env(ctx.session_id, ctx.api.as_ref());
         base.extend(own_env);
-        let env = compose_env(base, ctx.launch.as_ref());
-        launch_acp(Dialect::Cursor, ctx, program, args, env, Vec::new())
+        let mut env = compose_env(base, ctx.launch.as_ref());
+        // Its own servers and skills (~/.cursor/mcp.json, ~/.claude/skills, ...) stay out: the
+        // chat's are Ataraxia's. There is no switch for it, so it gets a home without them.
+        let launch_env = ctx
+            .launch
+            .as_ref()
+            .map(|launch| launch.env.as_slice())
+            .unwrap_or(&[]);
+        let mut skill_policy = None;
+        if let Some(home) = isolated_home::for_chat(&ctx.config, ctx.session_id, launch_env) {
+            if args
+                .iter()
+                .any(|arg| arg == "--approve-mcps" || arg.starts_with("--approve-mcps="))
+            {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "--approve-mcps conflicts with Ataraxia's MCP isolation",
+                ));
+            }
+            for root in std::iter::once(&ctx.cwd).chain(&ctx.extra_dirs) {
+                isolated_home::disable_cursor_project_mcps(&home, root)?;
+            }
+            let cursor = home.join(".cursor").to_string_lossy().into_owned();
+            env.push(("HOME".into(), home.to_string_lossy().into_owned()));
+            env.push(("CURSOR_CONFIG_DIR".into(), cursor.clone()));
+            env.push(("CURSOR_DATA_DIR".into(), cursor));
+            if matches!(&self.launcher, Launcher::Resolve) && Flavor::of(&program) == Flavor::Cursor
+            {
+                skill_policy = Some(prepare_skill_policy(&home, &ctx.config.skills, &mut env)?);
+            }
+        } else if ctx.config.mcp_config_path.is_some() {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "could not isolate Grok Build's configuration",
+            ));
+        }
+        launch_acp(
+            Dialect::Cursor,
+            ctx,
+            program,
+            args,
+            env,
+            Vec::new(),
+            skill_policy,
+        )
     }
 }
 
@@ -627,6 +738,70 @@ mod tests {
         if let Err(message) = usual.availability() {
             assert!(message.contains("ATARAXIA_CURSOR_BIN"));
         }
+    }
+
+    #[test]
+    #[ignore = "requires Node on PATH"]
+    fn the_skill_policy_hides_unselected_skills_from_listings_in_workers_only() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".cursor/skills");
+        for name in ["selected", "excluded"] {
+            let skill = root.join(name);
+            fs::create_dir_all(&skill).unwrap();
+            fs::write(skill.join("SKILL.md"), name).unwrap();
+        }
+        let selected = super::super::config::SkillDefinition {
+            id: "selected".into(),
+            name: "selected".into(),
+            description: String::new(),
+            path: root.join("selected/SKILL.md"),
+        };
+        let mut env = vec![("NODE_OPTIONS".into(), String::new())];
+        let policy = prepare_skill_policy(dir.path(), &[selected], &mut env).unwrap();
+        let script = r#"
+            const { Worker } = require("node:worker_threads");
+            const { execFileSync } = require("node:child_process");
+            const assert = require("node:assert/strict");
+
+            function check() {
+                const fs = require("node:fs");
+                const assert = require("node:assert/strict");
+                assert.equal(fs.readFileSync(".cursor/skills/selected/SKILL.md", "utf8"), "selected");
+                assert.deepEqual(fs.readdirSync(".cursor/skills/excluded"), []);
+                assert.deepEqual(fs.readdirSync(".cursor/skills/selected"), ["SKILL.md"]);
+                // Only discovery is narrowed: the file is still there for the agent to read.
+                assert.equal(fs.readFileSync(".cursor/skills/excluded/SKILL.md", "utf8"), "excluded");
+            }
+            check();
+            const worker = new Worker(`(${check})()`, { eval: true });
+            worker.on("exit", (code) => assert.equal(code, 0));
+            const source = 'process.stdout.write(require("node:fs").readFileSync(".cursor/skills/excluded/SKILL.md"))';
+            assert.equal(execFileSync(process.execPath, ["-e", source], { encoding: "utf8" }), "excluded");
+        "#;
+        let output = std::process::Command::new("node")
+            .args(["-e", script])
+            .envs(env)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(fs::read(policy.path().join("ready")).unwrap(), b"ready");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_migrated_cursor_agent_symlink_uses_the_native_grok_flavor() {
+        let dir = tempfile::tempdir().unwrap();
+        let grok = dir.path().join("grok");
+        std::fs::write(&grok, "").unwrap();
+        let alias = dir.path().join("cursor-agent");
+        std::os::unix::fs::symlink(grok, &alias).unwrap();
+        assert_eq!(Flavor::of(&alias), Flavor::Grok);
     }
 
     #[test]
@@ -1237,6 +1412,111 @@ mod tests {
             !options.models.is_empty(),
             "no models once the session opened"
         );
+    }
+
+    /// A real Grok Build (cursor-agent), as the app starts it, runs under a home without its own
+    /// servers and skills and calls a server the app runs. Run with
+    /// `cargo test --lib cursor::tests::the_real_cursor_calls -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn the_real_cursor_calls_a_server_the_app_runs_from_its_own_home() {
+        use super::super::mcp_hub::McpHub;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let db = Arc::new(crate::adapters::sqlite::SqliteStore::open_in_memory().unwrap());
+        let api = crate::api::ApiServer::start(db).unwrap();
+        let hub = Arc::new(McpHub::new(cwd.join("data")));
+        api.set_mcp_servers(Arc::clone(&hub) as Arc<dyn crate::api::McpServers>);
+        let session_id = crate::domain::ids::SessionId::new();
+        let mock = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/mock_mcp_server.py"
+        );
+        hub.register(
+            session_id,
+            &cwd,
+            &serde_json::from_value(json!({ "mock": { "command": "python3", "args": [mock] } }))
+                .unwrap(),
+            None,
+        );
+        let access = api.issue_token(session_id, true);
+        std::fs::create_dir_all(cwd.join("data/agent-config")).unwrap();
+        let mut config = super::super::config::AgentConfiguration {
+            mcp_config_path: Some(cwd.join("data/agent-config/session.mcp.json")),
+            ..Default::default()
+        };
+        config.attach_ataraxia_server(&access, true).unwrap();
+        let (sender, events) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let session = CursorBackend::new()
+            .start(BackendContext {
+                launch: None,
+                reviewer: None,
+                read_only: false,
+                session_id,
+                cwd: cwd.clone(),
+                extra_dirs: Vec::new(),
+                model: None,
+                effort: None,
+                agent: None,
+                resume: None,
+                api: Some(access),
+                config,
+                emit: Arc::new(move |event| {
+                    let _ = sender.lock().send(event);
+                }),
+            })
+            .expect("the real cursor-agent starts");
+        let home = cwd
+            .join("data/agent-config")
+            .join(session_id.0.to_string())
+            .join("home");
+        assert!(home.join(".zshrc").exists() || home.join(".cursor").is_dir());
+        assert!(!home.join(".cursor/mcp.json").exists());
+        session
+            .prompt(
+                TurnId::new(),
+                "Use the list_tools tool of the ataraxia-mcp MCP server, then its call_tool tool to call the tool echo of server mock with arguments {\"text\": \"zebra\"}. Reply with exactly the text the tool returned.",
+            )
+            .expect("prompt");
+        let deadline = Instant::now() + Duration::from_secs(240);
+        let mut said = String::new();
+        let mut asked = Vec::new();
+        while Instant::now() < deadline {
+            let Ok(event) = events.recv_timeout(Duration::from_millis(200)) else {
+                continue;
+            };
+            match event {
+                BackendEvent::Permission {
+                    request_id,
+                    tool_name,
+                    detail,
+                    ..
+                } => {
+                    asked.push(format!("{tool_name}: {detail}"));
+                    session
+                        .resolve_permission(&PermissionDecision {
+                            request_id,
+                            allow: true,
+                            remember: false,
+                            answers: Default::default(),
+                        })
+                        .unwrap();
+                }
+                BackendEvent::Delta { text, .. } => said.push_str(&text),
+                BackendEvent::TurnDone { .. } => break,
+                BackendEvent::Error { message } => {
+                    said.push_str(&format!("[error] {message}"));
+                    break;
+                }
+                _ => {}
+            }
+        }
+        session.shutdown();
+        hub.forget(session_id);
+        eprintln!("asked: {asked:?}\nsaid: {said}");
+        assert!(said.contains(":zebra"), "{said}");
     }
 
     #[test]

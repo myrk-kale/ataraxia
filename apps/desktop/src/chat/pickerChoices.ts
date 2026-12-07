@@ -133,6 +133,29 @@ export function commandItems(resources: ComposerResource[], query: string): Pick
   }));
 }
 
+export function mcpMentionItems(resources: ComposerResource[], query: string): PickerItem[] {
+  const search = query.replace(/^mcp:/i, "");
+  return ranked(
+    resources,
+    (resource) => score(`${resource.description} ${resource.name} ${resource.source ?? ""}`, search),
+    MAX_SHOWN,
+  ).flatMap((resource) => {
+    if (resource.kind !== "mcp-resource" || !resource.source) {
+      return [];
+    }
+    const reference = `mcp:${encodeURIComponent(resource.source)} ${resource.name}`;
+    return [{
+      id: reference,
+      kind: "mcp-resource",
+      label: resource.description || resource.name,
+      detail: resource.name,
+      aside: resource.source,
+      insert: `${mentionText(reference)} `,
+      continues: false,
+    }];
+  });
+}
+
 /** Expand skill mentions that the harness does not handle as native slash commands. */
 export function expandSkillMention(text: string, resources: readonly ComposerResource[]): string {
   const [, name, args] = /^\/([A-Za-z0-9][A-Za-z0-9_:.-]*)(?:\s+([\s\S]*))?$/.exec(text) ?? [];
@@ -254,7 +277,7 @@ export function expandGlobMentions(text: string, paths: MentionPath[]): string {
     /(^|\s)@(?:"((?:\\.|[^"])*)"|([^\s]+))/g,
     (reference, prefix: string, quoted: string | undefined, bare: string | undefined) => {
       const pattern = (quoted ?? bare ?? "").replace(/\\(["\\])/g, "$1");
-      if (!/[*?]/.test(pattern)) {
+      if (/^(?:chat|mcp):/i.test(pattern) || !/[*?]/.test(pattern)) {
         return reference;
       }
       let matches = matchingGlobFiles(pattern, files);

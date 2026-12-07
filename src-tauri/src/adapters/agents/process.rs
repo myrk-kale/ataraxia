@@ -126,6 +126,25 @@ pub fn enriched_path() -> OsString {
         .unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
 }
 
+/// The lines of a pipe until it closes. A line that is not UTF-8 (a server printing raw bytes) is
+/// read with replacement characters instead of ending the reading, which would take the process
+/// for gone.
+fn lossy_lines(pipe: impl std::io::Read) -> impl Iterator<Item = String> {
+    let mut reader = BufReader::new(pipe);
+    std::iter::from_fn(move || {
+        let mut buffer = Vec::new();
+        match reader.read_until(b'\n', &mut buffer) {
+            Ok(0) | Err(_) => None,
+            Ok(_) => {
+                while matches!(buffer.last(), Some(b'\n' | b'\r')) {
+                    buffer.pop();
+                }
+                Some(String::from_utf8_lossy(&buffer).into_owned())
+            }
+        }
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct SpawnSpec {
     pub program: PathBuf,
@@ -187,6 +206,7 @@ impl ManagedProcess {
         for (key, value) in &spec.env {
             command.env(key, value);
         }
+        command.env_remove(super::mcp_sampling::TOKEN_ENV);
         let mut child = command.group_spawn().map_err(|error| {
             Error::new(
                 ErrorCode::Agent,
@@ -207,7 +227,7 @@ impl ManagedProcess {
         let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
         let stderr_tail = Arc::clone(&tail);
         let stderr_thread = thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(|line| line.ok()) {
+            for line in lossy_lines(stderr) {
                 let mut tail = stderr_tail.lock();
                 if tail.len() == STDERR_TAIL_LINES {
                     tail.pop_front();
@@ -254,7 +274,7 @@ impl ManagedProcess {
         let watcher = Arc::clone(&process);
         let program = spec.program.clone();
         thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(|line| line.ok()) {
+            for line in lossy_lines(stdout) {
                 if !line.trim().is_empty() {
                     debug_frame('<', &program, &line);
                     on_line(line);

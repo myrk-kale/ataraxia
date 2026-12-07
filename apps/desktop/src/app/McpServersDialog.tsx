@@ -47,12 +47,12 @@ function statusLabel(item: McpProcessInfo): string {
   switch (item.status) {
     case "running":
       return "Running";
-    case "notDetected":
-      return "Not detected";
+    case "idle":
+      return "Not started";
     case "remote":
       return "Remote";
-    case "unidentified":
-      return "PID unavailable";
+    case "failed":
+      return "Failed";
   }
 }
 
@@ -60,9 +60,9 @@ function statusTone(item: McpProcessInfo): string {
   switch (item.status) {
     case "running":
       return "text-cg-green";
-    case "unidentified":
-      return "text-cg-amber-text";
-    case "notDetected":
+    case "failed":
+      return "text-cg-red";
+    case "idle":
     case "remote":
       return "text-cg-muted-strong";
   }
@@ -228,15 +228,15 @@ export function McpServersDialog({
                             <p className="mt-1 truncate text-small text-cg-muted-strong">
                               {item.sessionTitle} · {item.provider}
                             </p>
-                            {item.status === "remote" ? (
-                              <p className="mt-1 text-small text-cg-muted-strong">Remote server; it has no local PID.</p>
-                            ) : item.status === "notDetected" ? (
-                              <p className="mt-1 text-small text-cg-muted-strong">
-                                No matching process was found. The harness may start it only when needed.
+                            {item.status === "failed" ? (
+                              <p className="mt-1 break-words text-small text-cg-red">
+                                {item.error ?? "The last attempt to reach it failed."} The chat's next call to it tries again.
                               </p>
-                            ) : item.status === "unidentified" ? (
+                            ) : item.status === "remote" ? (
+                              <p className="mt-1 text-small text-cg-muted-strong">Remote server; it has no local PID.</p>
+                            ) : item.status === "idle" ? (
                               <p className="mt-1 text-small text-cg-muted-strong">
-                                Ataraxia could not safely match a PID, so individual stop is unavailable.
+                                Starts when the chat's agent first calls one of its tools.
                               </p>
                             ) : null}
                           </div>
@@ -279,7 +279,7 @@ export function McpServersDialog({
         </div>
 
         <footer className="border-t border-cg-line px-5 py-3 text-small text-cg-muted-strong">
-          Stop terminates the identified MCP process and its child processes for that chat. The harness stays open.
+          Ataraxia runs these servers for each chat, not the agent's harness. Stop ends a server's process and its children; the chat's next call starts it again.
         </footer>
       </div>
     </Dialog>

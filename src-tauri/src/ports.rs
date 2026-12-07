@@ -88,33 +88,6 @@ pub trait Worktrees: Send + Sync {
     fn copies_ignored(&self) -> bool;
 }
 
-/// One HTTP request an agent made to a remote MCP server of its chat, for the app to pass on.
-pub struct McpForward {
-    pub method: String,
-    /// The headers of the agent's request that an MCP server reads (`accept`, `content-type`,
-    /// `mcp-session-id`, `mcp-protocol-version`, `last-event-id`), names in lower case.
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-/// What the remote server answered, to give back to the agent as it arrives.
-pub struct McpForwarded {
-    pub status: u16,
-    /// `content-type` and `mcp-session-id` when the server sent them, names in lower case.
-    pub headers: Vec<(String, String)>,
-    /// Read to its end: a JSON body, or an event stream that ends with the answer.
-    pub body: Box<dyn std::io::Read + Send>,
-}
-
-/// The remote MCP servers of a chat, reached through the app: the agent talks to the local API
-/// with its own token, and the app presents the server's sign-in, renewed when it ran out, so the
-/// agent process never holds one that can expire.
-pub trait RemoteMcp: Send + Sync {
-    /// Passes `request` to the server called `name` in the chat `session`. `NotFound` when the
-    /// chat has no such server behind the app.
-    fn forward(&self, session: SessionId, name: &str, request: McpForward) -> Result<McpForwarded>;
-}
-
 /// Hands out the tokens agent processes use against the local API, one per process.
 pub trait ApiGateway: Send + Sync {
     /// A fresh token bound to one chat session, read-write or read-only.
@@ -271,6 +244,10 @@ pub trait AgentRuntime: Send + Sync {
         let _ = session_id;
         Ok(Vec::new())
     }
+    fn mcp_composer_items(&self, _session: SessionId, _mentions: bool) -> Vec<ComposerResource> {
+        Vec::new()
+    }
+
     /// Provider commands, Ataraxia skills and MCP servers available to the chat composer.
     fn session_composer_resources(&self, session_id: &SessionId) -> Result<Vec<ComposerResource>> {
         let _ = session_id;

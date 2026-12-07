@@ -182,9 +182,9 @@ export type SessionOptions = {
   agents: AgentChoice[];
 };
 
-/** A command, skill, or MCP server offered by the message field's `/` picker. */
+/** A command, skill, or MCP item offered by a message field picker. */
 export type ComposerResource = {
-  kind: "command" | "skill" | "mcp";
+  kind: "command" | "skill" | "mcp" | "mcp-prompt" | "mcp-resource";
   name: string;
   description: string;
   /** What follows the name, when the agent says (`[branch]`). */
@@ -250,7 +250,8 @@ export type RepositoryMcpApproval = {
   servers: RepositoryMcpServer[];
 };
 
-export type McpProcessStatus = "running" | "notDetected" | "remote" | "unidentified";
+/** A server Ataraxia runs for a chat: a live process, not started yet, remote, or failed last time. */
+export type McpProcessStatus = "running" | "idle" | "remote" | "failed";
 
 export type McpProcessInfo = {
   sessionId: SessionId;
@@ -262,6 +263,8 @@ export type McpProcessInfo = {
   status: McpProcessStatus;
   pid: number | null;
   processStartedAt: number | null;
+  /** Why the server could not be reached the last time it was tried. */
+  error: string | null;
 };
 
 export type CapabilityMatrix = {
@@ -276,6 +279,10 @@ export type CapabilityMatrix = {
   approval_enforcement: "provider" | "host";
   child_sessions: boolean;
 };
+
+export function agentListMcpComposerItems(sessionId: SessionId, mentions: boolean) {
+  return invoke<ComposerResource[]>("agent_list_mcp_composer_items", { sessionId, mentions });
+}
 
 export function agentListComposerResources(sessionId: SessionId) {
   return invoke<ComposerResource[]>("agent_list_composer_resources", { sessionId });
