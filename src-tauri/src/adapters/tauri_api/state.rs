@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
@@ -38,6 +38,32 @@ pub struct AppState {
     pub browser: Arc<crate::app::browser::Browser>,
 }
 
+/// Where the app writes the files its agents are pointed at (the guide, the records of a
+/// conversation, the `git parhel` link): the system's temporary folder, not the app's data folder.
+/// An agent that searches wide on a Mac walks through `~/Library`, where macOS asks the developer
+/// to allow access to other apps' data; these files are rewritten when they are needed, so they
+/// have no reason to be there. Falls back to the data folder when the temporary one cannot be used.
+fn agent_scratch(data_dir: &Path) -> PathBuf {
+    let dir = std::env::temp_dir().join("ataraxia-agent-files");
+    let usable = match std::fs::symlink_metadata(&dir) {
+        Ok(meta) => meta.is_dir() && !meta.file_type().is_symlink(),
+        Err(_) => std::fs::create_dir_all(&dir).is_ok(),
+    };
+    if !usable {
+        return data_dir.to_path_buf();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    // What earlier versions left in the data folder.
+    for old in ["guide", "handoffs", "bin"] {
+        let _ = std::fs::remove_dir_all(data_dir.join(old));
+    }
+    dir
+}
+
 pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     let data_dir = app
         .path()
@@ -59,13 +85,14 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         .ok();
     // What each chat's agent is told about Ataraxia, and the guide it can read once asked. A guide
     // that cannot be written only means the agents are not pointed at one.
-    let guide = guide::install(&data_dir.join("guide"))
+    let scratch = agent_scratch(&data_dir);
+    let guide = guide::install(&scratch.join("guide"))
         .map_err(|error| eprintln!("ataraxia: could not write the agent guide: {error}"))
         .ok();
     // `git parhel` for the agents: a link to this program that git finds first on their path. Where
     // there is none (Windows, or a folder that cannot be written) they are not told of it, and the
     // worktrees the app makes are plain ones.
-    if let Err(error) = crate::adapters::worktrees::install(&data_dir.join("bin")) {
+    if let Err(error) = crate::adapters::worktrees::install(&scratch.join("bin")) {
         if error.code != crate::domain::ErrorCode::Unsupported {
             eprintln!("ataraxia: no git parhel for the agents: {error}");
         }
@@ -89,7 +116,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     };
     let agents = Arc::new(
         host.with_insights(sqlite.clone())
-            .with_handoff_dir(data_dir.join("handoffs"))
+            .with_handoff_dir(scratch.join("handoffs"))
             .with_attachment_dir(data_dir.join("attachments"))
             .with_config_dir(data_dir.clone())
             .with_backend(ProviderKind::Fake, Arc::new(FakeBackend::default()))

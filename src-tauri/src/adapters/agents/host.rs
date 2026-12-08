@@ -1269,6 +1269,7 @@ impl AgentHost {
         let mut sent = String::new();
         if guide_intro {
             if let Some(index) = &guide_index {
+                guide::restore(index);
                 sent.push_str(&guide::preamble(
                     index,
                     crate::app::memory::enabled(self.inner.store.as_ref()),
