@@ -54,6 +54,7 @@ The developer's MCP servers are set up in Ataraxia, which runs them for this cha
 list_tools names every server, its status, its tools and its own instructions; list_tools(server, tool) gives a tool's input schema; call_tool(server, tool, arguments) calls it. \
 list_resources and read_resource reach the servers' resources, list_prompts and get_prompt their prompts. \
 A server starts on first use and is started again after a failure, so a call that failed can be retried. \
+list_tools answers at once from what is known and starts nothing; list_tools(server) on a server never seen starts it in the background and may answer \"starting\". call_tool waits a short while for a server that is starting; if it answers server_starting the tool did not run, so use another server meanwhile and call it again in a moment. \
 When a server needs signing in, ask the developer to sign in to it in Ataraxia: Settings > Skills & MCP > MCP servers.";
 
 /// Said to the model, after the memory's, when its chat belongs to a workspace.
@@ -656,7 +657,7 @@ impl ApiService {
             ),
             json!({
                 "name": "call_tool",
-                "description": "Call a tool of one of the developer's MCP servers. Read its input schema first with list_tools(server, tool). Answers with the server's own result. A server starts on first use and is started again after a failure, so a call that failed can be retried.",
+                "description": "Call a tool of one of the developer's MCP servers. Read its input schema first with list_tools(server, tool). Answers with the server's own result. A server starts on first use (a call waits a short while for it, then answers server_starting without having run the tool, and the start goes on) and is started again after a failure, so a call that failed can be retried.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

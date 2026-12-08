@@ -1799,6 +1799,8 @@ impl AgentRuntime for AgentHost {
             let (workspace_id, workspace_name) = session_workspace(&*self.inner.store, &session)?;
             let status = if state.process.is_some() {
                 McpProcessStatus::Running
+            } else if state.starting {
+                McpProcessStatus::Starting
             } else if state.error.is_some() && !state.connected {
                 McpProcessStatus::Failed
             } else if state.remote {

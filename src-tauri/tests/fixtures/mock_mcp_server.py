@@ -2,15 +2,19 @@
 
 Flags: --old-protocol (refuses every version but 2024-11-05), --resources-only (no tools at all),
 --noise (prints a banner and bytes that are not UTF-8 on stdout first), --paged (tools in pages,
-the last page handing back its own cursor), --instructions. MOCK_LOG names a file where it notes
+the last page handing back its own cursor), --instructions, --slow-start (waits 2 seconds before it
+answers anything, like an npx that is retrying the registry). MOCK_LOG names a file where it notes
 what it was told (cancellations).
 """
 import base64
 import json
 import os
 import sys
+import time
 
 FLAGS = set(sys.argv[1:])
+if "--slow-start" in FLAGS:
+    time.sleep(2)
 LOG = os.environ.get("MOCK_LOG")
 SUBSCRIBED = set()
 TOOLS = [

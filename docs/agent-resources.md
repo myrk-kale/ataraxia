@@ -71,6 +71,14 @@ on the local API with the chat's token: `ataraxia` (memory, chats, browser, ques
 - `list_prompts` and `get_prompt`: a server's prompts, and the messages one makes with its
   arguments.
 
+`list_tools` answers at once from what is known and starts nothing; a server whose tools were never
+seen says so. Asking for that server (`list_tools` with `server`) starts it in the background and, if
+it is not up within a few seconds, answers `starting`; `call_tool` waits the same short while and then
+answers `server_starting` without having run the tool, while the start goes on (one start per server,
+however many ask). Settings → MCP processes shows it as Starting, and Stop ends a running process;
+the next use starts it again. `npx` servers get `npm_config_prefer_offline=true` unless their config
+sets it, so a cached package starts without waiting on the registry.
+
 `list_tools` also gives each server's own instructions (what a harness would put in its system
 prompt) and what it says about itself. The same is open to scripts as `GET /v1/mcp/tools`,
 `POST /v1/mcp/call`, `GET /v1/mcp/resources`, `GET /v1/mcp/resource`, `GET /v1/mcp/prompts` and
