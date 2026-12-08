@@ -64,6 +64,66 @@ const SYNC_EVERY: Duration = Duration::from_secs(2);
 /// JSON-RPC's "method not found".
 const METHOD_NOT_FOUND: i64 = -32601;
 
+/// The key under which a server's tool rule travels inside its config, from the settings to the
+/// hub. It is the app's own: it is taken out before the config is compared, saved or used.
+pub const TOOLS_KEY: &str = "ataraxiaTools";
+
+/// Which of a server's tools the agent may use.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolMode {
+    /// Every tool. What a server has until the developer says otherwise.
+    #[default]
+    All,
+    /// Only the tools named.
+    Allow,
+    /// Every tool but the ones named.
+    Deny,
+}
+
+/// The developer's rule for the tools of one server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ToolRule {
+    pub mode: ToolMode,
+    #[serde(default)]
+    pub names: std::collections::BTreeSet<String>,
+}
+
+impl ToolRule {
+    pub fn allows(&self, tool: &str) -> bool {
+        match self.mode {
+            ToolMode::All => true,
+            ToolMode::Allow => self.names.contains(tool),
+            ToolMode::Deny => !self.names.contains(tool),
+        }
+    }
+
+    /// Whether the rule leaves every tool allowed, whatever the names say.
+    pub fn is_open(&self) -> bool {
+        self.mode == ToolMode::All || (self.mode == ToolMode::Deny && self.names.is_empty())
+    }
+}
+
+/// A server's config without the app's rule key, and the rule it carried.
+pub fn split_rule(config: &Value) -> (Value, ToolRule) {
+    let mut config = config.clone();
+    let rule = config
+        .as_object_mut()
+        .and_then(|object| object.remove(TOOLS_KEY))
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
+    (config, rule)
+}
+
+/// Puts a rule into a server's config, for the hub to read. A rule that allows everything is left out.
+pub fn with_rule(config: &mut Value, rule: &ToolRule) {
+    if let (Some(object), false) = (config.as_object_mut(), rule.is_open()) {
+        if let Ok(value) = serde_json::to_value(rule) {
+            object.insert(TOOLS_KEY.to_string(), value);
+        }
+    }
+}
+
 /// How long the hub waits on a server.
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
@@ -1749,6 +1809,8 @@ struct Server {
     retired: Arc<AtomicBool>,
     /// The start that runs in the background, or ran last.
     attempt: Mutex<Option<Arc<Attempt>>>,
+    /// Which of its tools the agent may use.
+    rule: Mutex<ToolRule>,
 }
 
 /// One start of a server, which every caller that needs the server waits for instead of
@@ -1782,6 +1844,19 @@ impl Attempt {
     }
 }
 
+fn blocked_message(server: &str, tool: &str) -> String {
+    format!(
+        "\"{tool}\" of \"{server}\" is turned off by the developer (Settings > Skills & MCP > MCP servers). Use another tool, or ask them to allow it."
+    )
+}
+
+/// Whether a tool of a server is one the developer lets the agent use.
+fn allowed(rule: &ToolRule, tool: &Value) -> bool {
+    tool.get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| rule.allows(name))
+}
+
 /// Whether listing what servers offer may start the ones that are not running.
 #[derive(Clone, Copy)]
 enum StartPolicy {
@@ -1801,6 +1876,7 @@ enum Started {
 
 impl Server {
     fn new(name: &str, raw: Value, env: &dyn Fn(&str) -> Option<String>) -> Self {
+        let (raw, rule) = split_rule(&raw);
         Self {
             name: name.to_string(),
             resolved: resolve(&raw, env),
@@ -1814,7 +1890,12 @@ impl Server {
             subscription_gate: Mutex::new(()),
             retired: Arc::default(),
             attempt: Mutex::new(None),
+            rule: Mutex::new(rule),
         }
+    }
+
+    fn rule(&self) -> ToolRule {
+        self.rule.lock().clone()
     }
 
     /// Whether a start is going on now.
@@ -2262,16 +2343,22 @@ impl McpHub {
         servers: &Map<String, Value>,
     ) -> BTreeMap<String, Arc<Server>> {
         let mut next = BTreeMap::new();
-        for (name, raw) in servers {
+        for (name, config) in servers {
+            // A change of the tool rule is not a change of the server: it applies to the one running.
+            let (raw, rule) = split_rule(config);
+            let raw = &raw;
             let kept = previous
                 .get(name)
                 .filter(|server| {
                     server.raw == *raw && server.resolved == resolve(raw, self.env.as_ref())
                 })
                 .cloned();
+            if let Some(server) = &kept {
+                *server.rule.lock() = rule;
+            }
             next.insert(
                 name.clone(),
-                kept.unwrap_or_else(|| self.make_server(name, raw)),
+                kept.unwrap_or_else(|| self.make_server(name, config)),
             );
         }
         for (name, server) in previous {
@@ -2854,6 +2941,41 @@ impl McpHub {
         }
     }
 
+    /// The tools a server offers, for the settings window where the developer chooses which the
+    /// agent may use. They come from what was saved the last time the server ran, unless `fresh`
+    /// asks to run it now: it is then started for the occasion in `cwd` and stopped again.
+    pub fn discover(
+        &self,
+        name: &str,
+        config: &Value,
+        cwd: &Path,
+        fresh: bool,
+    ) -> std::result::Result<Vec<Value>, String> {
+        let (raw, _) = split_rule(config);
+        if !fresh {
+            if let Some(tools) = self.cached_tools(name, &raw) {
+                return Ok(tools);
+            }
+        }
+        let server = Arc::new(Server::new(name, raw, self.env.as_ref()));
+        let chat = Arc::new(Chat {
+            session: SessionId(uuid::Uuid::new_v4()),
+            cwd: cwd.to_path_buf(),
+            servers: Mutex::new(BTreeMap::from([(name.to_string(), Arc::clone(&server))])),
+            listeners: Arc::default(),
+            resolver: None,
+            synced: Mutex::new(Instant::now()),
+            sync_gate: Mutex::new(()),
+        });
+        let outcome = self
+            .ensure(&chat, &server)
+            .map_err(|failure| describe(&server, &failure));
+        let tools = server.tools.lock().clone();
+        server.retire();
+        outcome?;
+        Ok(tools.unwrap_or_default())
+    }
+
     /// Every server of the chat, how it stands, its tools in a line each and its own
     /// instructions, from what is known already. It starts nothing and waits for nothing: a server
     /// whose tools were never seen starts when the agent asks for it, or calls it.
@@ -2877,9 +2999,11 @@ impl McpHub {
                     "starts on first use"
                 };
                 let (tools, capabilities, instructions) = self.known(server);
+                let rule = server.rule();
                 let tools: Vec<Value> = tools
                     .unwrap_or_default()
                     .iter()
+                    .filter(|tool| allowed(&rule, tool))
                     .map(|tool| {
                         json!({
                             "name": tool.get("name").cloned().unwrap_or(Value::Null),
@@ -2953,6 +3077,14 @@ impl McpHub {
                 Started::Failed(why) => return Err(why),
             }
         };
+        let rule = server.rule();
+        if let Some(wanted) = tool.filter(|wanted| !rule.allows(wanted)) {
+            return Err(blocked_message(&server.name, wanted));
+        }
+        let tools: Vec<Value> = tools
+            .into_iter()
+            .filter(|tool| allowed(&rule, tool))
+            .collect();
         let mut answer = match tool {
             Some(wanted) => {
                 let found = tools
@@ -3018,6 +3150,9 @@ impl McpHub {
         call: &Arc<Mutex<RunningCall>>,
     ) -> std::result::Result<Value, String> {
         let (chat, server) = self.server(session, name)?;
+        if !server.rule().allows(tool) {
+            return Err(blocked_message(&server.name, tool));
+        }
         self.ready(&chat, &server)?;
         let mut tools = self.live_tools(&chat, &server)?;
         if !tools
@@ -3618,8 +3753,11 @@ impl McpHub {
         }
         let mut lines = Vec::new();
         for (name, config) in servers {
-            let line = match self.cached_tools(name, config) {
-                Some(tools) if !tools.is_empty() => {
+            let (config, rule) = split_rule(config);
+            let line = match self.cached_tools(name, &config) {
+                Some(tools) if tools.iter().any(|tool| allowed(&rule, tool)) => {
+                    let tools: Vec<&Value> =
+                        tools.iter().filter(|tool| allowed(&rule, tool)).collect();
                     let names: Vec<&str> = tools
                         .iter()
                         .filter_map(|tool| tool.get("name").and_then(Value::as_str))
@@ -4997,6 +5135,215 @@ mod tests {
             "known servers are not started to be listed"
         );
         hub.forget(next);
+    }
+
+    // ------------------------------------------------------------- which tools the agent may use
+
+    fn ruled(mode: ToolMode, names: &[&str]) -> Value {
+        let mut config = stdio(&[MOCK]);
+        with_rule(
+            &mut config,
+            &ToolRule {
+                mode,
+                names: names.iter().map(|name| name.to_string()).collect(),
+            },
+        );
+        config
+    }
+
+    fn names_of(listed: &Value) -> Vec<String> {
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_rule_allows_everything_until_it_names_something() {
+        let rule = |mode, names: &[&str]| ToolRule {
+            mode,
+            names: names.iter().map(|name| name.to_string()).collect(),
+        };
+        assert!(ToolRule::default().allows("anything"));
+        assert!(
+            rule(ToolMode::Deny, &[]).allows("anything") && rule(ToolMode::Deny, &[]).is_open()
+        );
+        let deny = rule(ToolMode::Deny, &["drop"]);
+        assert!(!deny.allows("drop") && deny.allows("search") && !deny.is_open());
+        // A list of what is allowed lets nothing else through, tools the server adds later included.
+        let allow = rule(ToolMode::Allow, &["search"]);
+        assert!(allow.allows("search") && !allow.allows("drop") && !allow.allows("new_tool"));
+        assert!(!rule(ToolMode::Allow, &[]).allows("search"));
+        // The rule travels in the config and comes out of it again, leaving the config as it was.
+        let mut config = json!({ "command": "x" });
+        with_rule(&mut config, &deny);
+        assert_eq!(split_rule(&config), (json!({ "command": "x" }), deny));
+        let mut open = json!({ "command": "x" });
+        with_rule(&mut open, &ToolRule::default());
+        assert!(open.get(TOOLS_KEY).is_none());
+    }
+
+    #[test]
+    fn what_the_developer_blocks_is_not_listed_and_cannot_be_called_and_costs_no_start() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick(data.path());
+        let chat = session();
+        hub.register_plain(
+            chat,
+            data.path(),
+            &servers(&[
+                ("blocking", ruled(ToolMode::Deny, &["crash", "cwd"])),
+                ("allowing", ruled(ToolMode::Allow, &["echo"])),
+                ("open", stdio(&[MOCK])),
+            ]),
+        );
+        // A tool that is blocked is refused before the server is started for it.
+        let refused = hub
+            .call(chat, "blocking", "crash", json!({}), true)
+            .unwrap_err();
+        assert!(refused.contains("turned off by the developer"), "{refused}");
+        assert!(hub.states().iter().all(|state| state.process.is_none()));
+        // What is allowed works, and the server that would have crashed is still up.
+        let echoed = hub
+            .call(chat, "blocking", "echo", json!({ "text": "a" }), true)
+            .unwrap();
+        assert!(text(&echoed).ends_with(":a"));
+        let listed = hub.tools(chat, "blocking", None).unwrap();
+        let names = names_of(&listed["tools"]);
+        assert!(names.contains(&"echo".to_string()));
+        assert!(!names.contains(&"crash".to_string()) && !names.contains(&"cwd".to_string()));
+        assert!(
+            hub.tools(chat, "blocking", Some("crash"))
+                .unwrap_err()
+                .contains("turned off")
+        );
+        // Only what a list allows is there, and a tool the server has but the list lacks is refused.
+        assert_eq!(
+            names_of(&hub.tools(chat, "allowing", None).unwrap()["tools"]),
+            vec!["echo"]
+        );
+        assert!(
+            hub.call(chat, "allowing", "cwd", json!({}), true)
+                .unwrap_err()
+                .contains("turned off")
+        );
+        assert!(
+            hub.call(chat, "allowing", "echo", json!({ "text": "b" }), true)
+                .is_ok()
+        );
+        // The overview shows only what the agent may use, and a server with no rule shows it all.
+        let overview = hub.catalog(chat);
+        let tools_of = |name: &str| {
+            let entry = overview["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["server"] == name)
+                .unwrap();
+            names_of(&entry["tools"])
+        };
+        assert_eq!(tools_of("allowing"), vec!["echo"]);
+        assert!(!tools_of("blocking").contains(&"crash".to_string()));
+        hub.tools(chat, "open", None).unwrap();
+        assert!(
+            hub.catalog(chat)["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["server"] == "open"
+                    && names_of(&e["tools"]).contains(&"crash".to_string()))
+        );
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn a_rule_changed_in_settings_reaches_the_running_server_without_restarting_it() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick(data.path());
+        let chat = session();
+        let current = Arc::new(Mutex::new(servers(&[("mock", stdio(&[MOCK]))])));
+        let source = Arc::clone(&current);
+        let resolver: Resolver = Arc::new(move || Some(source.lock().clone()));
+        hub.register(chat, data.path(), &current.lock().clone(), Some(resolver));
+        let pid = pid_of(&text(
+            &hub.call(chat, "mock", "echo", json!({ "text": "a" }), true)
+                .unwrap(),
+        ));
+        // The developer blocks a tool: the next call, in the same chat, is refused.
+        *current.lock() = servers(&[("mock", ruled(ToolMode::Deny, &["cwd"]))]);
+        thread::sleep(SYNC_EVERY + Duration::from_millis(100));
+        assert!(
+            hub.call(chat, "mock", "cwd", json!({}), true)
+                .unwrap_err()
+                .contains("turned off")
+        );
+        let after = pid_of(&text(
+            &hub.call(chat, "mock", "echo", json!({ "text": "b" }), true)
+                .unwrap(),
+        ));
+        assert_eq!(after, pid, "a change of the rule restarted the server");
+        // And lifted again.
+        *current.lock() = servers(&[("mock", stdio(&[MOCK]))]);
+        thread::sleep(SYNC_EVERY + Duration::from_millis(100));
+        assert!(hub.call(chat, "mock", "cwd", json!({}), true).is_ok());
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn the_tools_of_a_server_are_found_for_the_settings_window_and_what_ran_before_is_not_run_again()
+     {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick(data.path());
+        let folder = tempfile::tempdir().unwrap();
+        // Never run: it is started for the occasion, and stopped again.
+        let tools = hub
+            .discover("mock", &stdio(&[MOCK]), folder.path(), false)
+            .unwrap();
+        let names: Vec<_> = tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"echo") && names.contains(&"crash"));
+        assert!(hub.states().is_empty(), "the server was left running");
+        // Run before: the saved list answers, with a rule in the config or not, and without a start
+        // (a folder that does not exist would fail one).
+        let missing = folder.path().join("not-there");
+        let saved = hub
+            .discover("mock", &ruled(ToolMode::Deny, &["crash"]), &missing, false)
+            .unwrap();
+        assert_eq!(saved.len(), tools.len());
+        // Asked to run it now, it does, and says why when it cannot.
+        assert!(
+            hub.discover("mock", &stdio(&[MOCK]), &missing, true)
+                .is_err()
+        );
+        let broken = stdio(&[
+            "-c",
+            "import sys; sys.stderr.write('npm ERR! 404\\n'); sys.exit(1)",
+        ]);
+        let error = hub
+            .discover("gone", &broken, folder.path(), false)
+            .unwrap_err();
+        assert!(error.contains("npm ERR! 404"), "{error}");
+    }
+
+    #[test]
+    fn the_agents_overview_names_only_the_tools_it_may_use() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick(data.path());
+        let chat = session();
+        let config = ruled(ToolMode::Allow, &["echo"]);
+        hub.register_plain(chat, data.path(), &servers(&[("mock", config.clone())]));
+        hub.tools(chat, "mock", None).unwrap();
+        hub.forget(chat);
+        let summary = hub.summary(&servers(&[("mock", config)]));
+        assert!(summary.contains("- mock: echo"), "{summary}");
+        assert!(
+            !summary.contains("crash") && !summary.contains(" more"),
+            "{summary}"
+        );
     }
 
     // ------------------------------------------------------------- slow starts

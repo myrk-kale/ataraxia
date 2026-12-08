@@ -7,7 +7,10 @@ use serde_json::Value;
 use tauri_plugin_opener::OpenerExt;
 
 use super::{AppState, map_error};
-use crate::adapters::agents::resources::{Context, Kind, ResourceList, ResourceManager, SkillText};
+use crate::adapters::agents::mcp_hub::ToolRule;
+use crate::adapters::agents::resources::{
+    Context, Kind, ResourceList, ResourceManager, SkillText, ToolRules,
+};
 use crate::domain::{Error, ErrorCode};
 
 type Res<T> = std::result::Result<T, String>;
@@ -125,4 +128,65 @@ pub fn resources_delete_mcp(
     manager(&state)?
         .delete_mcp(context, &name)
         .map_err(map_error)
+}
+
+/// What the agent may use of an MCP server at this scope.
+#[tauri::command(async)]
+pub fn resources_read_tool_rule(
+    state: tauri::State<'_, AppState>,
+    context: Context,
+    name: String,
+) -> Res<ToolRules> {
+    manager(&state)?
+        .read_tool_rule(context, &name)
+        .map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn resources_set_tool_rule(
+    state: tauri::State<'_, AppState>,
+    context: Context,
+    name: String,
+    rule: ToolRule,
+) -> Res<()> {
+    manager(&state)?
+        .set_tool_rule(context, &name, rule)
+        .map_err(map_error)
+}
+
+/// The tools of an MCP server, name and description, to choose among. Read from what was saved
+/// the last time it ran unless `fresh`, which starts it for the occasion (an `npx` may take a while).
+#[tauri::command]
+pub async fn resources_discover_mcp_tools(
+    state: tauri::State<'_, AppState>,
+    context: Context,
+    name: String,
+    fresh: bool,
+) -> Res<Vec<Value>> {
+    let manager = manager(&state)?;
+    let hub = state
+        .agents
+        .mcp_hub()
+        .ok_or_else(|| "error[unsupported]: the app is not running MCP servers".to_string())?;
+    let config = manager.read_mcp(context, &name).map_err(map_error)?;
+    let folder = state
+        .db_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        hub.discover(&name, &config, &folder, fresh).map(|tools| {
+            tools
+                .into_iter()
+                .map(|tool| {
+                    serde_json::json!({
+                        "name": tool.get("name").cloned().unwrap_or(Value::Null),
+                        "description": tool.get("description").cloned().unwrap_or(Value::Null),
+                    })
+                })
+                .collect()
+        })
+    })
+    .await
+    .map_err(|_| "listing the tools was interrupted".to_string())?
 }

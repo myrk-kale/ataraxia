@@ -26,7 +26,18 @@ export type ResourceItem = {
   inherited: boolean;
   inheritedFrom: ResourceScope | null;
   mcpAuth?: "signIn" | "authorized";
+  /** What agents may use of an MCP server, when that is not all of it. */
+  toolRule?: ToolRule;
 };
+
+/** Which tools of an MCP server agents may use: all of them (the default), only some, or all but some. */
+export type ToolMode = "all" | "allow" | "deny";
+export type ToolRule = { mode: ToolMode; names: string[] };
+/** A server's rule as a scope sees it: what the scope says itself, and what applies there. */
+export type ToolRules = { own: ToolRule | null; effective: ToolRule };
+export type ToolInfo = { name: string; description: string | null };
+
+export const OPEN_RULE: ToolRule = { mode: "all", names: [] };
 
 export type ResourceList = { skills: ResourceItem[]; mcps: ResourceItem[]; problems: string[] };
 export type SkillText = { description: string; body: string };
@@ -60,6 +71,14 @@ export const resourcesSaveMcp = (context: ResourceContext, name: string, config:
   invoke<void>("resources_save_mcp", { context, name, config, replace });
 export const resourcesDeleteMcp = (context: ResourceContext, name: string) =>
   invoke<void>("resources_delete_mcp", { context, name });
+
+export const resourcesReadToolRule = (context: ResourceContext, name: string) =>
+  invoke<ToolRules>("resources_read_tool_rule", { context, name });
+export const resourcesSetToolRule = (context: ResourceContext, name: string, rule: ToolRule) =>
+  invoke<void>("resources_set_tool_rule", { context, name, rule });
+/** The tools a server offers; `fresh` starts it for the occasion instead of reading what was saved. */
+export const resourcesDiscoverMcpTools = (context: ResourceContext, name: string, fresh: boolean) =>
+  invoke<ToolInfo[]>("resources_discover_mcp_tools", { context, name, fresh });
 
 export const SCOPE_LABEL: Record<ResourceScope, string> = {
   global: "Global",
@@ -157,4 +176,30 @@ export function filterResources<T extends Pick<ResourceItem, "id" | "description
     const text = `${item.id} ${item.description}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
+}
+
+
+/** A rule in words, for the row of a server: nothing for the default, which is everything allowed. */
+export function ruleSummary(rule: ToolRule | undefined): string | null {
+  if (!rule || rule.mode === "all" || (rule.mode === "deny" && rule.names.length === 0)) {
+    return null;
+  }
+  const count = rule.names.length;
+  const tools = `${count} ${count === 1 ? "tool" : "tools"}`;
+  return rule.mode === "allow" ? `Only ${tools} allowed` : `${tools} blocked`;
+}
+
+/** The rule with `name` added or taken out of its list. */
+export function toggleTool(rule: ToolRule, name: string, on: boolean): ToolRule {
+  const rest = rule.names.filter((item) => item !== name);
+  return { ...rule, names: on ? [...rest, name].sort() : rest };
+}
+
+/** Whether two rules say the same, whatever order their names are in. */
+export function sameRule(a: ToolRule, b: ToolRule): boolean {
+  const open = (rule: ToolRule) => rule.mode === "all" || (rule.mode === "deny" && rule.names.length === 0);
+  if (open(a) && open(b)) {
+    return true;
+  }
+  return a.mode === b.mode && [...a.names].sort().join("\n") === [...b.names].sort().join("\n");
 }
