@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -18,7 +20,20 @@ use crate::domain::{Error, ErrorCode, Result};
 
 const CALLBACK_PATH: &str = "/callback";
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(180);
-static CREDENTIALS: Mutex<()> = Mutex::new(());
+
+/// One lock for each saved sign-in. A refresh asks the server over the network, and rotates the
+/// refresh token, so two refreshes of the same sign-in must not run together; but one server's
+/// refresh has no reason to hold up the calls to every other server of every chat.
+fn credential_lock(path: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    Arc::clone(
+        LOCKS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .entry(path.to_path_buf())
+            .or_default(),
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -545,8 +560,10 @@ pub(super) fn sign_in(
             refresh_token: None,
         };
         credentials.update(response)?;
-        let _guard = CREDENTIALS.lock();
-        save(&credential_path(root, &resource), &credentials)
+        let path = credential_path(root, &resource);
+        let lock = credential_lock(&path);
+        let _guard = lock.lock();
+        save(&path, &credentials)
     };
     let result = finish();
     reply(&mut stream, result.is_ok());
@@ -566,8 +583,9 @@ pub(super) fn signs_in(config: &Value) -> bool {
 /// `None` when nothing is saved, or the saved sign-in lapsed and cannot be refreshed.
 pub(super) fn bearer(root: &Path, config: &Value, force: bool) -> Option<String> {
     let resource = oauth_resource(config)?;
-    let _guard = CREDENTIALS.lock();
     let path = credential_path(root, &resource);
+    let lock = credential_lock(&path);
+    let _guard = lock.lock();
     let mut saved = load(&path)?;
     if force || !saved.fresh() {
         let Some(refresh) = &saved.refresh_token else {
@@ -630,6 +648,84 @@ pub(super) fn save_for_test(root: &Path, resource: &str, access_token: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn saved(
+        root: &Path,
+        resource: &Url,
+        token_endpoint: Url,
+        expires_at: u64,
+        refresh: Option<&str>,
+    ) {
+        let credentials = Credentials {
+            client: ClientRegistration {
+                client_id: "test".into(),
+                client_secret: None,
+                token_endpoint_auth_method: None,
+            },
+            token_endpoint,
+            access_token: "old-token".into(),
+            expires_at: Some(expires_at),
+            refresh_token: refresh.map(str::to_string),
+        };
+        save(&credential_path(root, resource), &credentials).unwrap();
+    }
+
+    #[test]
+    fn the_refresh_of_one_servers_token_does_not_hold_up_another_servers_calls() {
+        let root = tempfile::tempdir().unwrap();
+        let slow_resource = Url::parse("https://slow.test/mcp").unwrap();
+        let quick_resource = Url::parse("https://quick.test/mcp").unwrap();
+        for resource in [&slow_resource, &quick_resource] {
+            saved(
+                root.path(),
+                resource,
+                resource.join("/token").unwrap(),
+                now() + 3600,
+                None,
+            );
+        }
+        // A refresh of the slow server's sign-in is under way: it holds that sign-in's lock.
+        let lock = credential_lock(&credential_path(root.path(), &slow_resource));
+        let refreshing = lock.lock();
+        let began = Instant::now();
+        let token = bearer(
+            root.path(),
+            &json!({ "url": "https://quick.test/mcp" }),
+            false,
+        );
+        assert_eq!(token.as_deref(), Some("old-token"));
+        assert!(
+            began.elapsed() < Duration::from_millis(500),
+            "waited {:?} behind another server's refresh",
+            began.elapsed()
+        );
+        // The same server's calls do wait for it, and get the token it leaves.
+        let waiting_root = root.path().to_path_buf();
+        let waiting = std::thread::spawn(move || {
+            bearer(
+                &waiting_root,
+                &json!({ "url": "https://slow.test/mcp" }),
+                false,
+            )
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiting.is_finished(), "one refresh at a time per sign-in");
+        drop(refreshing);
+        assert_eq!(waiting.join().unwrap().as_deref(), Some("old-token"));
+    }
+
+    #[test]
+    fn a_sign_in_has_one_lock_and_each_sign_in_its_own() {
+        let one = credential_lock(Path::new("/a/one.json"));
+        assert!(Arc::ptr_eq(
+            &one,
+            &credential_lock(Path::new("/a/one.json"))
+        ));
+        assert!(!Arc::ptr_eq(
+            &one,
+            &credential_lock(Path::new("/a/two.json"))
+        ));
+    }
 
     #[test]
     fn a_saved_authorization_applies_only_to_the_same_endpoint_without_manual_auth() {

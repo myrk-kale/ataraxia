@@ -75,7 +75,7 @@ on the local API with the chat's token: `ataraxia` (memory, chats, browser, ques
 seen says so. Asking for that server (`list_tools` with `server`) starts it in the background and, if
 it is not up within a few seconds, answers `starting`; `call_tool` waits the same short while and then
 answers `server_starting` without having run the tool, while the start goes on (one start per server,
-however many ask). Settings → MCP processes shows it as Starting, and Stop ends a running process;
+however many ask). `list_resources` and `list_prompts` behave the same way: a server that is slow to start is reported as `starting` in its entry while the others answer, and `read_resource` and `get_prompt` answer `server_starting`. The composer's pickers (`/` and `@mcp:`) list only what a running server offers and start nothing. Each chat has its own copy of each server, so chats of different workspaces never share a process, a connection or a call; a server's sign-in is refreshed one at a time, and only the calls to that server wait for it. Settings → MCP processes shows it as Starting, and Stop ends a running process;
 the next use starts it again. `npx` servers get `npm_config_prefer_offline=true` unless their config
 sets it, so a cached package starts without waiting on the registry.
 

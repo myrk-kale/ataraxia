@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import sys
+import threading
 import time
 
 FLAGS = set(sys.argv[1:])
@@ -23,6 +24,8 @@ TOOLS = [
      "annotations": {"readOnlyHint": True}},
     {"name": "crash", "description": "Exit at once.", "inputSchema": {"type": "object"}},
     {"name": "slow", "description": "Never answers.", "inputSchema": {"type": "object"}},
+    {"name": "sleep", "description": "Answer after `ms` milliseconds, while the server goes on reading.",
+     "inputSchema": {"type": "object", "properties": {"ms": {"type": "number"}, "tag": {"type": "string"}}}},
     {"name": "roots", "description": "Ask the client for its roots.", "inputSchema": {"type": "object"}},
     {"name": "fail", "description": "Answer with an error.", "inputSchema": {"type": "object"}},
     {"name": "grow", "description": "Add a tool.", "inputSchema": {"type": "object"}},
@@ -39,9 +42,13 @@ def note(text):
             log.write(text + "\n")
 
 
+WRITING = threading.Lock()
+
+
 def send(frame):
-    sys.stdout.write(json.dumps(frame) + "\n")
-    sys.stdout.flush()
+    with WRITING:
+        sys.stdout.write(json.dumps(frame) + "\n")
+        sys.stdout.flush()
 
 
 def read():
@@ -66,6 +73,11 @@ def call_tool(request):
     text = lambda value: answer(request, {"content": [{"type": "text", "text": value}]})
     if name == "echo":
         text(f"{os.getpid()}:{arguments.get('text', '')}")
+    elif name == "sleep":
+        def later():
+            time.sleep(float(arguments.get("ms", 0)) / 1000)
+            text(f"{os.getpid()}:{arguments.get('tag', '')}")
+        threading.Thread(target=later, daemon=True).start()
     elif name == "crash":
         sys.stderr.write("mock: crashing on purpose\n")
         sys.stderr.flush()
