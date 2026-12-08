@@ -32,6 +32,9 @@ pub struct ResourcePolicy {
     pub workspace_dir: Option<PathBuf>,
     pub disabled_skills: std::collections::HashSet<String>,
     pub disabled_mcps: std::collections::HashSet<String>,
+    /// Which tools of an MCP server the agent may use, for the servers with a rule. Only the
+    /// app's own hub can hold an agent to it (`app_runs_servers`).
+    pub tool_rules: std::collections::BTreeMap<String, super::mcp_hub::ToolRule>,
     /// The servers are run by the app (see `mcp_hub`), which presents each sign-in as it stands
     /// at the call, so no access token is written into the chat's config.
     pub app_runs_servers: bool,
@@ -286,6 +289,14 @@ impl AgentConfiguration {
                 }
             }
             write_mcp_config(path, &servers)?;
+        }
+
+        if policy.app_runs_servers {
+            for (name, server) in servers.iter_mut() {
+                if let Some(rule) = policy.tool_rules.get(name) {
+                    super::mcp_hub::with_rule(server, rule);
+                }
+            }
         }
 
         Ok(Self {
