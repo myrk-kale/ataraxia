@@ -3101,7 +3101,10 @@ fn persistent_bots_reuse_their_conversation_and_stop_pauses_them() {
     assert!(!saved[0].draft.enabled);
     assert_eq!(saved[0].runs.len(), 2);
     assert_eq!(saved[0].runs[1].status, "stopped");
-    assert!(w.engine.queue(session).paused);
+    // A turn that was working is held when it ends, a moment after the stop.
+    wait_for("the queue to be held", || {
+        w.engine.queue(session).paused.then_some(())
+    });
     w.engine.automations_tick();
     assert_eq!(w.engine.automations().unwrap()[0].runs.len(), 2);
 }
@@ -3218,11 +3221,12 @@ fn stopping_an_automation_during_launch_never_starts_it_later() {
         .unwrap();
     let session = w.engine.automation_run(&job.id).unwrap();
     w.engine.automation_stop(&job.id).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
+    // The stop cancels the turn and holds the queue once it has ended: a moment, not an instant.
+    wait_for("the queue to be held", || {
+        (!w.engine.is_working(session) && w.engine.queue(session).paused).then_some(())
+    });
     let saved = w.engine.automations().unwrap();
     assert_eq!(saved[0].runs[0].status, "stopped");
-    assert!(!w.engine.is_working(session));
-    assert!(w.engine.queue(session).paused);
 }
 
 #[test]
