@@ -80,6 +80,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         // failed to start, died or lost its sign-in is started again on the next call, whatever
         // the agent's harness.
         let hub = Arc::new(crate::adapters::agents::McpHub::new(data_dir.clone()));
+        hub.attach();
         api.set_mcp_servers(Arc::clone(&hub) as Arc<dyn crate::api::McpServers>);
         host = host.with_mcp_hub(Arc::clone(&hub));
         Some(hub)

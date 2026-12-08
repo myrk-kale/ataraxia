@@ -250,8 +250,8 @@ export type RepositoryMcpApproval = {
   servers: RepositoryMcpServer[];
 };
 
-/** A server Ataraxia runs for a chat: a live process, not started yet, remote, or failed last time. */
-export type McpProcessStatus = "running" | "idle" | "remote" | "failed";
+/** A server Ataraxia runs for a chat: a live process, starting now, not started yet, remote, or failed last time. */
+export type McpProcessStatus = "running" | "starting" | "idle" | "remote" | "failed";
 
 export type McpProcessInfo = {
   sessionId: SessionId;

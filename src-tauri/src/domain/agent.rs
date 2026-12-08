@@ -50,6 +50,8 @@ pub enum McpProcessStatus {
     Idle,
     /// A remote server.
     Remote,
+    /// Starting in the background now (`npx` may be downloading it).
+    Starting,
     /// The last attempt to reach it failed; the next call tries again.
     Failed,
 }

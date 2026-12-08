@@ -73,6 +73,9 @@ pub struct Timeouts {
     pub list: Duration,
     /// A tool call.
     pub call: Duration,
+    /// How long a call, or a list of one server, waits for a server that is starting before it
+    /// says so and leaves the start to go on in the background.
+    pub window: Duration,
 }
 
 impl Default for Timeouts {
@@ -81,6 +84,7 @@ impl Default for Timeouts {
             start: Duration::from_secs(120),
             list: Duration::from_secs(60),
             call: Duration::from_secs(600),
+            window: Duration::from_secs(20),
         }
     }
 }
@@ -141,6 +145,26 @@ fn expand(text: &str, env: &dyn Fn(&str) -> Option<String>, missing: &mut Vec<St
 }
 
 /// `~/...` (or `~` alone) as a path under the home folder.
+/// `npx` asks the registry whether its cached copy is current before it uses it, and waits out
+/// every retry when the network is down (72 seconds, once, for a server that was cached). Told to
+/// prefer the cache it starts at once, and still downloads what it does not have. A value the
+/// config sets itself wins.
+fn with_cached_packages(command: &str, mut env: Vec<(String, String)>) -> Vec<(String, String)> {
+    let program = Path::new(command)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(program.as_str(), "npx" | "npm" | "pnpx")
+        && !env
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("npm_config_prefer_offline"))
+    {
+        env.push(("npm_config_prefer_offline".into(), "true".into()));
+    }
+    env
+}
+
 fn tilde(text: &str) -> String {
     match (text.strip_prefix("~/"), text == "~", home_dir()) {
         (Some(rest), _, Some(home)) => home.join(rest).to_string_lossy().into_owned(),
@@ -652,6 +676,7 @@ impl Stdio {
                     .collect()
             })
             .unwrap_or_default();
+        let env = with_cached_packages(command, env);
         let folder = config
             .get("cwd")
             .and_then(Value::as_str)
@@ -1722,6 +1747,47 @@ struct Server {
     subscriptions: Arc<Mutex<HashSet<String>>>,
     subscription_gate: Mutex<()>,
     retired: Arc<AtomicBool>,
+    /// The start that runs in the background, or ran last.
+    attempt: Mutex<Option<Arc<Attempt>>>,
+}
+
+/// One start of a server, which every caller that needs the server waits for instead of
+/// starting it again.
+#[derive(Default)]
+struct Attempt {
+    outcome: Mutex<Option<std::result::Result<(), String>>>,
+    done: parking_lot::Condvar,
+}
+
+impl Attempt {
+    fn finish(&self, outcome: std::result::Result<(), String>) {
+        *self.outcome.lock() = Some(outcome);
+        self.done.notify_all();
+    }
+
+    fn finished(&self) -> bool {
+        self.outcome.lock().is_some()
+    }
+
+    /// The outcome, or `None` when the start is still going on after `window`.
+    fn wait(&self, window: Duration) -> Option<std::result::Result<(), String>> {
+        let deadline = Instant::now() + window;
+        let mut outcome = self.outcome.lock();
+        while outcome.is_none() {
+            if self.done.wait_until(&mut outcome, deadline).timed_out() {
+                break;
+            }
+        }
+        outcome.clone()
+    }
+}
+
+/// Where a server stands after being asked to start.
+enum Started {
+    Ready,
+    /// Still starting when the wait ended; it goes on in the background.
+    Starting,
+    Failed(String),
 }
 
 impl Server {
@@ -1738,7 +1804,16 @@ impl Server {
             subscriptions: Arc::default(),
             subscription_gate: Mutex::new(()),
             retired: Arc::default(),
+            attempt: Mutex::new(None),
         }
+    }
+
+    /// Whether a start is going on now.
+    fn starting(&self) -> bool {
+        self.attempt
+            .lock()
+            .as_ref()
+            .is_some_and(|attempt| !attempt.finished())
     }
 
     fn config(&self) -> &Value {
@@ -1797,6 +1872,8 @@ pub struct ServerState {
     /// The process of a stdio server that runs, and when it started (seconds since the epoch).
     pub process: Option<(u32, u64)>,
     pub connected: bool,
+    /// A start is going on in the background.
+    pub starting: bool,
     pub error: Option<String>,
 }
 
@@ -1813,6 +1890,8 @@ pub struct McpHub {
     asker: OnceLock<Asker>,
     sampling: Option<SamplingClient>,
     running: Mutex<HashMap<CallKey, Arc<Mutex<RunningCall>>>>,
+    /// The hub itself, for the starts that go on after the call that asked for them has answered.
+    me: OnceLock<Weak<McpHub>>,
 }
 
 type EnvLookup = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -2103,7 +2182,14 @@ impl McpHub {
             asker: OnceLock::new(),
             sampling: SamplingClient::from_environment(),
             running: Mutex::new(HashMap::new()),
+            me: OnceLock::new(),
         }
+    }
+
+    /// Lets a server start in the background: without this a call that needs one starts it and
+    /// waits for it as long as it takes.
+    pub fn attach(self: &Arc<Self>) {
+        let _ = self.me.set(Arc::downgrade(self));
     }
 
     /// Lets servers ask the developer (MCP elicitation), in the chat that runs them.
@@ -2648,6 +2734,46 @@ impl McpHub {
         }
     }
 
+    /// Starts the server if it is not running, in the background and once however many callers
+    /// ask, and waits for it up to `window`. What is not ready by then goes on without them, and
+    /// the next caller finds it started or still starting.
+    fn start_within(&self, chat: &Arc<Chat>, server: &Arc<Server>, window: Duration) -> Started {
+        if server.connected() {
+            return Started::Ready;
+        }
+        let Some(hub) = self.me.get().and_then(Weak::upgrade) else {
+            return match self.ensure(chat, server) {
+                Ok(_) => Started::Ready,
+                Err(failure) => Started::Failed(describe(server, &failure)),
+            };
+        };
+        let attempt = {
+            let mut slot = server.attempt.lock();
+            match slot.as_ref().filter(|attempt| !attempt.finished()) {
+                Some(running) => Arc::clone(running),
+                None => {
+                    let attempt = Arc::new(Attempt::default());
+                    *slot = Some(Arc::clone(&attempt));
+                    let (chat, server, running) =
+                        (Arc::clone(chat), Arc::clone(server), Arc::clone(&attempt));
+                    thread::spawn(move || {
+                        let outcome = hub
+                            .ensure(&chat, &server)
+                            .map(|_| ())
+                            .map_err(|failure| describe(&server, &failure));
+                        running.finish(outcome);
+                    });
+                    attempt
+                }
+            }
+        };
+        match attempt.wait(window) {
+            Some(Ok(())) => Started::Ready,
+            Some(Err(why)) => Started::Failed(why),
+            None => Started::Starting,
+        }
+    }
+
     /// The tools of an open connection, read again when the server said they changed.
     fn live_tools(&self, chat: &Chat, server: &Server) -> std::result::Result<Vec<Value>, String> {
         self.with_server(chat, server, true, |transport, hello| {
@@ -2682,23 +2808,13 @@ impl McpHub {
     }
 
     /// Every server of the chat, how it stands, its tools in a line each and its own
-    /// instructions. A server whose tools were never seen is started to learn them.
+    /// instructions, from what is known already. It starts nothing and waits for nothing: a server
+    /// whose tools were never seen starts when the agent asks for it, or calls it.
     pub fn catalog(&self, session: SessionId) -> Value {
         let Ok(chat) = self.chat(session) else {
             return json!({ "servers": [], "note": "this chat has no MCP servers; the developer adds them in Ataraxia: Settings > Skills & MCP > MCP servers" });
         };
         let servers = chat.servers();
-        // The unknown ones are started together, so one slow `npx` does not hold up the rest.
-        thread::scope(|scope| {
-            for server in &servers {
-                if self.known(server).0.is_none() {
-                    let chat = &chat;
-                    scope.spawn(move || {
-                        let _ = self.live_tools(chat, server);
-                    });
-                }
-            }
-        });
         let listed: Vec<Value> = servers
             .iter()
             .map(|server| {
@@ -2706,6 +2822,8 @@ impl McpHub {
                 let connected = server.connected();
                 let status = if connected {
                     "running"
+                } else if server.starting() {
+                    "starting"
                 } else if error.is_some() {
                     "failed"
                 } else {
@@ -2722,7 +2840,13 @@ impl McpHub {
                         })
                     })
                     .collect();
+                let unknown = tools.is_empty() && !connected && self.known(server).0.is_none();
                 let mut entry = json!({ "server": server.name, "status": status, "tools": tools });
+                if unknown {
+                    entry["note"] = json!(
+                        "its tools are not known yet: list_tools(server) starts it in the background, and call_tool(server, tool, arguments) starts it and waits a short while"
+                    );
+                }
                 let offers = |what: &str| {
                     capabilities
                         .as_ref()
@@ -2758,8 +2882,30 @@ impl McpHub {
         tool: Option<&str>,
     ) -> std::result::Result<Value, String> {
         let (chat, server) = self.server(session, name)?;
-        let tools = self.live_tools(&chat, &server)?;
-        let hello = server.hello().unwrap_or_default();
+        let live = |hub: &Self| -> std::result::Result<_, String> {
+            let tools = hub.live_tools(&chat, &server)?;
+            let hello = server.hello().unwrap_or_default();
+            Ok((tools, hello.instructions, hello.info))
+        };
+        let (tools, instructions, info) = if server.connected() {
+            live(self)?
+        } else if let (Some(tools), _, instructions) = self.known(&server) {
+            // Read from what was saved the last time: the answer is not held up by a start. The
+            // call that follows checks the tool against the server's own list.
+            (tools, instructions, Value::Null)
+        } else {
+            match self.start_within(&chat, &server, self.timeouts.window) {
+                Started::Ready => live(self)?,
+                Started::Starting => {
+                    return Ok(json!({
+                        "server": server.name,
+                        "status": "starting",
+                        "note": "The server is starting in the background (a first start can take a while: npx may be downloading it). Nothing waits for it: use another server meanwhile and ask for this one again in a moment. call_tool on it waits a short while for the start."
+                    }));
+                }
+                Started::Failed(why) => return Err(why),
+            }
+        };
         let mut answer = match tool {
             Some(wanted) => {
                 let found = tools
@@ -2775,11 +2921,11 @@ impl McpHub {
             }
             None => json!({ "server": server.name, "tools": tools }),
         };
-        if let Some(instructions) = hello.instructions {
+        if let Some(instructions) = instructions {
             answer["instructions"] = Value::String(instructions);
         }
-        if !hello.info.is_null() {
-            answer["serverInfo"] = hello.info;
+        if !info.is_null() {
+            answer["serverInfo"] = info;
         }
         Ok(answer)
     }
@@ -2825,6 +2971,16 @@ impl McpHub {
         call: &Arc<Mutex<RunningCall>>,
     ) -> std::result::Result<Value, String> {
         let (chat, server) = self.server(session, name)?;
+        match self.start_within(&chat, &server, self.timeouts.window) {
+            Started::Ready => {}
+            Started::Failed(why) => return Err(why),
+            Started::Starting => {
+                return Err(format!(
+                    "server_starting: \"{}\" is still starting (a first start can take a while: npx may be downloading it). The tool did not run. Use another server meanwhile, and call it again in a moment.",
+                    server.name
+                ));
+            }
+        }
         let mut tools = self.live_tools(&chat, &server)?;
         if !tools
             .iter()
@@ -3352,6 +3508,7 @@ impl McpHub {
                     process: live
                         .and_then(|link| link.transport.pid().map(|pid| (pid, link.started_at))),
                     connected: live.is_some(),
+                    starting: live.is_none() && server.starting(),
                     error: server.last_error.lock().clone(),
                 });
             }
@@ -3580,6 +3737,7 @@ mod tests {
                 start: Duration::from_secs(20),
                 list: Duration::from_secs(10),
                 call: Duration::from_secs(2),
+                window: Duration::from_secs(10),
             },
         )
     }
@@ -3684,6 +3842,7 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("npm ERR! 404"), "{error}");
         // The list shows each server as it stands, and the others still work.
+        hub.tools(chat, "mock", None).unwrap();
         let catalog = hub.catalog(chat);
         let listed = catalog["servers"].as_array().unwrap();
         assert_eq!(listed[0]["server"], "broken");
@@ -4737,12 +4896,12 @@ mod tests {
             data.path(),
             &servers(&[("mock", stdio(&[MOCK, "--instructions"]))]),
         );
-        let catalog = hub.catalog(chat);
-        assert_eq!(catalog["servers"][0]["instructions"], "Use echo for tests.");
-        assert!(catalog["servers"][0]["resources"].is_string());
         let tools = hub.tools(chat, "MOCK", None).unwrap();
         assert_eq!(tools["instructions"], "Use echo for tests.");
         assert_eq!(tools["serverInfo"]["name"], "mock");
+        let catalog = hub.catalog(chat);
+        assert_eq!(catalog["servers"][0]["instructions"], "Use echo for tests.");
+        assert!(catalog["servers"][0]["resources"].is_string());
         hub.forget(chat);
         // A new chat sees them from what was kept, before the server runs.
         let next = session();
@@ -4761,6 +4920,167 @@ mod tests {
         hub.forget(next);
     }
 
+    // ------------------------------------------------------------- slow starts
+
+    fn quick_attached(data: &Path, window: Duration) -> Arc<McpHub> {
+        let hub = Arc::new(McpHub::with_timeouts(
+            data.to_path_buf(),
+            Timeouts {
+                start: Duration::from_secs(20),
+                list: Duration::from_secs(10),
+                call: Duration::from_secs(5),
+                window,
+            },
+        ));
+        hub.attach();
+        hub
+    }
+
+    fn wait_until(what: &str, mut probe: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !probe() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn listing_the_servers_starts_nothing_and_answers_at_once() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_millis(200));
+        let chat = session();
+        hub.register_plain(
+            chat,
+            data.path(),
+            &servers(&[
+                ("slow", stdio(&[MOCK, "--slow-start"])),
+                ("mock", stdio(&[MOCK])),
+            ]),
+        );
+        let began = Instant::now();
+        let catalog = hub.catalog(chat);
+        assert!(began.elapsed() < Duration::from_millis(500));
+        let listed = catalog["servers"].as_array().unwrap();
+        assert_eq!(listed[0]["status"], "starts on first use");
+        assert!(
+            listed[0]["note"]
+                .as_str()
+                .unwrap()
+                .contains("not known yet")
+        );
+        assert!(
+            hub.states()
+                .iter()
+                .all(|state| state.process.is_none() && !state.starting)
+        );
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn a_server_that_is_slow_to_start_is_waited_for_a_short_while_and_then_left_to_start() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_millis(300));
+        let chat = session();
+        hub.register_plain(
+            chat,
+            data.path(),
+            &servers(&[
+                ("slow", stdio(&[MOCK, "--slow-start"])),
+                ("mock", stdio(&[MOCK])),
+            ]),
+        );
+        // Asking for its tools answers that it is starting, without holding anyone up.
+        let began = Instant::now();
+        let listed = hub.tools(chat, "slow", None).unwrap();
+        assert!(began.elapsed() < Duration::from_millis(1500));
+        assert_eq!(listed["status"], "starting", "{listed}");
+        let state = |name: &str| {
+            hub.states()
+                .into_iter()
+                .find(|state| state.name == name)
+                .unwrap()
+        };
+        assert!(state("slow").starting);
+        assert_eq!(hub.catalog(chat)["servers"][1]["status"], "starting");
+        // Another server is not held up by it, and a call to the slow one says the same, and does
+        // not start a second process.
+        assert!(
+            hub.call(chat, "mock", "echo", json!({ "text": "x" }), true)
+                .is_ok()
+        );
+        let error = hub.call(chat, "slow", "echo", json!({}), true).unwrap_err();
+        assert!(error.starts_with("server_starting:"), "{error}");
+        assert!(error.contains("did not run"), "{error}");
+        // When it is up the same call goes through, on the one process that was started.
+        wait_until("the slow server", || state("slow").connected);
+        let pid = state("slow").process.unwrap().0;
+        let called = hub
+            .call(chat, "slow", "echo", json!({ "text": "hi" }), true)
+            .unwrap();
+        // The mock's echo says which process answered.
+        assert_eq!(text(&called), format!("{pid}:hi"));
+        assert_eq!(state("slow").process.unwrap().0, pid);
+        assert!(!state("slow").starting);
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn a_start_that_fails_in_the_background_says_why_and_is_tried_again() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(5));
+        let chat = session();
+        let failing = stdio(&[
+            "-c",
+            "import sys; sys.stderr.write('npm ERR! 404\\n'); sys.exit(1)",
+        ]);
+        hub.register_plain(chat, data.path(), &servers(&[("broken", failing)]));
+        let error = hub.tools(chat, "broken", None).unwrap_err();
+        assert!(error.contains("npm ERR! 404"), "{error}");
+        assert_eq!(hub.catalog(chat)["servers"][0]["status"], "failed");
+        assert!(
+            hub.call(chat, "broken", "x", json!({}), true)
+                .unwrap_err()
+                .contains("npm ERR! 404")
+        );
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn tools_already_known_are_listed_without_starting_the_server() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_millis(300));
+        let first = session();
+        hub.register_plain(first, data.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+        hub.tools(first, "mock", None).unwrap();
+        hub.forget(first);
+        let next = session();
+        hub.register_plain(next, data.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+        let listed = hub.tools(next, "mock", Some("echo")).unwrap();
+        assert_eq!(listed["tools"][0]["name"], "echo");
+        assert!(
+            hub.states()[0].process.is_none(),
+            "a saved list is not worth a start"
+        );
+        hub.forget(next);
+    }
+
+    #[test]
+    fn npx_is_told_to_prefer_what_it_has_unless_the_config_says_otherwise() {
+        let set = |env: Vec<(String, String)>| {
+            env.iter()
+                .any(|(key, value)| key == "npm_config_prefer_offline" && value == "true")
+        };
+        assert!(set(with_cached_packages("npx", Vec::new())));
+        assert!(set(with_cached_packages(
+            "/opt/homebrew/bin/npx",
+            Vec::new()
+        )));
+        assert!(set(with_cached_packages("pnpx", Vec::new())));
+        assert!(!set(with_cached_packages("python3", Vec::new())));
+        let own = vec![("npm_config_prefer_offline".to_string(), "false".to_string())];
+        assert_eq!(with_cached_packages("npx", own.clone()), own);
+    }
+
     // ------------------------------------------------------------- resources and prompts
 
     #[test]
@@ -4773,6 +5093,7 @@ mod tests {
             data.path(),
             &servers(&[("docs", stdio(&[MOCK, "--resources-only"]))]),
         );
+        hub.tools(chat, "docs", None).unwrap();
         let catalog = hub.catalog(chat);
         assert_eq!(catalog["servers"][0]["status"], "running", "{catalog}");
         assert_eq!(catalog["servers"][0]["tools"], json!([]));
