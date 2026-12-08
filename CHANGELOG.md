@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.40.0] - 2026-12-08
+
 ### Added
 
 - An agent can call on subagents of other harnesses. The `ataraxia` MCP server gives the agent of a chat
