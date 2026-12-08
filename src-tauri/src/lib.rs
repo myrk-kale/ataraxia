@@ -121,7 +121,7 @@ pub fn run() {
             tauri_api::automation_run,
             tauri_api::automation_stop,
             tauri_api::agent_cancel,
-            tauri_api::agent_save_handoff,
+            tauri_api::agent_write_handoff,
             tauri_api::agent_resolve_permission,
             tauri_api::agent_get_snapshot,
             tauri_api::agent_cancel_rate_wait,

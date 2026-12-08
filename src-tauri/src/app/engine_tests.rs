@@ -3602,3 +3602,22 @@ fn a_chat_holds_a_few_monitors_and_an_empty_command_is_refused() {
     }
     let _ = std::fs::remove_dir_all(&w.repo);
 }
+
+#[test]
+fn the_model_of_the_chat_writes_its_handoff_and_leaves_no_helper_behind() {
+    let w = world();
+    first_exchange(&w);
+    let written = w
+        .engine
+        .write_handoff(
+            w.session.id,
+            "the limit was reached",
+            "Notes made by the app",
+        )
+        .unwrap();
+    assert!(written.by_model);
+    assert!(written.text.contains("Goal: fix the parser."));
+    assert!(!written.text.contains("Notes made by the app"));
+    assert!(w.db.list_child_sessions(w.session.id).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&w.repo);
+}

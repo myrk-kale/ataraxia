@@ -14,6 +14,7 @@ pub mod decisions;
 pub mod engine;
 pub mod fakes;
 pub mod flow;
+pub mod handoff;
 pub mod health;
 pub mod heuristics;
 pub mod lint;

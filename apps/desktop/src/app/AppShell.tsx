@@ -102,6 +102,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { revealProject, setProjectRoot } from "./reveal";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
+import { writeHandoffForSwitch } from "../lib/handoff";
 import { useUsageLimitStop } from "./UsageLimitGuard";
 import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
@@ -812,6 +813,12 @@ export function AppShell() {
     setBusy(true);
     setError(null);
     try {
+      // The model the chat is leaving writes what the next one needs to know; if it cannot, the
+      // switch still goes through with the conversation saved for the new agent to read.
+      await writeHandoffForSwitch(
+        selectedSession,
+        `the user switched this chat from ${PROVIDER_LABELS[selectedSession.provider]} to ${PROVIDER_LABELS[next]}.`,
+      ).catch(() => undefined);
       const updated = await agentSwitchProvider(selectedSession.id, next);
       setWorkspace((current) => ({
         ...current,

@@ -109,8 +109,9 @@ struct Inner {
     attachment_dir: Mutex<Option<PathBuf>>,
     /// App data root for per-session provider config files.
     config_dir: Mutex<Option<PathBuf>>,
-    /// Chats whose next prompt must tell the new agent about the record (the file's path).
-    handoffs: Mutex<HashMap<SessionId, PathBuf>>,
+    /// Chats whose next prompt must tell the new agent about the conversation before: the text
+    /// that goes ahead of that prompt (a note a model wrote, or where to read the record).
+    handoffs: Mutex<HashMap<SessionId, String>>,
     /// The page of the guide that a chat's agent is pointed at, when there is one.
     guide: Mutex<Option<PathBuf>>,
     /// Issues the local API tokens that agent processes start with.
@@ -1289,8 +1290,8 @@ impl AgentHost {
             sent.push_str(notice);
             sent.push_str("\n\n");
         }
-        if let Some(path) = &handoff {
-            sent.push_str(&handoff::preamble(path));
+        if let Some(text) = &handoff {
+            sent.push_str(text);
         }
         // What the other agents of the chat's workbench did while this one was not looking. It
         // goes with the message and is not part of what the chat shows as the person's words.
@@ -1340,8 +1341,8 @@ impl AgentHost {
             backend.prompt_with_images(turn_id, &sent, &files)
         };
         if let Err(error) = delivered {
-            if let Some(path) = handoff {
-                self.inner.handoffs.lock().insert(*session_id, path);
+            if let Some(text) = handoff {
+                self.inner.handoffs.lock().insert(*session_id, text);
             }
             if guide_intro || config_intro || context.is_some() || !notices.is_empty() {
                 if let Some(live) = self.inner.sessions.lock().get_mut(session_id) {
@@ -1421,8 +1422,11 @@ impl AgentHost {
         self.write_handoff_of(session_id, from, &items, &subagents);
     }
 
-    /// Saves a local checkpoint for the next prompt, without starting an agent turn.
-    pub fn save_handoff(&self, session_id: &SessionId, summary: &str) -> Result<()> {
+    /// Saves what the next prompt of the chat tells its agent about the conversation so far,
+    /// without starting a turn. `note` is the handoff, written by the chat's model (`by_model`) or
+    /// made by the app from the conversation. The conversation itself is saved next to it. A model's
+    /// note is given as it is; the app's own is given with how to read the conversation.
+    pub fn save_handoff(&self, session_id: &SessionId, note: &str, by_model: bool) -> Result<()> {
         let snapshot = self.snapshot(session_id)?;
         let dir = self
             .inner
@@ -1430,18 +1434,56 @@ impl AgentHost {
             .lock()
             .clone()
             .ok_or_else(|| Error::new(ErrorCode::Io, "handoff directory is unavailable"))?;
-        let path = handoff::handoff_path(&dir, session_id);
-        let text = format!(
-            "{summary}\n\n{}",
-            handoff::render("Ataraxia", &snapshot.items, &snapshot.subagents)
-        );
-        handoff::write(&path, &text)?;
-        self.inner.handoffs.lock().insert(*session_id, path);
+        let record = handoff::render_record("Ataraxia", &snapshot.items, &snapshot.subagents);
+        let record_path = handoff::handoff_path(&dir, session_id);
+        handoff::write(&record_path, &record.text)?;
+        let index_path = handoff::index_path(&dir, session_id);
+        handoff::write(&index_path, &record.index)?;
+        handoff::write(&handoff::note_path(&dir, session_id), note)?;
+        let text = if by_model {
+            handoff::note_preamble(note, &record_path)
+        } else {
+            handoff::preamble(
+                &record_path,
+                &index_path,
+                Some(note),
+                &handoff::latest(&snapshot.items),
+            )
+        };
+        self.inner.handoffs.lock().insert(*session_id, text);
         Ok(())
     }
 
-    /// Writes the record of `items` and `subagents` and queues the pointer to it for the next
-    /// message the agent gets.
+    /// A line in the chat's history, like the one that says a conversation was compacted.
+    pub fn note(&self, session_id: &SessionId, text: &str) {
+        let turn_id = TurnId::new();
+        {
+            let mut sessions = self.inner.sessions.lock();
+            if let Some(live) = sessions.get_mut(session_id) {
+                append_text(&mut live.transcript, ChatRole::System, turn_id, text);
+                self.inner.persist(*session_id, &live.transcript);
+            } else {
+                let mut items = self
+                    .inner
+                    .store
+                    .list_chat_items(*session_id)
+                    .unwrap_or_default();
+                append_text(&mut items, ChatRole::System, turn_id, text);
+                self.inner.persist(*session_id, &items);
+            }
+        }
+        self.inner.sink.emit_agent(AgentEvent::Delta {
+            session_id: *session_id,
+            turn_id,
+            role: ChatRole::System,
+            text: text.to_string(),
+            images: Vec::new(),
+        });
+    }
+
+    /// Writes the record of `items` and `subagents` and queues what the next message the agent
+    /// gets says about it. A note already waiting for that message stands: the conversation has
+    /// not moved since, and the note says more than the record does.
     fn write_handoff_of(
         &self,
         session_id: &SessionId,
@@ -1455,11 +1497,20 @@ impl AgentHost {
         if items.is_empty() && subagents.is_empty() {
             return;
         }
-        let path = handoff::handoff_path(&dir, session_id);
-        let text = handoff::render(from.as_str(), items, subagents);
-        match handoff::write(&path, &text) {
+        let record = handoff::render_record(from.as_str(), items, subagents);
+        let record_path = handoff::handoff_path(&dir, session_id);
+        let index_path = handoff::index_path(&dir, session_id);
+        let written = handoff::write(&record_path, &record.text)
+            .and_then(|()| handoff::write(&index_path, &record.index));
+        match written {
             Ok(()) => {
-                self.inner.handoffs.lock().insert(*session_id, path);
+                self.inner
+                    .handoffs
+                    .lock()
+                    .entry(*session_id)
+                    .or_insert_with(|| {
+                        handoff::preamble(&record_path, &index_path, None, &handoff::latest(items))
+                    });
             }
             Err(error) => eprintln!("ataraxia: could not write the handoff record: {error}"),
         }
@@ -3311,7 +3362,8 @@ mod tests {
         let record = std::fs::read_dir(&dir)
             .expect("the record of the conversation was written")
             .count();
-        assert_eq!(record, 1);
+        // The record and the index to read it by.
+        assert_eq!(record, 2);
         finish_turn(&h);
 
         // Limits reported now are the account's, not the default one's.
@@ -4109,46 +4161,102 @@ mod tests {
     }
 
     #[test]
-    fn usage_handoff_is_local_and_is_given_to_the_next_prompt_once() {
-        let prompts = Arc::new(Mutex::new(Vec::new()));
-        let h = harness_with_backend(Arc::new(Recorder(Arc::clone(&prompts))));
-        let dir = std::env::temp_dir().join(format!("ataraxia-usage-handoff-{}", Uuid::new_v4()));
+    fn a_handoff_is_given_to_the_next_prompt_once_and_leaves_the_chat_alone() {
+        for by_model in [false, true] {
+            let prompts = Arc::new(Mutex::new(Vec::new()));
+            let h = harness_with_backend(Arc::new(Recorder(Arc::clone(&prompts))));
+            let dir =
+                std::env::temp_dir().join(format!("ataraxia-usage-handoff-{}", Uuid::new_v4()));
+            *h.host.inner.handoff_dir.lock() = Some(dir.clone());
+            h.host
+                .prompt(&h.session.id, "fix the parser")
+                .expect("prompt");
+            h.sink
+                .wait_for("permission", |events| pending_request(events).is_some());
+            let before = h
+                .host
+                .snapshot(&h.session.id)
+                .expect("snapshot")
+                .items
+                .len();
+            h.host
+                .save_handoff(&h.session.id, "Stopped at 95%; check parser.rs", by_model)
+                .expect("save");
+            assert_eq!(prompts.lock().len(), 1, "saving must not prompt an agent");
+            assert_eq!(
+                h.host
+                    .snapshot(&h.session.id)
+                    .expect("snapshot")
+                    .items
+                    .len(),
+                before
+            );
+            let path = handoff::handoff_path(&dir, &h.session.id);
+            let saved = std::fs::read_to_string(&path).expect("the conversation");
+            assert!(saved.contains("fix the parser"));
+            let index = std::fs::read_to_string(handoff::index_path(&dir, &h.session.id))
+                .expect("the index");
+            assert!(index.contains("1. user lines"));
+            assert!(index.contains("fix the parser"));
+            h.host.cancel(&h.session.id, None).expect("cancel");
+            h.sink
+                .wait_for("turn done", |events| turn_done(events).is_some());
+            h.host.prompt(&h.session.id, "continue").expect("continue");
+            let sent = prompts.lock()[1].clone();
+            assert!(sent.contains(&path.display().to_string()));
+            assert!(sent.contains("Stopped at 95%; check parser.rs"));
+            // A model's note is given as it is, with the conversation to fall back on; the app's own
+            // comes with how to read the conversation, and the latest messages in full.
+            assert_eq!(sent.contains("in blocks of about 40 entries"), !by_model);
+            assert_eq!(
+                sent.contains(
+                    "Latest message of the user before the switch, in full:\nfix the parser"
+                ),
+                !by_model
+            );
+            assert!(!h.host.inner.handoffs.lock().contains_key(&h.session.id));
+            h.host.cancel(&h.session.id, None).expect("cancel");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn a_note_waiting_for_the_next_prompt_survives_a_switch_of_harness() {
+        let h = harness();
+        let dir = std::env::temp_dir().join(format!("ataraxia-note-switch-{}", Uuid::new_v4()));
         *h.host.inner.handoff_dir.lock() = Some(dir.clone());
         h.host
             .prompt(&h.session.id, "fix the parser")
             .expect("prompt");
         h.sink
             .wait_for("permission", |events| pending_request(events).is_some());
-        let before = h
-            .host
-            .snapshot(&h.session.id)
-            .expect("snapshot")
-            .items
-            .len();
         h.host
-            .save_handoff(&h.session.id, "Stopped at 95%; check parser.rs")
+            .save_handoff(&h.session.id, "Model note: parser.rs half done", true)
             .expect("save");
-        assert_eq!(prompts.lock().len(), 1, "saving must not prompt an agent");
-        assert_eq!(
-            h.host
-                .snapshot(&h.session.id)
-                .expect("snapshot")
-                .items
-                .len(),
-            before
-        );
-        let path = handoff::handoff_path(&dir, &h.session.id);
-        let saved = std::fs::read_to_string(&path).expect("handoff file");
-        assert!(saved.contains("Stopped at 95%; check parser.rs"));
-        assert!(saved.contains("fix the parser"));
         h.host.cancel(&h.session.id, None).expect("cancel");
         h.sink
             .wait_for("turn done", |events| turn_done(events).is_some());
-        h.host.prompt(&h.session.id, "continue").expect("continue");
-        assert!(prompts.lock()[1].contains(&path.display().to_string()));
-        assert!(!h.host.inner.handoffs.lock().contains_key(&h.session.id));
-        h.host.cancel(&h.session.id, None).expect("cancel");
+        h.host
+            .switch_provider(&h.session.id, ProviderKind::Codex)
+            .expect("switch");
+        let waiting = h.host.inner.handoffs.lock().get(&h.session.id).cloned();
+        assert!(waiting.is_some_and(|text| text.contains("Model note: parser.rs half done")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_note_is_a_line_in_the_history_that_stays() {
+        let h = harness();
+        h.host.note(&h.session.id, "Handoff saved.");
+        let line = |items: &[ChatItem]| {
+            items.iter().any(|item| {
+                matches!(item, ChatItem::Message(message)
+                    if message.role == ChatRole::System && message.text == "Handoff saved.")
+            })
+        };
+        assert!(line(&h.store.list_chat_items(h.session.id).unwrap()));
+        assert!(h.sink.snapshot().iter().any(|event| matches!(event,
+            AgentEvent::Delta { role: ChatRole::System, text, .. } if text == "Handoff saved.")));
     }
 
     /// A backend that remembers what it was asked, wrapped around the fake one.
