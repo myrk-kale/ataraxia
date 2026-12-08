@@ -8,6 +8,18 @@ are the section of this file for its version.
 
 ### Changed
 
+- Listing the MCP servers is instant and starts nothing: `list_tools` answers from what is known
+  (the servers, how each stands, the tools seen before). Before, it started every server it did not
+  know and waited for all of them, so one slow `npx` (72 seconds, in one case, retrying the registry
+  with the network down) held the whole list. Asking for one server never seen starts it in the
+  background and answers `starting` if it is not up in a few seconds; a saved list is answered
+  without a start. `call_tool` waits a short while for a server that is starting and then answers
+  `server_starting`, having run nothing, so the agent can use another server meanwhile. One start
+  runs per server, however many ask.
+- Settings > MCP processes shows a server that is starting. Stop ends a running one, and the next use
+  starts it again.
+- `npx`, `npm` and `pnpx` servers start with `npm_config_prefer_offline=true` unless their config
+  sets it, so a package already in the cache starts without waiting on the registry.
 - The handoff written when a usage limit is reached, a rule fires or a chat changes harness is now
   written by the chat's own model. The chat shows the working dots until it is done, and then a line
   in the history says it is saved; before, the chat stopped with nothing to show for it. The next

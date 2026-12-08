@@ -47,6 +47,8 @@ function statusLabel(item: McpProcessInfo): string {
   switch (item.status) {
     case "running":
       return "Running";
+    case "starting":
+      return "Starting";
     case "idle":
       return "Not started";
     case "remote":
@@ -62,6 +64,8 @@ function statusTone(item: McpProcessInfo): string {
       return "text-cg-green";
     case "failed":
       return "text-cg-red";
+    case "starting":
+      return "text-cg-accent";
     case "idle":
     case "remote":
       return "text-cg-muted-strong";
@@ -234,6 +238,10 @@ export function McpServersDialog({
                               </p>
                             ) : item.status === "remote" ? (
                               <p className="mt-1 text-small text-cg-muted-strong">Remote server; it has no local PID.</p>
+                            ) : item.status === "starting" ? (
+                              <p className="mt-1 text-small text-cg-muted-strong">
+                                Starting in the background; nothing waits for it. A first start can take a while if npx has to download the package.
+                              </p>
                             ) : item.status === "idle" ? (
                               <p className="mt-1 text-small text-cg-muted-strong">
                                 Starts when the chat's agent first calls one of its tools.
