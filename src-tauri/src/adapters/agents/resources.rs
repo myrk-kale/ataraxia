@@ -18,6 +18,7 @@ use super::config::{
     ResourcePolicy, collect_skills, parse_skill, read_mcp_entries, repository_root,
     split_command_line, user_config_dir, validate_mcp_server,
 };
+use super::mcp_hub::ToolRule;
 use super::mcp_oauth;
 use crate::domain::ids::{RepositoryId, WorkspaceId};
 use crate::domain::{Error, ErrorCode, Result};
@@ -47,12 +48,27 @@ pub struct Context {
     pub repository_id: Option<RepositoryId>,
 }
 
+/// The rule of each server once every scope has spoken: the narrowest that has one.
+fn effective_tool_rules(layers: &[Marks]) -> BTreeMap<String, ToolRule> {
+    let mut rules = BTreeMap::new();
+    for layer in layers {
+        for (name, rule) in &layer.tools {
+            rules.insert(name.clone(), rule.clone());
+        }
+    }
+    rules.retain(|_, rule| !rule.is_open());
+    rules
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 struct Marks {
     #[serde(default)]
     skills: BTreeMap<String, String>,
     #[serde(default)]
     mcps: BTreeMap<String, String>,
+    /// Which tools of an MCP server the agent may use, by server name.
+    #[serde(default)]
+    tools: BTreeMap<String, ToolRule>,
 }
 
 impl Marks {
@@ -83,6 +99,19 @@ pub struct ResourceItem {
     pub inherited_from: Option<Scope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mcp_auth: Option<mcp_oauth::Status>,
+    /// What the agent may use of an MCP server, when that is not all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_rule: Option<ToolRule>,
+}
+
+/// A server's tool rule as this scope sees it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRules {
+    /// What this scope says itself, when it says anything.
+    pub own: Option<ToolRule>,
+    /// What applies at this scope: its own, else the narrowest broader scope's, else everything.
+    pub effective: ToolRule,
 }
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -235,6 +264,7 @@ impl ResourceManager {
             workspace_dir: workspace.map(|id| self.workspace_dir(id)),
             disabled_skills: off(Kind::Skill),
             disabled_mcps: off(Kind::Mcp),
+            tool_rules: effective_tool_rules(&layers),
             app_runs_servers: false,
         }
     }
@@ -256,6 +286,54 @@ impl ResourceManager {
             map.remove(id);
         } else {
             map.insert(id.to_string(), state.to_string());
+        }
+        let text = serde_json::to_string(&marks).map_err(|error| invalid(error.to_string()))?;
+        self.store.set_preference(&key, &text)
+    }
+
+    /// What the agent may use of an MCP server at this scope: its own rule and what comes of the
+    /// scopes around it.
+    pub fn read_tool_rule(&self, context: Context, name: &str) -> Result<ToolRules> {
+        let chain = self.chain(context.workspace_id, context.repository_id, context.scope);
+        let layers: Vec<Marks> = chain.iter().map(|(_, key)| self.marks(key)).collect();
+        let own = layers
+            .last()
+            .and_then(|layer| layer.tools.get(name).cloned());
+        let effective = effective_tool_rules(&layers)
+            .remove(name)
+            .unwrap_or_default();
+        Ok(ToolRules { own, effective })
+    }
+
+    /// Says which tools of an MCP server the agent may use at this scope. Global: everything, or
+    /// the list. Narrower scopes keep what they say even when it is everything, so that they can
+    /// lift a restriction of a broader one.
+    pub fn set_tool_rule(&self, context: Context, name: &str, rule: ToolRule) -> Result<()> {
+        if !valid_mcp_name(name) {
+            return Err(invalid(
+                "a server name is letters, digits, dots, dashes and underscores",
+            ));
+        }
+        let key = self.marks_key(context.scope, context.workspace_id, context.repository_id)?;
+        let mut marks = self.marks(&key);
+        let rule = ToolRule {
+            names: rule
+                .names
+                .into_iter()
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect(),
+            mode: rule.mode,
+        };
+        let rule = if rule.is_open() {
+            ToolRule::default()
+        } else {
+            rule
+        };
+        if context.scope == Scope::Global && rule.is_open() {
+            marks.tools.remove(name);
+        } else {
+            marks.tools.insert(name.to_string(), rule);
         }
         let text = serde_json::to_string(&marks).map_err(|error| invalid(error.to_string()))?;
         self.store.set_preference(&key, &text)
@@ -382,6 +460,7 @@ impl ResourceManager {
                     inherited,
                     inherited_from: below.map(|(scope, _)| scope),
                     mcp_auth: None,
+                    tool_rule: None,
                 }
             };
         out.skills = skills
@@ -393,6 +472,14 @@ impl ResourceManager {
             .map(|(id, (config, scope))| {
                 let mut item = resolve(Kind::Mcp, &id, mcp_summary(&config), scope);
                 item.mcp_auth = mcp_oauth::status(&self.data_dir, &config);
+                item.tool_rule = effective_tool_rules(
+                    &layers
+                        .iter()
+                        .map(|(_, layer)| layer.clone())
+                        .collect::<Vec<_>>(),
+                )
+                .remove(&id)
+                .filter(|rule| !rule.is_open());
                 item
             })
             .collect();
@@ -888,5 +975,147 @@ mod tests {
         assert!(ids.contains(&"ws-skill"), "{ids:?}");
         assert!(!ids.contains(&"gone"), "{ids:?}");
         assert!(config.mcp_servers.contains_key("ws-mcp"));
+    }
+    fn rule(mode: crate::adapters::agents::mcp_hub::ToolMode, names: &[&str]) -> ToolRule {
+        ToolRule {
+            mode,
+            names: names.iter().map(|name| name.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_servers_tool_rule_is_the_narrowest_scopes_and_allows_everything_until_one_is_set() {
+        use crate::adapters::agents::mcp_hub::ToolMode::{All, Allow, Deny};
+        let f = fixture();
+        f.manager
+            .save_mcp(
+                at(&f, Scope::Workspace),
+                "docs",
+                json!({"command": "echo"}),
+                false,
+            )
+            .unwrap();
+        // Nothing set: everything is allowed, and nothing is said about it.
+        let read = f
+            .manager
+            .read_tool_rule(at(&f, Scope::Project), "docs")
+            .unwrap();
+        assert_eq!((read.own, read.effective.mode), (None, All));
+        assert!(
+            item(
+                &f.manager.list(at(&f, Scope::Project)).unwrap().mcps,
+                "docs"
+            )
+            .tool_rule
+            .is_none()
+        );
+        assert!(
+            f.manager
+                .policy_for(Some(f.workspace), f.repository)
+                .tool_rules
+                .is_empty()
+        );
+
+        // A block list in the workspace reaches the project that says nothing.
+        f.manager
+            .set_tool_rule(
+                at(&f, Scope::Workspace),
+                "docs",
+                rule(Deny, &[" delete_page ", "", "drop"]),
+            )
+            .unwrap();
+        let read = f
+            .manager
+            .read_tool_rule(at(&f, Scope::Project), "docs")
+            .unwrap();
+        assert_eq!(read.own, None);
+        assert_eq!(read.effective, rule(Deny, &["delete_page", "drop"]));
+        let listed = f.manager.list(at(&f, Scope::Project)).unwrap();
+        assert_eq!(
+            item(&listed.mcps, "docs").tool_rule,
+            Some(rule(Deny, &["delete_page", "drop"]))
+        );
+        let policy = f.manager.policy_for(Some(f.workspace), f.repository);
+        assert!(
+            !policy.tool_rules["docs"].allows("drop") && policy.tool_rules["docs"].allows("search")
+        );
+
+        // The project's own list replaces it, and "all" in the project lifts the restriction.
+        f.manager
+            .set_tool_rule(at(&f, Scope::Project), "docs", rule(Allow, &["search"]))
+            .unwrap();
+        let policy = f.manager.policy_for(Some(f.workspace), f.repository);
+        assert!(
+            policy.tool_rules["docs"].allows("search")
+                && !policy.tool_rules["docs"].allows("other")
+        );
+        f.manager
+            .set_tool_rule(at(&f, Scope::Project), "docs", rule(All, &[]))
+            .unwrap();
+        let read = f
+            .manager
+            .read_tool_rule(at(&f, Scope::Project), "docs")
+            .unwrap();
+        assert_eq!(read.own, Some(ToolRule::default()));
+        assert!(
+            f.manager
+                .policy_for(Some(f.workspace), f.repository)
+                .tool_rules
+                .is_empty()
+        );
+        // The workspace still has its own.
+        assert_eq!(
+            f.manager
+                .read_tool_rule(at(&f, Scope::Workspace), "docs")
+                .unwrap()
+                .effective,
+            rule(Deny, &["delete_page", "drop"])
+        );
+
+        // At the global scope, all means no rule at all; an empty block list is the same.
+        f.manager
+            .set_tool_rule(at(&f, Scope::Global), "docs", rule(Deny, &[]))
+            .unwrap();
+        assert_eq!(
+            f.manager
+                .read_tool_rule(at(&f, Scope::Global), "docs")
+                .unwrap()
+                .own,
+            None
+        );
+        assert!(
+            f.manager
+                .set_tool_rule(at(&f, Scope::Global), "../x", rule(Deny, &["a"]))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn the_rule_reaches_the_hub_through_the_config_only_when_the_app_runs_the_servers() {
+        use crate::adapters::agents::config::AgentConfiguration;
+        use crate::adapters::agents::mcp_hub::{TOOLS_KEY, ToolMode::Deny, split_rule};
+        use crate::domain::ids::SessionId;
+        let f = fixture();
+        f.manager
+            .save_mcp(
+                at(&f, Scope::Workspace),
+                "docs",
+                json!({"command": "echo"}),
+                false,
+            )
+            .unwrap();
+        f.manager
+            .set_tool_rule(at(&f, Scope::Workspace), "docs", rule(Deny, &["drop"]))
+            .unwrap();
+        let mut policy = f.manager.policy_for(Some(f.workspace), f.repository);
+        let plain =
+            AgentConfiguration::load_with(&f.root, SessionId::new(), None, None, &policy).unwrap();
+        assert!(plain.mcp_servers["docs"].get(TOOLS_KEY).is_none());
+        policy.app_runs_servers = true;
+        let ours =
+            AgentConfiguration::load_with(&f.root, SessionId::new(), None, None, &policy).unwrap();
+        let (config, carried) = split_rule(&ours.mcp_servers["docs"]);
+        assert_eq!(carried, rule(Deny, &["drop"]));
+        assert_eq!(config, json!({"command": "echo"}));
     }
 }

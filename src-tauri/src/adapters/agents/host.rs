@@ -173,6 +173,11 @@ impl AgentHost {
     /// Has the app run the developer's MCP servers, reached by every agent through the
     /// `ataraxia-mcp` server of the local API, instead of each harness starting its own (needs the
     /// local API).
+    /// The hub that runs the developer's MCP servers, when the app has one.
+    pub fn mcp_hub(&self) -> Option<Arc<super::mcp_hub::McpHub>> {
+        self.inner.mcp_hub.get().cloned()
+    }
+
     pub fn with_mcp_hub(self, hub: Arc<super::mcp_hub::McpHub>) -> Self {
         let _ = self.inner.mcp_hub.set(hub);
         self
