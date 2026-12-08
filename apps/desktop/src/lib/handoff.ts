@@ -1,9 +1,10 @@
+import { useSyncExternalStore } from "react";
 import {
   agentCancel,
   agentGetSnapshot,
   agentQueue,
   agentQueueSetPaused,
-  agentSaveHandoff,
+  agentWriteHandoff,
   EMPTY_QUEUE,
   type ChatItem,
   type ChatMessage,
@@ -116,12 +117,78 @@ export type StoppedChat = {
   handoff: string;
 };
 
+const writing = new Set<SessionId>();
+const writingListeners = new Set<() => void>();
+
+function setWriting(sessionId: SessionId, on: boolean) {
+  if (on === writing.has(sessionId)) return;
+  if (on) writing.add(sessionId);
+  else writing.delete(sessionId);
+  writingListeners.forEach((listener) => listener());
+}
+
+/** Whether a model is writing the handoff of this chat now. */
+export const isWritingHandoff = (sessionId: SessionId): boolean => writing.has(sessionId);
+
+/** The same, for a chat that shows it is working while it is. */
+export function useWritingHandoff(sessionId: SessionId): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      writingListeners.add(listener);
+      return () => {
+        writingListeners.delete(listener);
+      };
+    },
+    () => isWritingHandoff(sessionId),
+    () => false,
+  );
+}
+
+/**
+ * Has the chat's own model write its handoff while the chat shows it is working; the line that says
+ * it is saved is added to the history when the handoff is. `note` is the app's own, for when the
+ * model cannot write one.
+ */
+async function writeWithModel(sessionId: SessionId, reason: string, note: string): Promise<void> {
+  setWriting(sessionId, true);
+  try {
+    await agentWriteHandoff(sessionId, reason, note);
+  } finally {
+    setWriting(sessionId, false);
+  }
+}
+
+/**
+ * The handoff of a chat that is not being stopped, for when it changes harness: written by the
+ * model it is leaving, and kept for the first message after the change. A chat with nothing said
+ * has nothing to hand off.
+ */
+export async function writeHandoffForSwitch(session: ChatSession, reason: string): Promise<void> {
+  const [snapshot, queue] = await Promise.all([
+    agentGetSnapshot(session.id).catch(() => null),
+    agentQueue(session.id).catch(() => EMPTY_QUEUE),
+  ]);
+  if (!snapshot || snapshot.items.length === 0) return;
+  const note = buildHandoff({
+    title: session.title,
+    status: snapshot.status,
+    items: snapshot.items,
+    subagents: snapshot.subagents,
+    queue,
+    pendingPermission: snapshot.pendingPermission,
+    reason,
+    resetsAt: null,
+  });
+  await writeWithModel(session.id, reason, note);
+}
+
 const stopping = new Map<SessionId, Promise<StoppedChat | null>>();
 const stoppedTurns = new Map<SessionId, string>();
 
 /**
  * Stops everything running in `sessions` (their turns and subagents; queued messages are held, so
- * stopping does not send the next one) and writes a handoff for each chat that was working. Chats
+ * stopping does not send the next one) and has each chat's own model write a handoff for each chat
+ * that was working (the note made here from the conversation stands in when it cannot). Chats
  * that were idle are left alone. Reusable by anything that has to stop the work at once: the usage
  * limit today, rules that act on it or on the context size.
  */
@@ -161,7 +228,7 @@ async function stopSession(
   if (turn && queue.paused && stoppedTurns.get(session.id) === turn) {
     return null;
   }
-  const handoff = buildHandoff({
+  const note = buildHandoff({
     title: session.title,
     status: snapshot.status,
     items: snapshot.items,
@@ -171,13 +238,17 @@ async function stopSession(
     reason,
     resetsAt: options.resetsAt ?? null,
   });
-  // The queue is held before the cancel, or the cancel would let the next message go out.
-  await agentQueueSetPaused(session.id, true);
+  // The chat shows it is working from the stop to the end of the handoff, with no gap between them.
+  setWriting(session.id, true);
   try {
-    await agentSaveHandoff(session.id, handoff);
-  } finally {
+    // The queue is held before the cancel, or the cancel would let the next message go out.
+    await agentQueueSetPaused(session.id, true);
     await agentCancel(session.id);
+    if (turn) stoppedTurns.set(session.id, turn);
+    // The model is still there to write it: stopping only spared what it was about to spend.
+    await agentWriteHandoff(session.id, reason, note);
+  } finally {
+    setWriting(session.id, false);
   }
-  if (turn) stoppedTurns.set(session.id, turn);
-  return { sessionId: session.id, title: session.title, handoff };
+  return { sessionId: session.id, title: session.title, handoff: note };
 }

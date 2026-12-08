@@ -6,6 +6,17 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- The handoff written when a usage limit is reached, a rule fires or a chat changes harness is now
+  written by the chat's own model. The chat shows the working dots until it is done, and then a line
+  in the history says it is saved; before, the chat stopped with nothing to show for it. The next
+  message carries that handoff and says where the whole conversation is.
+- When the model cannot write it (out of limit, no answer in 90 seconds) the note the app makes from
+  the conversation stands in, and the next message tells the new agent how to read the conversation
+  a piece at a time: the user's messages first, through an index with their lines, size and first
+  words, the agent's only when needed, and the latest message of each in full.
+
 ## [0.38.0] - 2026-12-07
 
 ### Changed

@@ -68,6 +68,7 @@ import { ComposerPicker } from "./ComposerPicker";
 import { ModeSelect, type ChatMode } from "./ModeSelect";
 import { useBackground } from "./background";
 import { Hero } from "./Hero";
+import { useWritingHandoff } from "../lib/handoff";
 import { Loader } from "./Loader";
 import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
@@ -461,6 +462,8 @@ export function ChatPanel({
   }, [draft]);
 
   const busy = state.status === "working" || state.status === "waiting-permission";
+  // A model writing this chat's handoff shows as work, but the chat is not running: nothing to stop.
+  const writingHandoff = useWritingHandoff(sessionId);
 
   // The files a message names become links. They are read again when the agent stops, since that is
   // when files appear.
@@ -1215,8 +1218,16 @@ export function ChatPanel({
               />
             ) : null}
 
-            {busy ? (
-              <Loader label={state.status === "waiting-permission" ? "Waiting for approval" : "Working"} />
+            {busy || writingHandoff ? (
+              <Loader
+                label={
+                  busy
+                    ? state.status === "waiting-permission"
+                      ? "Waiting for approval"
+                      : "Working"
+                    : "Writing the handoff"
+                }
+              />
             ) : null}
               </>
             )}
