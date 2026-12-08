@@ -1782,6 +1782,15 @@ impl Attempt {
     }
 }
 
+/// Whether listing what servers offer may start the ones that are not running.
+#[derive(Clone, Copy)]
+enum StartPolicy {
+    /// Start them, waiting a short while for each (a tool the agent asked for).
+    Window,
+    /// Leave them alone (the composer's pickers: opening one is not a use of the server).
+    Never,
+}
+
 /// Where a server stands after being asked to start.
 enum Started {
     Ready,
@@ -1827,6 +1836,26 @@ impl Server {
         *self.tools.lock() = None;
     }
 
+    /// Drops the connection that failed, and only that one: another caller may already have opened
+    /// a new one, which a failure of the old one says nothing about.
+    fn drop_if(&self, failed: &Arc<dyn Transport>) {
+        let mut link = self.link.lock();
+        if link
+            .as_ref()
+            .is_some_and(|link| Arc::ptr_eq(&link.transport, failed))
+        {
+            let current = link.take();
+            drop(link);
+            *self.tools.lock() = None;
+            if let Some(current) = current {
+                current.transport.close();
+            }
+        } else {
+            drop(link);
+            failed.close();
+        }
+    }
+
     fn retire(&self) {
         self.retired.store(true, Ordering::Release);
         self.drop_link();
@@ -1855,6 +1884,9 @@ struct Chat {
     listeners: Arc<ResourceListeners>,
     resolver: Option<Resolver>,
     synced: Mutex<Instant>,
+    /// Held while the servers are read again, so two calls do not each build the same new servers
+    /// and leave one set running with nobody to stop it.
+    sync_gate: Mutex<()>,
 }
 
 impl Chat {
@@ -2283,6 +2315,7 @@ impl McpHub {
                 .unwrap_or_default(),
             resolver,
             synced: Mutex::new(Instant::now()),
+            sync_gate: Mutex::new(()),
         });
         self.chats.lock().insert(session, chat);
     }
@@ -2301,6 +2334,7 @@ impl McpHub {
             }
             *synced = Instant::now();
         }
+        let _gate = chat.sync_gate.lock();
         let Some(servers) = resolver() else {
             return;
         };
@@ -2711,14 +2745,14 @@ impl McpHub {
                 Ok(value) => return Ok(value),
                 Err(Failure::Expired) if again => {
                     again = false;
-                    server.drop_link();
+                    server.drop_if(&transport);
                 }
                 Err(Failure::Lost(_)) if again && repeatable => {
                     again = false;
-                    server.drop_link();
+                    server.drop_if(&transport);
                 }
                 Err(failure @ Failure::Lost(_)) => {
-                    server.drop_link();
+                    server.drop_if(&transport);
                     let text = describe(server, &failure);
                     *server.last_error.lock() = Some(text.clone());
                     return Err(if repeatable {
@@ -2771,6 +2805,19 @@ impl McpHub {
             Some(Ok(())) => Started::Ready,
             Some(Err(why)) => Started::Failed(why),
             None => Started::Starting,
+        }
+    }
+
+    /// Makes sure the server is up, waiting for it a short while. A start that takes longer goes on
+    /// in the background and the call is told so, having done nothing.
+    fn ready(&self, chat: &Arc<Chat>, server: &Arc<Server>) -> std::result::Result<(), String> {
+        match self.start_within(chat, server, self.timeouts.window) {
+            Started::Ready => Ok(()),
+            Started::Failed(why) => Err(why),
+            Started::Starting => Err(format!(
+                "server_starting: \"{}\" is still starting (a first start can take a while: npx may be downloading it). Nothing was done. Use another server meanwhile, and ask again in a moment.",
+                server.name
+            )),
         }
     }
 
@@ -2971,16 +3018,7 @@ impl McpHub {
         call: &Arc<Mutex<RunningCall>>,
     ) -> std::result::Result<Value, String> {
         let (chat, server) = self.server(session, name)?;
-        match self.start_within(&chat, &server, self.timeouts.window) {
-            Started::Ready => {}
-            Started::Failed(why) => return Err(why),
-            Started::Starting => {
-                return Err(format!(
-                    "server_starting: \"{}\" is still starting (a first start can take a while: npx may be downloading it). The tool did not run. Use another server meanwhile, and call it again in a moment.",
-                    server.name
-                ));
-            }
-        }
+        self.ready(&chat, &server)?;
         let mut tools = self.live_tools(&chat, &server)?;
         if !tools
             .iter()
@@ -3058,12 +3096,14 @@ impl McpHub {
         }
     }
 
-    /// Lists of every server picked, read together. A server that fails says why in its entry.
+    /// Lists of every server picked, read together. A server that fails says why in its entry; one
+    /// that is still starting says so, and one `start` leaves alone says it is not started.
     fn gather(
         &self,
         session: SessionId,
         name: Option<&str>,
         listings: &[Listing],
+        start: StartPolicy,
     ) -> std::result::Result<Value, String> {
         let (chat, servers) = self.pick(session, name)?;
         let entries: Vec<Value> = thread::scope(|scope| {
@@ -3072,6 +3112,33 @@ impl McpHub {
                 .map(|server| {
                     let chat = &chat;
                     scope.spawn(move || {
+                        if !server.connected() {
+                            match start {
+                                StartPolicy::Never => {
+                                    let status = if server.starting() {
+                                        "starting"
+                                    } else {
+                                        "not started"
+                                    };
+                                    return json!({ "server": server.name, "status": status });
+                                }
+                                StartPolicy::Window => {
+                                    match self.start_within(chat, server, self.timeouts.window) {
+                                        Started::Ready => {}
+                                        Started::Starting => {
+                                            return json!({
+                                                "server": server.name,
+                                                "status": "starting",
+                                                "note": "still starting in the background; ask again in a moment"
+                                            });
+                                        }
+                                        Started::Failed(error) => {
+                                            return json!({ "server": server.name, "error": error });
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let read = self.with_server(chat, server, true, |transport, hello| {
                             let mut entry = json!({ "server": server.name });
                             for listing in listings {
@@ -3105,7 +3172,12 @@ impl McpHub {
         session: SessionId,
         name: Option<&str>,
     ) -> std::result::Result<Value, String> {
-        self.gather(session, name, &[Listing::Resources, Listing::Templates])
+        self.gather(
+            session,
+            name,
+            &[Listing::Resources, Listing::Templates],
+            StartPolicy::Window,
+        )
     }
 
     /// The prompts of one server or of every one.
@@ -3114,7 +3186,7 @@ impl McpHub {
         session: SessionId,
         name: Option<&str>,
     ) -> std::result::Result<Value, String> {
-        self.gather(session, name, &[Listing::Prompts])
+        self.gather(session, name, &[Listing::Prompts], StartPolicy::Window)
     }
 
     pub fn composer_items(&self, session: SessionId, mentions: bool) -> Vec<ComposerResource> {
@@ -3123,7 +3195,7 @@ impl McpHub {
         } else {
             Listing::Prompts
         };
-        let Ok(catalog) = self.gather(session, None, &[listing]) else {
+        let Ok(catalog) = self.gather(session, None, &[listing], StartPolicy::Never) else {
             return Vec::new();
         };
         let mut items = Vec::new();
@@ -3283,6 +3355,7 @@ impl McpHub {
         uri: &str,
     ) -> std::result::Result<Value, String> {
         let (chat, server) = self.server(session, name)?;
+        self.ready(&chat, &server)?;
         self.with_server(&chat, &server, true, |transport, _| {
             transport.request("resources/read", json!({ "uri": uri }), self.timeouts.list)
         })
@@ -3483,6 +3556,7 @@ impl McpHub {
             })
             .unwrap_or_default();
         let params = json!({ "name": prompt, "arguments": arguments });
+        self.ready(&chat, &server)?;
         self.with_server(&chat, &server, true, |transport, _| {
             transport.request("prompts/get", params.clone(), self.timeouts.list)
         })
@@ -3890,6 +3964,11 @@ mod tests {
         let server = "sample__é_";
         hub.register_plain(chat, data.path(), &servers(&[(server, stdio(&[MOCK]))]));
 
+        // Opening the picker is not a use of the server: it lists what a running one offers and starts
+        // nothing.
+        assert!(hub.composer_items(chat, false).is_empty());
+        assert!(hub.states()[0].process.is_none());
+        hub.tools(chat, server, None).unwrap();
         let items = hub.composer_items(chat, false);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].kind, ComposerResourceKind::McpPrompt);
@@ -4793,7 +4872,7 @@ mod tests {
         hub.forget(chat);
     }
 
-    const TOOL_COUNT: usize = 8;
+    const TOOL_COUNT: usize = 9;
 
     #[test]
     fn the_server_is_told_the_chats_folder_when_it_asks_for_roots() {
@@ -5010,7 +5089,7 @@ mod tests {
         );
         let error = hub.call(chat, "slow", "echo", json!({}), true).unwrap_err();
         assert!(error.starts_with("server_starting:"), "{error}");
-        assert!(error.contains("did not run"), "{error}");
+        assert!(error.contains("Nothing was done"), "{error}");
         // When it is up the same call goes through, on the one process that was started.
         wait_until("the slow server", || state("slow").connected);
         let pid = state("slow").process.unwrap().0;
@@ -5079,6 +5158,618 @@ mod tests {
         assert!(!set(with_cached_packages("python3", Vec::new())));
         let own = vec![("npm_config_prefer_offline".to_string(), "false".to_string())];
         assert_eq!(with_cached_packages("npx", own.clone()), own);
+    }
+
+    // ------------------------------------------------------------- concurrency
+
+    /// Whether the process is still there.
+    #[cfg(unix)]
+    fn process_is_alive(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    fn pid_of(answer: &str) -> u32 {
+        answer.split(':').next().unwrap().parse().unwrap()
+    }
+
+    fn running_servers(hub: &McpHub) -> usize {
+        hub.states()
+            .iter()
+            .filter(|state| state.process.is_some())
+            .count()
+    }
+
+    #[test]
+    fn many_calls_at_once_to_one_server_each_get_their_own_answer() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let chat = session();
+        hub.register_plain(chat, data.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+        let answers: Vec<(usize, String)> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..24)
+                .map(|n| {
+                    let hub = &hub;
+                    scope.spawn(move || {
+                        let result = hub
+                            .call(chat, "mock", "echo", json!({ "text": n.to_string() }), true)
+                            .unwrap();
+                        (n, text(&result))
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        let pid = pid_of(&answers[0].1);
+        for (n, answer) in &answers {
+            assert_eq!(
+                answer,
+                &format!("{pid}:{n}"),
+                "an answer went to the wrong call"
+            );
+        }
+        assert_eq!(running_servers(&hub), 1);
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn calls_that_all_need_the_server_started_start_it_once() {
+        for attached in [true, false] {
+            let data = tempfile::tempdir().unwrap();
+            let hub = if attached {
+                quick_attached(data.path(), Duration::from_secs(10))
+            } else {
+                Arc::new(quick(data.path()))
+            };
+            let chat = session();
+            hub.register_plain(
+                chat,
+                data.path(),
+                &servers(&[("mock", stdio(&[MOCK, "--slow-start"]))]),
+            );
+            let pids: Vec<u32> = thread::scope(|scope| {
+                let handles: Vec<_> = (0..12)
+                    .map(|n| {
+                        let hub = &hub;
+                        scope.spawn(move || {
+                            let result = hub
+                                .call(chat, "mock", "echo", json!({ "text": n.to_string() }), true)
+                                .unwrap();
+                            pid_of(&text(&result))
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .collect()
+            });
+            assert!(
+                pids.iter().all(|pid| *pid == pids[0]),
+                "attached: {attached}, {pids:?}"
+            );
+            assert_eq!(running_servers(&hub), 1, "attached: {attached}");
+            hub.forget(chat);
+        }
+    }
+
+    #[test]
+    fn a_call_that_takes_long_does_not_hold_up_a_quick_one_on_the_same_server() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let chat = session();
+        hub.register_plain(chat, data.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+        hub.call(chat, "mock", "echo", json!({ "text": "warm" }), true)
+            .unwrap();
+        thread::scope(|scope| {
+            let long = scope.spawn(|| {
+                hub.call(
+                    chat,
+                    "mock",
+                    "sleep",
+                    json!({ "ms": 1500, "tag": "long" }),
+                    true,
+                )
+            });
+            thread::sleep(Duration::from_millis(200));
+            let began = Instant::now();
+            let quick = hub
+                .call(chat, "mock", "echo", json!({ "text": "quick" }), true)
+                .unwrap();
+            assert!(text(&quick).ends_with(":quick"));
+            assert!(
+                began.elapsed() < Duration::from_millis(1000),
+                "the quick call waited {:?} for the long one",
+                began.elapsed()
+            );
+            assert!(text(&long.join().unwrap().unwrap()).ends_with(":long"));
+        });
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn two_workspaces_run_the_same_server_apart_and_do_not_disturb_each_other() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let (first, second) = (session(), session());
+        let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        for (chat, folder) in [first, second].into_iter().zip(&folders) {
+            hub.register_plain(chat, folder.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+        }
+        let ask =
+            |chat: SessionId, tool: &str, args: Value| hub.call(chat, "mock", tool, args, true);
+        // Each answers from its own folder and its own process, with calls from both at once.
+        let seen: Vec<(usize, String, String)> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..16)
+                .map(|n| {
+                    let ask = &ask;
+                    scope.spawn(move || {
+                        let chat = if n % 2 == 0 { first } else { second };
+                        let folder = text(&ask(chat, "cwd", json!({})).unwrap());
+                        let who = text(&ask(chat, "echo", json!({ "text": "x" })).unwrap());
+                        (n % 2, folder, who)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        for (which, folder, _) in &seen {
+            let own = std::fs::canonicalize(folders[*which].path()).unwrap();
+            assert_eq!(std::fs::canonicalize(folder).unwrap(), own);
+        }
+        let pid_of_chat =
+            |which: usize| pid_of(&seen.iter().find(|item| item.0 == which).unwrap().2);
+        let (pid_first, pid_second) = (pid_of_chat(0), pid_of_chat(1));
+        assert_ne!(pid_first, pid_second);
+        assert!(
+            seen.iter()
+                .all(|(which, _, who)| pid_of(who) == pid_of_chat(*which))
+        );
+        assert_eq!(running_servers(&hub), 2);
+        // One workspace's chat ends while the other goes on: only its own server stops.
+        hub.forget(first);
+        let after = text(&ask(second, "echo", json!({ "text": "still" })).unwrap());
+        assert_eq!(after, format!("{pid_second}:still"));
+        assert_eq!(running_servers(&hub), 1);
+        #[cfg(unix)]
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while process_is_alive(pid_first) && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(50));
+            }
+            assert!(!process_is_alive(pid_first));
+            assert!(process_is_alive(pid_second));
+        }
+        hub.forget(second);
+    }
+
+    #[test]
+    fn a_slow_server_of_one_workspace_does_not_hold_up_the_servers_of_another() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_millis(300));
+        let (slow, quick_chat) = (session(), session());
+        hub.register_plain(
+            slow,
+            data.path(),
+            &servers(&[("mock", stdio(&[MOCK, "--slow-start"]))]),
+        );
+        hub.register_plain(
+            quick_chat,
+            data.path(),
+            &servers(&[("mock", stdio(&[MOCK]))]),
+        );
+        let began = Instant::now();
+        // The first workspace's server is starting; the second's answers at once.
+        assert_eq!(hub.tools(slow, "mock", None).unwrap()["status"], "starting");
+        let answered = hub
+            .call(quick_chat, "mock", "echo", json!({ "text": "fast" }), true)
+            .unwrap();
+        assert!(text(&answered).ends_with(":fast"));
+        assert!(
+            began.elapsed() < Duration::from_millis(1800),
+            "{:?}",
+            began.elapsed()
+        );
+        hub.forget(slow);
+        hub.forget(quick_chat);
+    }
+
+    #[test]
+    fn cancelling_the_calls_of_one_chat_leaves_the_calls_of_another_running() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let (first, second) = (session(), session());
+        for chat in [first, second] {
+            hub.register_plain(chat, data.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+            hub.call(chat, "mock", "echo", json!({ "text": "warm" }), true)
+                .unwrap();
+        }
+        thread::scope(|scope| {
+            let cancelled = scope.spawn(|| {
+                hub.call_with_id(
+                    first,
+                    "mock",
+                    "sleep",
+                    json!({ "ms": 2000 }),
+                    true,
+                    Some("a"),
+                )
+            });
+            let kept = scope.spawn(|| {
+                hub.call_with_id(
+                    second,
+                    "mock",
+                    "sleep",
+                    json!({ "ms": 600, "tag": "kept" }),
+                    true,
+                    Some("a"),
+                )
+            });
+            thread::sleep(Duration::from_millis(250));
+            // The same call id in two chats is two calls: cancelling one chat's leaves the other's.
+            hub.cancel(first, "a");
+            assert!(cancelled.join().unwrap().is_err());
+            assert!(text(&kept.join().unwrap().unwrap()).ends_with(":kept"));
+        });
+        // The cancelled chat's server is still there for its next call.
+        assert!(
+            hub.call(first, "mock", "echo", json!({ "text": "again" }), true)
+                .is_ok()
+        );
+        hub.forget(first);
+        hub.forget(second);
+    }
+
+    #[test]
+    fn a_server_that_dies_under_calls_at_once_is_started_again_and_nothing_hangs() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let chat = session();
+        hub.register_plain(chat, data.path(), &servers(&[("mock", stdio(&[MOCK]))]));
+        let first = pid_of(&text(
+            &hub.call(chat, "mock", "echo", json!({ "text": "a" }), true)
+                .unwrap(),
+        ));
+        let (sender, receiver) = mpsc::channel();
+        thread::scope(|scope| {
+            for n in 0..10 {
+                let (hub, sender) = (&hub, sender.clone());
+                scope.spawn(move || {
+                    let outcome = if n == 3 {
+                        hub.call(chat, "mock", "crash", json!({}), true)
+                    } else {
+                        hub.call(
+                            chat,
+                            "mock",
+                            "sleep",
+                            json!({ "ms": 100, "tag": "x" }),
+                            true,
+                        )
+                    };
+                    let _ = sender.send(outcome.is_ok());
+                });
+            }
+        });
+        drop(sender);
+        // Every call came back (with an answer, or the reason the server went), none stayed waiting.
+        assert_eq!(receiver.iter().count(), 10);
+        let again = hub
+            .call(chat, "mock", "echo", json!({ "text": "back" }), true)
+            .unwrap();
+        assert_ne!(
+            pid_of(&text(&again)),
+            first,
+            "the server was not started again"
+        );
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn listing_resources_across_servers_is_not_held_up_by_one_that_is_slow_to_start() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_millis(300));
+        let chat = session();
+        hub.register_plain(
+            chat,
+            data.path(),
+            &servers(&[
+                ("quick", stdio(&[MOCK])),
+                ("slow", stdio(&[MOCK, "--slow-start"])),
+            ]),
+        );
+        let began = Instant::now();
+        let listed = hub.resources(chat, None).unwrap();
+        assert!(
+            began.elapsed() < Duration::from_millis(1500),
+            "{:?}",
+            began.elapsed()
+        );
+        let entry = |name: &str| {
+            listed["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["server"] == name)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(entry("quick")["resources"].as_array().unwrap().len(), 3);
+        assert_eq!(entry("slow")["status"], "starting");
+        // A read or a prompt on the starting one says so and does nothing, and works once it is up.
+        let reading = hub.read_resource(chat, "slow", "mem://note").unwrap_err();
+        assert!(reading.starts_with("server_starting:"), "{reading}");
+        let prompting = hub
+            .prompt(chat, "slow", "greet", json!({ "who": "x" }))
+            .unwrap_err();
+        assert!(prompting.starts_with("server_starting:"), "{prompting}");
+        thread::sleep(Duration::from_millis(2200));
+        assert!(hub.read_resource(chat, "slow", "mem://note").is_ok());
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn a_stress_of_calls_listings_and_settings_changes_leaves_no_server_running_unseen() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let chat = session();
+        // Each read of the settings gives the server a new config, so each is a new server.
+        let generation = Arc::new(AtomicUsize::new(0));
+        let current = Arc::clone(&generation);
+        let resolver: Resolver = Arc::new(move || {
+            let n = current.load(Ordering::SeqCst);
+            Some(servers(&[(
+                "mock",
+                json!({ "command": "python3", "args": [MOCK], "env": { "GENERATION": (n / 8).to_string() } }),
+            )]))
+        });
+        hub.register(
+            chat,
+            data.path(),
+            &servers(&[("mock", stdio(&[MOCK]))]),
+            Some(resolver),
+        );
+        let pids: Mutex<HashSet<u32>> = Mutex::new(HashSet::new());
+        thread::scope(|scope| {
+            for worker in 0..8 {
+                let (hub, generation, pids) = (&hub, &generation, &pids);
+                scope.spawn(move || {
+                    for round in 0..6 {
+                        generation.fetch_add(1, Ordering::SeqCst);
+                        // A name that is not there makes the hub read the settings again at once.
+                        let _ = hub.call(chat, "nope", "x", json!({}), true);
+                        match (worker + round) % 3 {
+                            0 => {
+                                let _ = hub.catalog(chat);
+                            }
+                            1 => {
+                                let _ = hub.resources(chat, None);
+                            }
+                            _ => {
+                                if let Ok(result) =
+                                    hub.call(chat, "mock", "echo", json!({ "text": "s" }), true)
+                                {
+                                    pids.lock().insert(pid_of(&text(&result)));
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        hub.forget(chat);
+        // Nothing the calls reached is left running once the chat is gone.
+        #[cfg(unix)]
+        {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let leaked = |pids: &HashSet<u32>| {
+                pids.iter()
+                    .copied()
+                    .filter(|pid| process_is_alive(*pid))
+                    .collect::<Vec<_>>()
+            };
+            while !leaked(&pids.lock()).is_empty() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(100));
+            }
+            assert_eq!(
+                leaked(&pids.lock()),
+                Vec::<u32>::new(),
+                "servers left running"
+            );
+        }
+        assert_eq!(running_servers(&hub), 0);
+    }
+
+    #[test]
+    fn a_connection_that_failed_is_dropped_and_one_opened_since_is_not() {
+        struct Fake(AtomicBool);
+        impl Transport for Fake {
+            fn call(
+                &self,
+                _: &str,
+                _: Value,
+                _: Duration,
+                _: &dyn Fn(u64),
+            ) -> std::result::Result<Value, Failure> {
+                Ok(Value::Null)
+            }
+            fn notify(&self, _: &str, _: Value) {}
+            fn cancel(&self, _: u64) {}
+            fn alive(&self) -> bool {
+                !self.0.load(Ordering::SeqCst)
+            }
+            fn pid(&self) -> Option<u32> {
+                None
+            }
+            fn close(&self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        let server = Server::new("s", json!({}), &|_| None);
+        let (old, new) = (
+            Arc::new(Fake(AtomicBool::new(false))),
+            Arc::new(Fake(AtomicBool::new(false))),
+        );
+        let link = |transport: &Arc<Fake>| Link {
+            transport: Arc::clone(transport) as Arc<dyn Transport>,
+            hello: Hello::default(),
+            started_at: 0,
+        };
+        *server.link.lock() = Some(link(&new));
+        *server.tools.lock() = Some(vec![json!({ "name": "t" })]);
+        // A late failure of the old connection closes the old one and leaves the new one alone.
+        server.drop_if(&(Arc::clone(&old) as Arc<dyn Transport>));
+        assert!(old.0.load(Ordering::SeqCst));
+        assert!(!new.0.load(Ordering::SeqCst));
+        assert!(server.connected());
+        assert!(server.tools.lock().is_some());
+        // The failure of the connection that is the current one drops it.
+        server.drop_if(&(Arc::clone(&new) as Arc<dyn Transport>));
+        assert!(new.0.load(Ordering::SeqCst));
+        assert!(!server.connected());
+        assert!(server.tools.lock().is_none());
+    }
+
+    /// A streamable HTTP server whose first session is forgotten at once: any call on it is a 404,
+    /// and the next session works.
+    fn forgetful() -> (String, Arc<AtomicUsize>) {
+        let sessions = Arc::new(AtomicUsize::new(0));
+        let opened = Arc::clone(&sessions);
+        let (url, _) = upstream(move |seen| {
+            let id = seen.body.get("id").cloned().unwrap_or(Value::Null);
+            let method = seen
+                .body
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if seen.method == "DELETE" {
+                return reply("200 OK", "application/json", "", "{}");
+            }
+            if method == "initialize" {
+                let n = sessions.fetch_add(1, Ordering::SeqCst) + 1;
+                let body = json!({ "jsonrpc": "2.0", "id": id, "result": { "protocolVersion": PROTOCOL_VERSION, "capabilities": {} } });
+                return reply(
+                    "200 OK",
+                    "application/json",
+                    &format!("Mcp-Session-Id: s-{n}\r\n"),
+                    &body.to_string(),
+                );
+            }
+            if id.is_null() {
+                return reply("202 Accepted", "application/json", "", "");
+            }
+            let session = seen
+                .header("mcp-session-id")
+                .unwrap_or_default()
+                .to_string();
+            // Slow enough that the calls overlap: each is in flight while the others fail and reopen.
+            thread::sleep(Duration::from_millis(25));
+            if method == "tools/call" && session == "s-1" {
+                return reply("404 Not Found", "application/json", "", "{}");
+            }
+            let result = if method == "tools/list" {
+                json!({ "tools": [{ "name": "search", "inputSchema": { "type": "object" }, "annotations": { "readOnlyHint": true } }] })
+            } else {
+                json!({ "content": [{ "type": "text", "text": format!("{session}:{}", seen.body["params"]["arguments"]["q"].as_str().unwrap_or("")) }] })
+            };
+            reply(
+                "200 OK",
+                "application/json",
+                "",
+                &json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
+            )
+        });
+        (url, opened)
+    }
+
+    #[test]
+    fn calls_at_once_on_a_session_the_server_forgot_all_go_through_on_one_new_session() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let chat = session();
+        let (url, opened) = forgetful();
+        hub.register_plain(
+            chat,
+            data.path(),
+            &servers(&[("remote", json!({ "url": url }))]),
+        );
+        let answers: Vec<String> = thread::scope(|scope| {
+            let handles: Vec<_> = (0..12)
+                .map(|n| {
+                    let hub = &hub;
+                    scope.spawn(move || {
+                        text(
+                            &hub.call(
+                                chat,
+                                "remote",
+                                "search",
+                                json!({ "q": n.to_string() }),
+                                false,
+                            )
+                            .unwrap(),
+                        )
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        assert_eq!(answers.len(), 12);
+        for (n, answer) in answers.iter().enumerate() {
+            assert!(answer.ends_with(&format!(":{n}")), "{answer}");
+            assert!(!answer.starts_with("s-1:"), "{answer}");
+        }
+        // One session was lost and one was opened to replace it, not one for each call.
+        assert!(
+            opened.load(Ordering::SeqCst) <= 3,
+            "{} sessions",
+            opened.load(Ordering::SeqCst)
+        );
+        hub.forget(chat);
+    }
+
+    #[test]
+    fn two_workspaces_read_and_write_the_saved_tool_list_of_the_same_server_without_tearing_it() {
+        let data = tempfile::tempdir().unwrap();
+        let hub = quick_attached(data.path(), Duration::from_secs(10));
+        let chats: Vec<SessionId> = (0..6).map(|_| session()).collect();
+        let config = stdio(&[MOCK]);
+        for chat in &chats {
+            hub.register_plain(*chat, data.path(), &servers(&[("mock", config.clone())]));
+        }
+        let saved_ok = AtomicBool::new(true);
+        thread::scope(|scope| {
+            for chat in &chats {
+                let (hub, saved_ok) = (&hub, &saved_ok);
+                let (chat, data) = (*chat, data.path().to_path_buf());
+                let config = config.clone();
+                scope.spawn(move || {
+                    for _ in 0..4 {
+                        hub.tools(chat, "mock", None).unwrap();
+                        // A reader of the saved list never sees half a file.
+                        if let Some(saved) = hub.cached("mock", &config) {
+                            saved_ok.fetch_and(saved["tools"].is_array(), Ordering::SeqCst);
+                        }
+                        let _ = &data;
+                    }
+                });
+            }
+        });
+        assert!(saved_ok.load(Ordering::SeqCst));
+        assert!(hub.cached("mock", &config).is_some());
+        for chat in chats {
+            hub.forget(chat);
+        }
     }
 
     // ------------------------------------------------------------- resources and prompts
