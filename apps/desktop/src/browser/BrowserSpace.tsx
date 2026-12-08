@@ -198,8 +198,8 @@ export function BrowserSpace({
   overlayOpen: boolean;
   onError: (message: string) => void;
 }) {
-  const { tabs, active: activeId, agentsAllowed } = useBrowser();
-  const activity = useAgentActivity();
+  const { tabs, active: activeId, agentsAllowed, follow } = useBrowser(workspaceId);
+  const activity = useAgentActivity(workspaceId);
   const active = tabs.find((tab) => tab.id === activeId) ?? null;
   const [debugOpen, setDebugOpen] = useState(() => window.localStorage.getItem(OPEN_KEY) === "1");
   const [debugHeight, setDebugHeight] = useState(() => readNumber(HEIGHT_KEY, 280));
@@ -223,6 +223,12 @@ export function BrowserSpace({
   useViewport(viewport, visible, hidden);
   const picture = useSnapshot(active?.id ?? null, visible && !hidden, active?.loading ?? false);
 
+  // The app keeps one tab in front for the whole window: in this workspace it is this workspace's own.
+  useEffect(() => {
+    if (visible && follow !== null) {
+      void browserActivate(follow).catch(() => undefined);
+    }
+  }, [visible, follow]);
   useEffect(() => window.localStorage.setItem(OPEN_KEY, debugOpen ? "1" : "0"), [debugOpen]);
   useEffect(() => window.localStorage.setItem(HEIGHT_KEY, String(Math.round(debugHeight))), [debugHeight]);
   useEffect(() => {
