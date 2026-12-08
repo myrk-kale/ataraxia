@@ -41,6 +41,11 @@ pub struct BrowserTab {
     /// Why the page did not load, when it did not (blocked, offline, or too slow).
     #[serde(default)]
     pub load_error: Option<String>,
+    /// The workspace the tab belongs to: the one that was selected when the developer opened it, or
+    /// the one of the chat that opened it. A window shows, and an agent reaches, only its own
+    /// workspace's tabs.
+    #[serde(default)]
+    pub workspace_id: Option<super::ids::WorkspaceId>,
 }
 
 /// What the window is told as things happen.
@@ -1280,6 +1285,7 @@ mod tests {
             errors: 2,
             failed_requests: 1,
             load_error: None,
+            workspace_id: None,
         };
         let event = serde_json::to_value(BrowserEvent::Tabs {
             tabs: vec![tab],

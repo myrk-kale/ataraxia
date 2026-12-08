@@ -1049,7 +1049,7 @@ export function AppShell() {
     if (selectedSession) {
       return (
         <ChatPanel
-          browserPreview={<BrowserPictureInPicture hidden={overlayOpen} onWatch={watchBrowser} />}
+          browserPreview={<BrowserPictureInPicture hidden={overlayOpen} workspaceId={workspace.selected_workspace_id} onWatch={watchBrowser} />}
           jumpTo={searchTarget?.btwId ? undefined : conversationJump}
           key={selectedSession.id}
           contextLabel={contextLabel}
@@ -1554,7 +1554,7 @@ export function AppShell() {
       <UpdatePrompt />
       <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
-      <BrowserNotice inBrowser={space === "browser" || space === "chat"} onWatch={() => setSpace("browser")} />
+      <BrowserNotice inBrowser={space === "browser" || space === "chat"} workspaceId={workspace.selected_workspace_id} onWatch={() => setSpace("browser")} />
     </div>
   );
 }
