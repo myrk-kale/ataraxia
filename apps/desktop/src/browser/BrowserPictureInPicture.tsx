@@ -72,8 +72,17 @@ function LivePage({ tab, onWatch }: { tab: BrowserTab; onWatch: (id: number) => 
 type Position = { right: number; bottom: number };
 type Drag = Position & { x: number; y: number; pointerId: number };
 
-export function BrowserPictureInPicture({ onWatch, hidden = false }: { onWatch: (id: number) => void; hidden?: boolean }) {
-  const tab = useBrowserPreviewTab();
+export function BrowserPictureInPicture({
+  onWatch,
+  hidden = false,
+  workspaceId = null,
+}: {
+  onWatch: (id: number) => void;
+  hidden?: boolean;
+  /** The workspace whose agent browsing the thumbnail shows. */
+  workspaceId?: string | null;
+}) {
+  const tab = useBrowserPreviewTab(workspaceId);
   const panel = useRef<HTMLElement>(null);
   const drag = useRef<Drag | null>(null);
   const [position, setPosition] = useState<Position>({ right: 16, bottom: 16 });

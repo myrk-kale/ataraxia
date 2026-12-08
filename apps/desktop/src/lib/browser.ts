@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 /** A tab of the built-in browser, as the app keeps it. */
 export type BrowserTab = {
@@ -18,6 +18,8 @@ export type BrowserTab = {
   errors: number;
   failedRequests: number;
   loadError: string | null;
+  /** The workspace the tab belongs to; a window shows only its own workspace's tabs. */
+  workspaceId: string | null;
 };
 
 export type BrowserState = {
@@ -79,6 +81,8 @@ const EMPTY: BrowserState = { tabs: [], active: null, agentsAllowed: true };
 let current: BrowserState = EMPTY;
 let activity: AgentActivity | null = null;
 const dismissedPreviews = new Set<number>();
+/** The tab each workspace had in front last, so coming back to a workspace finds it as it was. */
+const lastActive = new Map<string, number>();
 let started = false;
 const listeners = new Set<() => void>();
 
@@ -105,6 +109,7 @@ export function startBrowser(): void {
     const payload = event.payload;
     if (payload.type === "tabs") {
       current = { ...current, tabs: payload.tabs, active: payload.active };
+      remember(current);
     } else {
       activity = payload.busy ? { tab: payload.tab, busy: true, action: payload.action } : null;
     }
@@ -115,6 +120,7 @@ export function startBrowser(): void {
   void invoke<BrowserState>("browser_state")
     .then((state) => {
       current = state;
+      remember(current);
       publish();
     })
     .catch(() => {
@@ -122,21 +128,63 @@ export function startBrowser(): void {
     });
 }
 
-export function useBrowser(): BrowserState {
-  useEffect(startBrowser, []);
-  return useSyncExternalStore(subscribe, () => current);
+function remember(state: BrowserState): void {
+  const front = state.tabs.find((tab) => tab.id === state.active);
+  if (front?.workspaceId) {
+    lastActive.set(front.workspaceId, front.id);
+  }
 }
 
-export function useAgentActivity(): AgentActivity | null {
-  useEffect(startBrowser, []);
-  return useSyncExternalStore(subscribe, () => activity);
+/**
+ * Whether a tab belongs in the view of `workspaceId`. With no workspace to scope to, every tab
+ * does, and so does a tab that has none (one made before tabs had a workspace).
+ */
+export function inWorkspace(tab: BrowserTab, workspaceId: string | null | undefined): boolean {
+  return !workspaceId || !tab.workspaceId || tab.workspaceId === workspaceId;
 }
 
-/** Follow creation order, independently of which tab a tool is currently using. */
-export function useBrowserPreviewTab(): BrowserTab | null {
+/** The browser as one workspace sees it. */
+export type ScopedBrowser = BrowserState & {
+  /** The tab to bring to the front in the app when it is not there yet: this workspace's own. */
+  follow: number | null;
+};
+
+function scoped(state: BrowserState, workspaceId: string | null | undefined): ScopedBrowser {
+  if (!workspaceId) {
+    return { ...state, follow: null };
+  }
+  const tabs = state.tabs.filter((tab) => inWorkspace(tab, workspaceId));
+  const has = (id: number | null | undefined): id is number => id != null && tabs.some((tab) => tab.id === id);
+  const remembered = lastActive.get(workspaceId);
+  const active = has(state.active) ? state.active : has(remembered) ? remembered : (tabs.at(-1)?.id ?? null);
+  return { tabs, active, agentsAllowed: state.agentsAllowed, follow: active !== null && active !== state.active ? active : null };
+}
+
+/** The browser of a workspace: its tabs, and the one in front. Without a workspace, everything. */
+export function useBrowser(workspaceId?: string | null): ScopedBrowser {
+  useEffect(startBrowser, []);
+  const state = useSyncExternalStore(subscribe, () => current);
+  return useMemo(() => scoped(state, workspaceId), [state, workspaceId]);
+}
+
+/** An agent at work in a tab of this workspace. */
+export function useAgentActivity(workspaceId?: string | null): AgentActivity | null {
   useEffect(startBrowser, []);
   return useSyncExternalStore(subscribe, () => {
-    const latest = [...current.tabs].reverse().find((tab) => tab.profile === "agent");
+    if (!activity) return null;
+    const tab = current.tabs.find((item) => item.id === activity?.tab);
+    return !tab || inWorkspace(tab, workspaceId) ? activity : null;
+  });
+}
+
+/**
+ * The agent's latest tab in this workspace, in creation order, independently of which tab a tool is
+ * currently using. A tab of another workspace has no thumbnail here.
+ */
+export function useBrowserPreviewTab(workspaceId?: string | null): BrowserTab | null {
+  useEffect(startBrowser, []);
+  return useSyncExternalStore(subscribe, () => {
+    const latest = [...current.tabs].reverse().find((tab) => tab.profile === "agent" && inWorkspace(tab, workspaceId));
     return latest && !dismissedPreviews.has(latest.id) ? latest : null;
   });
 }
@@ -171,6 +219,7 @@ export function resetBrowserForTests(state: BrowserState = EMPTY, agent: AgentAc
   current = state;
   activity = agent;
   dismissedPreviews.clear();
+  lastActive.clear();
   started = true;
   publish();
 }

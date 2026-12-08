@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBrowserForTests, startBrowser, type AgentActivity, type BrowserTab } from "../lib/browser";
+import { BrowserNotice } from "./BrowserNotice";
 import { BrowserPictureInPicture } from "./BrowserPictureInPicture";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,7 +26,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 function tab(id: number): BrowserTab {
-  return { id, url: `https://site${id}.test`, title: `Site ${id}`, loading: false, canGoBack: false, canGoForward: false, favicon: null, profile: "agent", agentControl: true, errors: 0, failedRequests: 0, loadError: null };
+  return { id, url: `https://site${id}.test`, title: `Site ${id}`, loading: false, canGoBack: false, canGoForward: false, favicon: null, profile: "agent", agentControl: true, errors: 0, failedRequests: 0, loadError: null, workspaceId: null };
 }
 
 let host: HTMLDivElement;
@@ -60,6 +61,26 @@ async function tabs(items: BrowserTab[], active = items.at(-1)?.id ?? null): Pro
 }
 
 describe("the browser picture in picture", () => {
+  it("shows the thumbnail only of the agent's tab in its own workspace", async () => {
+    resetBrowserForTests({ tabs: [{ ...tab(1), workspaceId: "w1" }, { ...tab(2), workspaceId: "w2" }], active: 2, agentsAllowed: true });
+    await act(async () => root.render(<BrowserPictureInPicture workspaceId="w1" onWatch={watch} />));
+    expect(bridge.screenshot).toHaveBeenLastCalledWith(1);
+    expect(host.querySelector('button[aria-label="Open browser: Site 1"]')).not.toBeNull();
+    await act(async () => root.render(<BrowserPictureInPicture workspaceId="w2" onWatch={watch} />));
+    expect(host.querySelector('button[aria-label="Open browser: Site 2"]')).not.toBeNull();
+    // A workspace the agent has not browsed in has no thumbnail, whatever another one shows.
+    await act(async () => root.render(<BrowserPictureInPicture workspaceId="w3" onWatch={watch} />));
+    expect(host.querySelector("aside")).toBeNull();
+  });
+
+  it("is not told that an agent works in a tab of another workspace", async () => {
+    resetBrowserForTests({ tabs: [{ ...tab(1), workspaceId: "w1" }], active: 1, agentsAllowed: true }, { tab: 1, busy: true, action: "click" });
+    await act(async () => root.render(<BrowserNotice inBrowser={false} workspaceId="w1" onWatch={watch} />));
+    expect(host.textContent).toContain("An agent is using the browser");
+    await act(async () => root.render(<BrowserNotice inBrowser={false} workspaceId="w2" onWatch={watch} />));
+    expect(host.textContent).not.toContain("An agent is using the browser");
+  });
+
   it("shows real frames from the agent's tab and opens that tab on click", async () => {
     await render();
     expect(bridge.screenshot).toHaveBeenCalledWith(1);

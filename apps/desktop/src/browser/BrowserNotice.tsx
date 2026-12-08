@@ -7,8 +7,16 @@ import { Button } from "../ui/Button";
  * Says that an agent is using the browser when the developer is somewhere else, with a way to go
  * and watch. It goes when the agent stops, so it is never a thing to dismiss, but it can be.
  */
-export function BrowserNotice({ inBrowser, onWatch }: { inBrowser: boolean; onWatch: () => void }) {
-  const activity = useAgentActivity();
+export function BrowserNotice({
+  inBrowser,
+  onWatch,
+  workspaceId = null,
+}: {
+  inBrowser: boolean;
+  onWatch: () => void;
+  workspaceId?: string | null;
+}) {
+  const activity = useAgentActivity(workspaceId);
   const [dismissed, setDismissed] = useState(false);
   const busy = activity?.busy === true;
   // A new burst of work is worth saying again, after it was waved off.
