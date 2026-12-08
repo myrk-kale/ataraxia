@@ -1,8 +1,9 @@
 import { CopyButton } from "./CopyButton";
-import { Clock, Eye, GitFork } from "lucide-react";
+import { Bot, Clock, Eye, GitFork } from "lucide-react";
 import { memo } from "react";
 import { parseMonitorMessage, parseScheduledMessage, type ChatItem } from "../lib/agent";
 import { parseBtwReport } from "./btwReport";
+import { parseSubagentUpdate } from "./subagentUpdate";
 import { Markdown } from "./Markdown";
 import { MessageImages } from "./MessageImages";
 import type { MessageRow } from "./rows";
@@ -79,6 +80,27 @@ function Item({ item, sessionId }: { item: ChatItem; sessionId: string }) {
             {scheduled.prompt ? ` · ${scheduled.prompt}` : ""}
           </p>
         </div>
+      );
+    }
+    const subagent = parseSubagentUpdate(item.text);
+    if (subagent) {
+      // Sent by the app when a subagent the agent started ended: a line with its answer to open.
+      return (
+        <details className="max-w-[680px] min-w-0 self-start text-small text-cg-muted-strong">
+          <summary className="flex cursor-pointer items-start gap-2 marker:content-none">
+            <Bot aria-hidden="true" className="mt-0.5 flex-none" size={13} />
+            <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+              <span className="font-medium text-cg-ink">Subagent</span> · {subagent.harness} · {subagent.name}{" "}
+              {subagent.outcome}
+            </span>
+          </summary>
+          <div className="mt-2 ml-5 flex min-w-0 flex-col gap-2">
+            {subagent.task ? <p className="break-words [overflow-wrap:anywhere]">Task: {subagent.task}</p> : null}
+            <div className="break-words text-cg-ink [overflow-wrap:anywhere]">
+              <Markdown text={subagent.answer} />
+            </div>
+          </div>
+        </details>
       );
     }
     const monitored = parseMonitorMessage(item.text);

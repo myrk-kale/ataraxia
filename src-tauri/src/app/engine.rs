@@ -58,6 +58,8 @@ pub struct Engine {
     pub(crate) review_helpers: Mutex<HashMap<SessionId, Arc<super::permission_review::Helper>>>,
     /// What the workbench keeps between calls: its write lock and what each worktree last showed.
     pub(crate) workbench: super::workbench::State,
+    /// The subagents of other harnesses that the chats' agents called on (see [`super::subagents`]).
+    pub(crate) subagents: super::subagents::State,
     task_timeout: Duration,
 }
 
@@ -105,6 +107,7 @@ impl Engine {
             autocomplete: Default::default(),
             review_helpers: Mutex::new(HashMap::new()),
             workbench: Default::default(),
+            subagents: Default::default(),
             task_timeout: TASK_TIMEOUT,
         })
     }
@@ -302,6 +305,7 @@ impl Engine {
         let Ok(session) = self.session(session_id) else {
             return;
         };
+
         match session.kind {
             SessionKind::Chat => {
                 if let Err(error) = self.record_turn_checkpoint(&session, turn_id) {
@@ -343,6 +347,9 @@ impl Engine {
             }
             _ => {}
         }
+        // After what the kind of session does with its turn, so a delegated change is a checkpoint
+        // before the agent that asked for it is told it is done.
+        self.subagent_turn_finished(session_id, turn_id, ok);
     }
 
     // ---------------------------------------------------------------- checkpoints

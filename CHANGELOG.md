@@ -6,6 +6,18 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- An agent can call on subagents of other harnesses. The `ataraxia` MCP server gives the agent of a chat
+  `subagent_harnesses`, `subagent_run`, `subagent_check`, `subagent_message` and `subagent_stop`: it starts an
+  agent of Claude Code, Codex, OpenCode, Grok Build or Antigravity (or one of its own kind) with a task, in the
+  same checkout. The subagent is read-only unless the agent asks for `edit`, and then it asks the developer for
+  permissions as usual. The call waits for the answer (up to a time the agent chooses); with no wait, or when the
+  time runs out, the subagent goes on in the background and its answer is queued for the chat as a message that
+  wakes the agent, shown as a line with the answer to open. Each subagent is among the chat's subagents, where the
+  developer can read it and talk to it. A subagent cannot start subagents of its own, a chat has at most four
+  working at once, and stopping the chat or reaching a usage limit stops them.
+
 ## [0.39.0] - 2026-12-08
 
 ### Added
