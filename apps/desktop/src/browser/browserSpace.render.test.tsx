@@ -44,6 +44,7 @@ function tab(id: number, over: Partial<BrowserTab> = {}): BrowserTab {
     errors: 0,
     failedRequests: 0,
     loadError: null,
+    workspaceId: null,
     ...over,
   };
 }
@@ -378,5 +379,43 @@ describe("workspace history", () => {
     await act(async () => button("Close history").click());
     expect(document.activeElement).toBe(button("Browsing history"));
     expect(sent("browser_set_visible").at(-1)?.args).toEqual({ visible: true });
+  });
+});
+
+describe("a workspace's own browser", () => {
+  const mine = (id: number, over: Partial<BrowserTab> = {}) => tab(id, { workspaceId: "w1", ...over });
+  const theirs = (id: number, over: Partial<BrowserTab> = {}) => tab(id, { workspaceId: "w2", ...over });
+
+  it("lists only the tabs of the workspace it is in", async () => {
+    resetBrowserForTests({ tabs: [mine(1), theirs(2), mine(3)], active: 1, agentsAllowed: true });
+    await render({ workspaceId: "w1" });
+    expect([...host.querySelectorAll('[role="tab"]')].map((item) => item.getAttribute("title")?.split("\n")[0])).toEqual(["Site 1", "Site 3"]);
+    expect(sent("browser_activate")).toHaveLength(0);
+  });
+
+  it("brings the workspace's own tab to the front when another workspace's was in front", async () => {
+    resetBrowserForTests({ tabs: [mine(1), mine(2), theirs(3)], active: 3, agentsAllowed: true });
+    await render({ workspaceId: "w1" });
+    expect(sent("browser_activate")[0]?.args).toEqual({ id: 2 });
+    expect([...host.querySelectorAll('[role="tab"]')].map((item) => item.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+  });
+
+  it("shows the start page, and no page of another workspace, when the workspace has no tab", async () => {
+    resetBrowserForTests({ tabs: [theirs(1)], active: 1, agentsAllowed: true });
+    await render({ workspaceId: "w1" });
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(0);
+    expect(host.textContent).toContain("A page you can read together with your agent");
+    expect(sent("browser_set_visible").at(-1)?.args).toEqual({ visible: false });
+    expect(sent("browser_activate")).toHaveLength(0);
+  });
+
+  it("does not scope tabs that have no workspace, and does not scope without one", async () => {
+    resetBrowserForTests({ tabs: [tab(1), theirs(2)], active: 1, agentsAllowed: true });
+    await render({ workspaceId: "w1" });
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render();
+    expect(host.querySelectorAll('[role="tab"]')).toHaveLength(2);
   });
 });

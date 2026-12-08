@@ -261,6 +261,7 @@ impl Browser {
                         errors: 0,
                         failed_requests: 0,
                         load_error: None,
+                        workspace_id: workspace,
                     },
                     history: History::new(&url),
                     logs: Logs::default(),
@@ -835,7 +836,19 @@ impl Browser {
                 "the developer has switched agent control of the browser off (it is in the browser's menu)",
             ));
         }
+        // Only the tabs of the chat's own workspace are its to use; a tab with no workspace (made
+        // before tabs had one) is anybody's.
+        let own = self
+            .history
+            .as_ref()
+            .and_then(|history| history.workspace(Some(session)).ok().flatten());
         let state = self.state.lock();
+        let of_mine = |id: &TabId| {
+            state
+                .tabs
+                .get(id)
+                .is_some_and(|tab| own.is_none() || tab.workspace.is_none() || tab.workspace == own)
+        };
         let id = match named {
             Some(id) => id,
             None => {
@@ -843,11 +856,13 @@ impl Browser {
                     .current
                     .get(&session)
                     .copied()
+                    .filter(|id| of_mine(id))
                     .filter(|id| state.tabs.get(id).is_some_and(|tab| tab.info.agent_control));
                 let reachable: Vec<TabId> = state
                     .order
                     .iter()
                     .copied()
+                    .filter(|id| of_mine(id))
                     .filter(|id| state.tabs.get(id).is_some_and(|tab| tab.info.agent_control))
                     .collect();
                 match (current, reachable.as_slice()) {
@@ -878,6 +893,12 @@ impl Browser {
             None => Err(Error::new(
                 ErrorCode::NotFound,
                 format!("there is no tab {id}"),
+            )),
+            Some(_) if !of_mine(&id) => Err(Error::new(
+                ErrorCode::Invalid,
+                format!(
+                    "tab {id} belongs to another workspace and is not yours to use: open a tab of your own with browser_tabs (action open)"
+                ),
             )),
             Some(tab) if !tab.info.agent_control => Err(Error::new(
                 ErrorCode::Invalid,
@@ -1933,6 +1954,125 @@ mod workspace_history_tests {
     use super::*;
     use crate::adapters::sqlite::SqliteStore;
     use crate::ports::Store;
+
+    /// A chat of `workspace`, in a store that has it.
+    fn chat_in(store: &SqliteStore, workspace: WorkspaceId) -> SessionId {
+        use crate::domain::ids::{RepositoryId, WorktreeId};
+        use crate::domain::{
+            ChatSession, Repository, SessionKind, SessionStatus, Workspace, Worktree,
+        };
+        let now = "2026-01-01T00:00:00Z".to_string();
+        let root = std::env::temp_dir().join(format!("ataraxia-browser-{}", uuid::Uuid::new_v4()));
+        let repository = Repository {
+            id: RepositoryId::new(),
+            root: root.clone(),
+            name: "demo".into(),
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        store.upsert_repository(&repository).unwrap();
+        let worktree = Worktree {
+            id: WorktreeId::new(),
+            repository_id: repository.id,
+            path: root,
+            branch: None,
+            head: None,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        store.upsert_worktree(&worktree).unwrap();
+        store
+            .upsert_workspace(&Workspace {
+                id: workspace,
+                name: "w".into(),
+                repository_ids: Vec::new(),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+            })
+            .unwrap();
+        let session = ChatSession {
+            id: SessionId::new(),
+            workspace_id: Some(workspace),
+            repository_id: repository.id,
+            worktree_id: worktree.id,
+            provider: crate::domain::agent::ProviderKind::Fake,
+            title: "Chat".into(),
+            status: SessionStatus::Idle,
+            model: None,
+            effort: None,
+            agent: None,
+            profile: None,
+            kind: SessionKind::Chat,
+            parent_session_id: None,
+            created_at: now.clone(),
+            updated_at: now,
+            last_opened_at: None,
+        };
+        store.create_session(&session).unwrap();
+        session.id
+    }
+
+    #[test]
+    fn a_tab_belongs_to_the_workspace_it_was_opened_in() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let (first, second) = (WorkspaceId::new(), WorkspaceId::new());
+        let chat = chat_in(&store, second);
+        store
+            .set_preference("selected_workspace_id", &first.0.to_string())
+            .unwrap();
+        let browser = Browser::with_history(
+            fake::FakeEngine::new(),
+            Arc::new(|_| {}),
+            Some(BrowserHistory::new(store.clone())),
+        );
+        let developers = browser
+            .open(Some("https://one.test"), Profile::User, false)
+            .unwrap();
+        assert_eq!(developers.workspace_id, Some(first));
+        // A chat's tab is its own workspace's, whichever workspace the window shows.
+        let agents = browser
+            .open_for_session(Some("https://two.test"), chat)
+            .unwrap();
+        assert_eq!(agents.workspace_id, Some(second));
+        let listed: Vec<_> = browser.tabs().iter().map(|tab| tab.workspace_id).collect();
+        assert_eq!(listed, vec![Some(first), Some(second)]);
+    }
+
+    #[test]
+    fn an_agent_reaches_only_the_tabs_of_its_own_workspace() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let (first, second) = (WorkspaceId::new(), WorkspaceId::new());
+        let (mine, other) = (chat_in(&store, first), chat_in(&store, second));
+        let browser = Browser::with_history(
+            fake::FakeEngine::new(),
+            Arc::new(|_| {}),
+            Some(BrowserHistory::new(store.clone())),
+        );
+        let theirs = browser
+            .open_for_session(Some("https://theirs.test"), other)
+            .unwrap();
+        // Nothing of its own yet: the other workspace's tab is not a default, nor can it be named.
+        assert!(
+            browser
+                .agent_tab(mine, None)
+                .unwrap_err()
+                .message
+                .contains("open one with browser_tabs")
+        );
+        let error = browser
+            .agent_tab(mine, Some(theirs.id))
+            .unwrap_err()
+            .message;
+        assert!(error.contains("another workspace"), "{error}");
+        let own = browser
+            .open_for_session(Some("https://mine.test"), mine)
+            .unwrap();
+        assert_eq!(browser.agent_tab(mine, None).unwrap(), own.id);
+        assert_eq!(browser.agent_tab(other, None).unwrap(), theirs.id);
+        // Even a tab the chat last worked in stops being its own when the tab is another's.
+        browser.remember_current(mine, theirs.id);
+        assert_eq!(browser.agent_tab(mine, None).unwrap(), own.id);
+    }
 
     #[test]
     fn visits_stay_in_the_tabs_workspace_after_switching_and_survive_restart() {

@@ -10,6 +10,8 @@ any moment. This page is the playbook; `browser-network.md` and `browser-debug.m
 1. `browser_tabs` with `action: "open"` and a `url`. It waits for the page. Tabs you open are yours
    and use a profile of their own: no cookies, no logins. Tabs of the developer's are invisible
    to you unless they shared one.
+   Tabs belong to a workspace: you see and use only the tabs of this chat's workspace, never the
+   ones of another.
 2. `browser_snapshot` reads the page as text, with a ref like `e12` for everything you can act on.
    This is how you look. It is exact, cheap and shows state (values, checked, disabled).
 3. `browser_act` with refs from that snapshot. Give `steps` when you know several in a row
