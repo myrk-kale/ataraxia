@@ -3110,9 +3110,11 @@ fn persistent_bots_reuse_their_conversation_and_stop_pauses_them() {
     assert!(!saved[0].draft.enabled);
     assert_eq!(saved[0].runs.len(), 2);
     assert_eq!(saved[0].runs[1].status, "stopped");
-    // A turn that was working is held when it ends, a moment after the stop.
-    wait_for("the queue to be held", || {
-        w.engine.queue(session).paused.then_some(())
+    // The stop ends the turn a moment later. Whether the queue shows as held depends on which of
+    // the launch and the stop came first (an empty queue is dropped when the turn ends), so what is
+    // asserted is what matters: it is not working, and it is not started again.
+    wait_for("the agent to stop", || {
+        (!w.engine.is_working(session)).then_some(())
     });
     w.engine.automations_tick();
     assert_eq!(w.engine.automations().unwrap()[0].runs.len(), 2);
@@ -3188,6 +3190,16 @@ fn scheduled_bots_with_a_held_queue_pause_with_a_reason() {
     draft.enabled = true;
     let job = w.engine.automation_save(None, draft.clone()).unwrap();
     let session = w.engine.automation_run(&job.id).unwrap();
+    // The launch runs on its own thread: the queue is held once the turn has begun, not while the
+    // agent is still being started (which would fail the launch instead).
+    wait_for("the run to have a turn", || {
+        w.engine.automations().ok()?[0]
+            .runs
+            .first()?
+            .turn
+            .clone()
+            .map(|_| ())
+    });
     finish_job_turn(&w, session);
     w.engine.queue_set_paused(session, true).unwrap();
     draft.next_run = super::schedule::unix_now() - 1;
@@ -3230,10 +3242,17 @@ fn stopping_an_automation_during_launch_never_starts_it_later() {
         .unwrap();
     let session = w.engine.automation_run(&job.id).unwrap();
     w.engine.automation_stop(&job.id).unwrap();
-    // The stop cancels the turn and holds the queue once it has ended: a moment, not an instant.
-    wait_for("the queue to be held", || {
-        (!w.engine.is_working(session) && w.engine.queue(session).paused).then_some(())
+    // The stop cancels the turn: a moment after, not an instant. Whether the queue shows as held
+    // depends on which of the launch and the stop came first (an empty queue is dropped when the turn
+    // ends), so what is asserted is what matters: the agent stops, and it is not started later.
+    wait_for("the agent to stop", || {
+        (!w.engine.is_working(session)).then_some(())
     });
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !w.engine.is_working(session),
+        "it was started after the stop"
+    );
     let saved = w.engine.automations().unwrap();
     assert_eq!(saved[0].runs[0].status, "stopped");
 }
