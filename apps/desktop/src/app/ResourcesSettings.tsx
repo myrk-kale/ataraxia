@@ -8,15 +8,20 @@ import {
   markSummary,
   mcpConfigFromForm,
   mcpFormFromConfig,
+  OPEN_RULE,
   resourcesDeleteMcp,
   resourcesDeleteSkill,
   resourcesList,
   resourcesReadMcp,
   resourcesReadSkill,
+  resourcesReadToolRule,
   resourcesSaveMcp,
   resourcesSaveSkill,
   resourcesSetState,
+  resourcesSetToolRule,
   resourcesSignInMcp,
+  ruleSummary,
+  sameRule,
   type McpForm,
   type ResourceContext,
   type ResourceItem,
@@ -24,11 +29,13 @@ import {
   type ResourceList,
   type ResourceMark,
   type ResourceScope,
+  type ToolRule,
 } from "../lib/resources";
 import type { RepositoryId, WorkspaceId } from "../lib/workspace";
 import { Button } from "../ui/Button";
 import { Chip } from "../ui/Chip";
 import { Dialog, Segmented, Toggle } from "../ui/Overlay";
+import { McpToolAccess } from "./McpToolAccess";
 
 const KINDS = [
   { id: "skill", label: "Skills" },
@@ -225,7 +232,10 @@ export function ResourcesSettings({
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-small text-cg-muted-strong">{markSummary(item)}</span>
+                <span className="text-small text-cg-muted-strong">
+                  {markSummary(item)}
+                  {ruleSummary(item.toolRule) ? ` · ${ruleSummary(item.toolRule)}` : ""}
+                </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {item.mcpAuth ? (
                     <McpSignIn
@@ -517,6 +527,9 @@ function McpDialog({
 }) {
   const [name, setName] = useState("");
   const [form, setForm] = useState<McpForm>(EMPTY_MCP_FORM);
+  const [rule, setRule] = useState<ToolRule>(OPEN_RULE);
+  // What the rule was when the window opened: a rule nobody touched is not saved as this scope's own.
+  const [startRule, setStartRule] = useState<ToolRule>(OPEN_RULE);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -526,6 +539,8 @@ function McpDialog({
     }
     setName(editing ?? "");
     setForm(EMPTY_MCP_FORM);
+    setRule(OPEN_RULE);
+    setStartRule(OPEN_RULE);
     setProblem(null);
     setBusy(false);
     if (!editing) {
@@ -535,6 +550,16 @@ function McpDialog({
     resourcesReadMcp(context, editing)
       .then((config) => live && setForm(mcpFormFromConfig(config)))
       .catch((err: unknown) => live && setProblem(errorText(err)));
+    // Starts from what this scope says, else from what it inherits, so a list is edited, not retyped.
+    resourcesReadToolRule(context, editing)
+      .then((rules) => {
+        const start = rules.own ?? rules.effective;
+        if (live) {
+          setRule(start);
+          setStartRule(start);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -548,6 +573,9 @@ function McpDialog({
     setProblem(null);
     try {
       await resourcesSaveMcp(context, name.trim(), mcpConfigFromForm(form), editing !== null);
+      if (editing !== null && !sameRule(rule, startRule)) {
+        await resourcesSetToolRule(context, name.trim(), rule);
+      }
       onSaved();
       onClose();
     } catch (err) {
@@ -650,6 +678,13 @@ function McpDialog({
               />
             </label>
           </>
+        )}
+        {editing ? (
+          <McpToolAccess context={context} rule={rule} server={editing} onChange={setRule} />
+        ) : (
+          <p className="text-small leading-5 text-cg-muted-strong">
+            Every tool of a server is allowed by default. Save the server, then edit it to choose which tools agents may use.
+          </p>
         )}
         {problem ? (
           <p className="text-small text-cg-red" role="alert">

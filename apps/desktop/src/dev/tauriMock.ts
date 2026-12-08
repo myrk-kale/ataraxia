@@ -605,7 +605,16 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "resources_delete_skill":
     case "resources_save_mcp":
     case "resources_delete_mcp":
+    case "resources_set_tool_rule":
       return null;
+    case "resources_read_tool_rule":
+      return { own: null, effective: { mode: "all", names: [] } };
+    case "resources_discover_mcp_tools":
+      return [
+        { name: "search_docs", description: "Find pages in the documentation." },
+        { name: "read_page", description: "Read one page." },
+        { name: "delete_page", description: "Remove a page for good." },
+      ];
     case "resources_read_skill":
       return { description: "How we review code here", body: "Be kind and specific." };
     case "resources_read_mcp":
