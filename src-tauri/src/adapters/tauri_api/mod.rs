@@ -835,16 +835,42 @@ pub fn agent_queue_send_now(
         .map_err(map_error)
 }
 
+/// What the handoff of a chat came to: written by its model, or made by the app.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffOutcome {
+    pub by_model: bool,
+}
+
+/// Has the chat's own model write the handoff of its conversation, keeps it for the next message
+/// of the chat, and puts a line in its history. `summary` is the note the app made, which stands
+/// in when the model cannot write one.
 #[tauri::command(async)]
-pub fn agent_save_handoff(
+pub fn agent_write_handoff(
     state: tauri::State<'_, AppState>,
     session_id: SessionId,
+    reason: String,
     summary: String,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<HandoffOutcome, String> {
+    let written = state
+        .engine
+        .write_handoff(session_id, &reason, &summary)
+        .map_err(map_error)?;
     state
         .agents
-        .save_handoff(&session_id, &summary)
-        .map_err(map_error)
+        .save_handoff(&session_id, &written.text, written.by_model)
+        .map_err(map_error)?;
+    state.agents.note(
+        &session_id,
+        if written.by_model {
+            "Handoff saved."
+        } else {
+            "Handoff saved, made from the conversation: the model could not write it."
+        },
+    );
+    Ok(HandoffOutcome {
+        by_model: written.by_model,
+    })
 }
 
 #[tauri::command(async)]
