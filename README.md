@@ -204,7 +204,7 @@ of a rule you saved and enabled, in the chat's own folder.
 
 Without writing a rule, the usage limit guard does the common one for you: when the 5-hour or weekly limit
 reaches a level you set (95% by default), Ataraxia stops every running chat, subagent and queue and writes
-a handoff for each from its conversation, with no model call. The agent gets it with your next message.
+a handoff for each. The chat's own model writes it (the chat shows the working dots until it is done, then a line in the history), and the app's own note from the conversation stands in if the model cannot. The agent gets it with your next message.
 
 ## Run chats on a schedule
 

@@ -385,6 +385,12 @@ fn scripted_answer(text: &str, read_only: bool) -> Option<String> {
             .to_string(),
         );
     }
+    if text.contains("ATARAXIA_TASK:handoff") {
+        return Some(
+            "# Handoff\n\nGoal: fix the parser.\nWhere it stopped: reading parser.rs.\nNext: run the parser tests."
+                .to_string(),
+        );
+    }
     if text.contains("ATARAXIA_TASK:title") {
         return Some("Title: \"Fix the login redirect.\"".to_string());
     }

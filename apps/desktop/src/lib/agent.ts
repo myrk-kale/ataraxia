@@ -544,8 +544,16 @@ export function agentCancel(sessionId: SessionId) {
   return invoke<void>("agent_cancel", { sessionId, turnId: null });
 }
 
-export function agentSaveHandoff(sessionId: SessionId, summary: string): Promise<void> {
-  return invoke("agent_save_handoff", { sessionId, summary });
+/** Who wrote a chat's handoff: its own model, or the app from the conversation. */
+export type HandoffOutcome = { byModel: boolean };
+
+/**
+ * Has the chat's own model write the handoff of its conversation (`summary` is the app's note, which
+ * stands in when the model cannot), keeps it for the chat's next message and puts a line in its
+ * history once it is done.
+ */
+export function agentWriteHandoff(sessionId: SessionId, reason: string, summary: string): Promise<HandoffOutcome> {
+  return invoke("agent_write_handoff", { sessionId, reason, summary });
 }
 
 export function agentResolvePermission(

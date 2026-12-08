@@ -5,7 +5,14 @@ import type { ChatSession } from "./workspace";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { buildHandoff, stopAllAndHandoff, wasWorking, type HandoffInput } from "./handoff";
+import {
+  buildHandoff,
+  stopAllAndHandoff,
+  isWritingHandoff,
+  wasWorking,
+  writeHandoffForSwitch,
+  type HandoffInput,
+} from "./handoff";
 
 function message(id: string, role: "user" | "assistant", text: string): ChatItem {
   return { kind: "message", id, role, text, turnId: "t" };
@@ -114,8 +121,14 @@ describe("stopAllAndHandoff", () => {
     expect(calls.indexOf("agent_queue_set_paused:busy")).toBeLessThan(calls.indexOf("agent_cancel:busy"));
     expect(calls).not.toContain("agent_cancel:idle");
     expect(invoke).toHaveBeenCalledWith("agent_queue_set_paused", { sessionId: "busy", paused: true });
-    expect(calls.indexOf("agent_save_handoff:busy")).toBeGreaterThan(calls.indexOf("agent_queue_set_paused:busy"));
-    expect(calls.indexOf("agent_save_handoff:busy")).toBeLessThan(calls.indexOf("agent_cancel:busy"));
+    // The chat's own model writes it once the work has stopped, with the app's note to fall back on.
+    expect(calls.indexOf("agent_write_handoff:busy")).toBeGreaterThan(calls.indexOf("agent_cancel:busy"));
+    expect(invoke).toHaveBeenCalledWith("agent_write_handoff", {
+      sessionId: "busy",
+      reason: "limit",
+      summary: expect.stringContaining("# Handoff: Busy chat"),
+    });
+    expect(calls).not.toContain("agent_write_handoff:idle");
     expect(calls.every((call) => !call.startsWith("agent_prompt:"))).toBe(true);
   });
 
@@ -125,7 +138,7 @@ describe("stopAllAndHandoff", () => {
     invoke.mockImplementation((command: string) => {
       if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
       if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
-      if (command === "agent_save_handoff") return saving;
+      if (command === "agent_write_handoff") return saving;
       return Promise.resolve();
     });
     const chats = [session("both", "Both limits")];
@@ -134,7 +147,7 @@ describe("stopAllAndHandoff", () => {
     release?.();
     const results = await Promise.all([five, weekly]);
     expect(results[0]).toEqual(results[1]);
-    expect(invoke.mock.calls.filter(([command]) => command === "agent_save_handoff")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([command]) => command === "agent_write_handoff")).toHaveLength(1);
     expect(invoke.mock.calls.filter(([command]) => command === "agent_cancel")).toHaveLength(1);
   });
 
@@ -145,14 +158,14 @@ describe("stopAllAndHandoff", () => {
       return Promise.resolve();
     });
     expect(await stopAllAndHandoff([session("held", "Held")], "weekly at 95%")).toEqual([]);
-    expect(invoke.mock.calls.some(([command]) => command === "agent_save_handoff" || command === "agent_cancel")).toBe(false);
+    expect(invoke.mock.calls.some(([command]) => command === "agent_write_handoff" || command === "agent_cancel")).toBe(false);
   });
 
-  it("still cancels when saving fails and reports the failure", async () => {
+  it("has already cancelled when the handoff cannot be written, and reports the failure", async () => {
     invoke.mockImplementation((command: string) => {
       if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
       if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
-      if (command === "agent_save_handoff") return Promise.reject(new Error("disk full"));
+      if (command === "agent_write_handoff") return Promise.reject(new Error("disk full"));
       return Promise.resolve();
     });
     await expect(stopAllAndHandoff([session("disk", "Disk")], "limit")).rejects.toThrow("disk full");
@@ -173,7 +186,35 @@ describe("stopAllAndHandoff", () => {
     expect(await stopAllAndHandoff(chats, "weekly")).toEqual([]);
     turn = "next";
     expect(await stopAllAndHandoff(chats, "another crossing")).toHaveLength(1);
-    expect(invoke.mock.calls.filter(([command]) => command === "agent_save_handoff")).toHaveLength(2);
+    expect(invoke.mock.calls.filter(([command]) => command === "agent_write_handoff")).toHaveLength(2);
+  });
+
+  it("shows the chat as working while its handoff is written, and not after", async () => {
+    let release: (() => void) | undefined;
+    const writing = new Promise<{ byModel: boolean }>((resolve) => { release = () => resolve({ byModel: true }); });
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      if (command === "agent_write_handoff") return writing;
+      return Promise.resolve();
+    });
+    expect(isWritingHandoff("loader")).toBe(false);
+    const stopping = stopAllAndHandoff([session("loader", "Loader")], "limit");
+    await vi.waitFor(() => expect(isWritingHandoff("loader")).toBe(true));
+    release?.();
+    await stopping;
+    expect(isWritingHandoff("loader")).toBe(false);
+  });
+
+  it("stops showing it even when the handoff fails", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") return Promise.resolve(snapshot("working"));
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      if (command === "agent_write_handoff") return Promise.reject(new Error("no"));
+      return Promise.resolve();
+    });
+    await expect(stopAllAndHandoff([session("failing", "Failing")], "limit")).rejects.toThrow("no");
+    expect(isWritingHandoff("failing")).toBe(false);
   });
 
   it("goes on when one chat cannot be read", async () => {
@@ -185,5 +226,42 @@ describe("stopAllAndHandoff", () => {
     });
     const stopped = await stopAllAndHandoff([session("gone", "Gone"), session("ok", "Ok")], "limit");
     expect(stopped.map((item) => item.sessionId)).toEqual(["ok"]);
+  });
+});
+
+describe("writeHandoffForSwitch", () => {
+  const chat = { id: "switching", title: "Switching" } as ChatSession;
+
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it("has the model that is being left write it, from the app's note", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") {
+        return Promise.resolve({ items: [message("1", "user", "Do it")], subagents: [], restoredCount: 0, status: "ready", pendingPermission: null });
+      }
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      return Promise.resolve({ byModel: true });
+    });
+    await writeHandoffForSwitch(chat, "the user switched this chat.");
+    expect(invoke).toHaveBeenCalledWith("agent_write_handoff", {
+      sessionId: "switching",
+      reason: "the user switched this chat.",
+      summary: expect.stringContaining("Stopped: the user switched this chat."),
+    });
+    expect(invoke.mock.calls.some(([command]) => command === "agent_cancel")).toBe(false);
+  });
+
+  it("has nothing to hand off when nothing was said", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "agent_get_snapshot") {
+        return Promise.resolve({ items: [], subagents: [], restoredCount: 0, status: "ready", pendingPermission: null });
+      }
+      if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
+      return Promise.resolve();
+    });
+    await writeHandoffForSwitch(chat, "switched");
+    expect(invoke.mock.calls.some(([command]) => command === "agent_write_handoff")).toBe(false);
   });
 });
