@@ -880,6 +880,8 @@ pub fn agent_cancel(
     turn_id: Option<TurnId>,
 ) -> std::result::Result<(), String> {
     state.engine.cancel_rate_wait(session_id);
+    // The agents it called on stop with it.
+    state.engine.cancel_subagents(session_id);
     state
         .agent_runtime()
         .cancel(&session_id, turn_id.as_ref())

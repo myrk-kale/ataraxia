@@ -593,6 +593,22 @@ pub trait Workbench: Send + Sync {
     fn finish(&self, session: SessionId, args: &Value) -> Result<Value>;
 }
 
+/// Agents of other harnesses that a chat's agent calls on, as the tools an agent calls.
+pub trait Subagents: Send + Sync {
+    /// Whether this chat may call on subagents: it is a chat, not itself a subagent or a helper.
+    fn available(&self, session: SessionId) -> bool;
+    /// The harnesses there are, and whether each can be started on this machine.
+    fn harnesses(&self, session: SessionId) -> Result<Value>;
+    /// Starts a subagent on a harness; waits for its answer up to `wait_seconds`.
+    fn run(&self, session: SessionId, args: &Value) -> Result<Value>;
+    /// How the chat's subagents stand (all of them, or the one `id`), waiting a while if asked.
+    fn check(&self, session: SessionId, args: &Value) -> Result<Value>;
+    /// Sends a subagent that has answered another message.
+    fn message(&self, session: SessionId, args: &Value) -> Result<Value>;
+    /// Stops a subagent that is working.
+    fn stop(&self, session: SessionId, args: &Value) -> Result<Value>;
+}
+
 /// The built-in browser, as the tools an agent calls.
 pub trait Browsing: Send + Sync {
     fn tools(&self) -> Vec<Value>;
@@ -739,6 +755,7 @@ pub struct ApiService {
     code_graph: Option<Arc<dyn CodeGraph>>,
     scheduler: Option<Arc<dyn Scheduling>>,
     workbench: Option<Arc<dyn Workbench>>,
+    subagents: Option<Arc<dyn Subagents>>,
     files: Option<Arc<dyn FileSharing>>,
     browser: Option<Arc<dyn Browsing>>,
     mcp_servers: Option<Arc<dyn McpServers>>,
@@ -760,6 +777,7 @@ impl ApiService {
             code_graph: None,
             scheduler: None,
             workbench: None,
+            subagents: None,
             files: None,
             browser: None,
             mcp_servers: None,
@@ -862,6 +880,11 @@ impl ApiService {
 
     pub fn with_workbench(mut self, workbench: Option<Arc<dyn Workbench>>) -> Self {
         self.workbench = workbench;
+        self
+    }
+
+    pub fn with_subagents(mut self, subagents: Option<Arc<dyn Subagents>>) -> Self {
+        self.subagents = subagents;
         self
     }
 
@@ -1715,6 +1738,7 @@ struct ServerInner {
     code_graph: std::sync::OnceLock<Arc<dyn CodeGraph>>,
     scheduler: std::sync::OnceLock<Arc<dyn Scheduling>>,
     workbench: std::sync::OnceLock<Arc<dyn Workbench>>,
+    subagents: std::sync::OnceLock<Arc<dyn Subagents>>,
     files: std::sync::OnceLock<Arc<dyn FileSharing>>,
     browser: std::sync::OnceLock<Arc<dyn Browsing>>,
     runtime: std::sync::OnceLock<Weak<dyn AgentRuntime>>,
@@ -1776,6 +1800,7 @@ impl ApiServer {
             code_graph: std::sync::OnceLock::new(),
             scheduler: std::sync::OnceLock::new(),
             workbench: std::sync::OnceLock::new(),
+            subagents: std::sync::OnceLock::new(),
             files: std::sync::OnceLock::new(),
             browser: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
@@ -1816,6 +1841,11 @@ impl ApiServer {
     /// Lets the agents of a workspace share a workbench.
     pub fn set_workbench(&self, workbench: Arc<dyn Workbench>) {
         let _ = self.inner.workbench.set(workbench);
+    }
+
+    /// Lets a chat's agent call on agents of other harnesses.
+    pub fn set_subagents(&self, subagents: Arc<dyn Subagents>) {
+        let _ = self.inner.subagents.set(subagents);
     }
 
     /// Lets agents drive the built-in browser.
@@ -2238,6 +2268,7 @@ fn respond(
         .with_anchor(inner.anchor.get().cloned())
         .with_scheduler(inner.scheduler.get().cloned())
         .with_workbench(inner.workbench.get().cloned())
+        .with_subagents(inner.subagents.get().cloned())
         .with_files(inner.files.get().cloned())
         .with_browser(inner.browser.get().cloned())
         .with_mcp_servers(inner.mcp_hub.get().cloned())
@@ -3581,6 +3612,242 @@ mod tests {
         assert_eq!(calls[1].2["topic"], "type:Money");
         // Every call is in the audit trail, the writes marked as such.
         assert_eq!(db.audit_count(), 8);
+    }
+
+    /// A set of subagents that records what the tools asked of it.
+    struct FakeSubagents {
+        calls: Mutex<Vec<(SessionId, String, Value)>>,
+        /// Whether a chat may call on subagents (a subagent itself may not).
+        allowed: Mutex<bool>,
+    }
+
+    impl Subagents for FakeSubagents {
+        fn available(&self, _session: SessionId) -> bool {
+            *self.allowed.lock()
+        }
+
+        fn harnesses(&self, session: SessionId) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "harnesses".into(), Value::Null));
+            Ok(json!({ "harnesses": [{ "harness": "codex", "available": true }] }))
+        }
+
+        fn run(&self, session: SessionId, args: &Value) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "run".into(), args.clone()));
+            if args["harness"] == "nope" {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "there is no harness \"nope\"",
+                ));
+            }
+            Ok(json!({ "id": "child-1", "status": "done", "answer": "found it" }))
+        }
+
+        fn check(&self, session: SessionId, args: &Value) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "check".into(), args.clone()));
+            Ok(json!({ "subagents": [] }))
+        }
+
+        fn message(&self, session: SessionId, args: &Value) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "message".into(), args.clone()));
+            Ok(json!({ "status": "done" }))
+        }
+
+        fn stop(&self, session: SessionId, args: &Value) -> Result<Value> {
+            self.calls
+                .lock()
+                .push((session, "stop".into(), args.clone()));
+            Ok(json!({ "status": "stopped" }))
+        }
+    }
+
+    fn fake_subagents(allowed: bool) -> Arc<FakeSubagents> {
+        Arc::new(FakeSubagents {
+            calls: Mutex::new(Vec::new()),
+            allowed: Mutex::new(allowed),
+        })
+    }
+
+    fn subagent_tool_names(server: &ApiServer, token: &str) -> Vec<String> {
+        rpc(server, token, 1, "tools/list", json!({})).body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_string())
+            .filter(|name| name.starts_with("subagent_"))
+            .collect()
+    }
+
+    #[test]
+    fn the_subagent_tools_are_offered_to_a_chat_and_a_read_only_one_may_only_look() {
+        let (db, a, ..) = seeded();
+        let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
+        let server = start(&db);
+        let fake = fake_subagents(true);
+        server.set_subagents(fake.clone());
+        let writer = server.issue_token(chat, true).token;
+        let reader = server.issue_token(chat, false).token;
+        assert_eq!(
+            subagent_tool_names(&server, &writer),
+            [
+                "subagent_harnesses",
+                "subagent_run",
+                "subagent_check",
+                "subagent_message",
+                "subagent_stop"
+            ]
+        );
+        assert_eq!(
+            subagent_tool_names(&server, &reader),
+            ["subagent_harnesses", "subagent_check"]
+        );
+
+        // A read-only token can look, and is refused what starts, asks or stops one.
+        let (listed, failed) = tool_call(&server, &reader, "subagent_harnesses", json!({}));
+        assert!(!failed);
+        assert_eq!(listed["harnesses"][0]["harness"], "codex");
+        assert!(
+            !tool_call(
+                &server,
+                &reader,
+                "subagent_check",
+                json!({ "id": "child-1" })
+            )
+            .1
+        );
+        for tool in ["subagent_run", "subagent_message", "subagent_stop"] {
+            let (reason, failed) = tool_call(
+                &server,
+                &reader,
+                tool,
+                json!({ "harness": "codex", "task": "x", "id": "child-1", "text": "y" }),
+            );
+            assert!(failed, "{tool} was allowed to a read-only token: {reason}");
+        }
+        assert_eq!(
+            fake.calls.lock().len(),
+            2,
+            "what was refused reached the subagents"
+        );
+
+        // A writer's calls reach them with its own chat as the caller.
+        let (run, failed) = tool_call(
+            &server,
+            &writer,
+            "subagent_run",
+            json!({ "harness": "codex", "task": "look", "mode": "edit" }),
+        );
+        assert!(!failed);
+        assert_eq!(run["answer"], "found it");
+        assert!(
+            !tool_call(
+                &server,
+                &writer,
+                "subagent_message",
+                json!({ "id": "child-1", "text": "more" })
+            )
+            .1
+        );
+        assert!(
+            !tool_call(
+                &server,
+                &writer,
+                "subagent_stop",
+                json!({ "id": "child-1" })
+            )
+            .1
+        );
+        let calls = fake.calls.lock();
+        assert!(calls.iter().all(|(session, ..)| *session == chat));
+        let run_call = calls.iter().find(|(_, name, _)| name == "run").unwrap();
+        assert_eq!(run_call.2["mode"], "edit");
+        // What it refuses comes back as a reason the agent can act on.
+        drop(calls);
+        let (reason, failed) = tool_call(
+            &server,
+            &writer,
+            "subagent_run",
+            json!({ "harness": "nope", "task": "x" }),
+        );
+        assert!(failed);
+        assert!(reason.as_str().unwrap().contains("no harness \"nope\""));
+        // Every call is in the audit trail.
+        assert!(db.audit_count() >= 8);
+    }
+
+    #[test]
+    fn a_subagent_is_offered_none_of_the_subagent_tools_and_cannot_call_them() {
+        let (db, a, ..) = seeded();
+        let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
+        let server = start(&db);
+        let fake = fake_subagents(false);
+        server.set_subagents(fake.clone());
+        let token = server.issue_token(chat, true).token;
+        assert!(subagent_tool_names(&server, &token).is_empty());
+        let (reason, failed) = tool_call(
+            &server,
+            &token,
+            "subagent_run",
+            json!({ "harness": "codex", "task": "x" }),
+        );
+        assert!(failed);
+        assert!(
+            reason.as_str().unwrap().contains("not available"),
+            "{reason}"
+        );
+        assert!(fake.calls.lock().is_empty());
+    }
+
+    #[test]
+    fn with_no_subagents_behind_the_server_none_of_the_tools_are_offered() {
+        let (db, a, ..) = seeded();
+        let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
+        let server = start(&db);
+        let token = server.issue_token(chat, true).token;
+        assert!(subagent_tool_names(&server, &token).is_empty());
+        let (reason, failed) = tool_call(&server, &token, "subagent_check", json!({}));
+        assert!(failed);
+        assert!(reason.as_str().unwrap().contains("not available"));
+    }
+
+    #[test]
+    fn the_agent_is_told_how_to_call_on_subagents_only_when_it_can_start_them() {
+        let (db, a, ..) = seeded();
+        let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
+        let server = start(&db);
+        let fake = fake_subagents(true);
+        server.set_subagents(fake.clone());
+        let told = |token: &str| -> String {
+            rpc(
+                &server,
+                token,
+                1,
+                "initialize",
+                json!({ "protocolVersion": "2025-06-18" }),
+            )
+            .body["result"]["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let writer = told(&server.issue_token(chat, true).token);
+        assert!(
+            writer.contains("subagent_run") && writer.contains("wait_seconds"),
+            "{writer}"
+        );
+        assert!(writer.contains("cannot talk to the developer or start subagents of its own"));
+        assert!(writer.contains("at most 4"));
+        // A read-only chat cannot start one, so it is not told how.
+        assert!(!told(&server.issue_token(chat, false).token).contains("subagent_run"));
+        *fake.allowed.lock() = false;
+        assert!(!told(&server.issue_token(chat, true).token).contains("subagent_run"));
     }
 
     #[test]

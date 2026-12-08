@@ -1,4 +1,4 @@
-import { BookOpen, Bell, Check, CircleAlert, Clock, Eye, User, FileSpreadsheet, FileText, GitFork, GripVertical, LoaderCircle, Pause, Play, Presentation, ShieldAlert, X, Maximize2, Zap } from "lucide-react";
+import { BookOpen, Bell, Bot, Check, CircleAlert, Clock, Eye, User, FileSpreadsheet, FileText, GitFork, GripVertical, LoaderCircle, Pause, Play, Presentation, ShieldAlert, X, Maximize2, Zap } from "lucide-react";
 import { interpolate, useCurrentFrame } from "remotion";
 import { mantlePath } from "../../pet/Manta";
 import { Appear, Pointer, Pop, Scene, Typed, Window, progress } from "./kit";
@@ -571,6 +571,48 @@ export function McpToolsScene() {
               <p className="text-[13px] font-semibold text-cg-muted-strong">Agent · call_tool delete_page</p>
               <p className="mt-1.5 text-[15px] text-cg-red">
                 <Typed perSecond={40} start={104} text="“delete_page” of “docs” is turned off by the developer." />
+              </p>
+            </div>
+          </Pop>
+        ) : null}
+      </div>
+    </Scene>
+  );
+}
+
+/** An agent calls on a subagent of another harness: it starts, works in the background, and answers. */
+export function SubagentsScene() {
+  const frame = useCurrentFrame();
+  const done = frame >= 110;
+  return (
+    <Scene label="An agent of one harness starts a subagent of another, which works in the background and then hands its answer back">
+      <div className="flex w-[500px] flex-col gap-4">
+        <Window title="Claude Code · chat">
+          <div className="flex min-h-[120px] flex-col gap-3 p-4">
+            <Appear at={6} className="max-w-[360px] text-[14px] text-cg-ink">
+              I will ask Codex for a second opinion while I keep going.
+            </Appear>
+            <Appear at={24} className="flex items-center gap-3 rounded-[10px] border border-cg-line px-3 py-2.5">
+              <Bot aria-hidden="true" className="text-cg-accent" size={16} />
+              <span className="flex-1 text-[14px] text-cg-ink">Codex · second opinion</span>
+              {done ? (
+                <span className="flex items-center gap-1.5 text-[13px] text-cg-green">
+                  <Check aria-hidden="true" size={14} /> finished
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 text-[13px] text-cg-muted-strong">
+                  <Spin size={14} /> working
+                </span>
+              )}
+            </Appear>
+          </div>
+        </Window>
+        {frame >= 40 ? (
+          <Pop at={40}>
+            <div className="rounded-[14px] border border-cg-line-strong bg-cg-panel p-4 shadow-cg-float">
+              <p className="text-[13px] font-semibold text-cg-muted-strong">Codex · read-only · same checkout</p>
+              <p className="mt-1.5 text-[15px] text-cg-ink">
+                <Typed perSecond={34} start={56} text="The retry loop never backs off; two callers share the counter." />
               </p>
             </div>
           </Pop>

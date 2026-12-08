@@ -143,6 +143,28 @@ ask you to sign in again in Ataraxia instead of looking in its own settings. Sig
 MCP servers that publish OAuth metadata, support S256 PKCE, and allow dynamic client registration.
 A server with an `Authorization` header of your own is sent that header as it is.
 
+## Subagents of other harnesses
+
+The agent of a chat can call on an agent of another harness (or of its own kind) through the `ataraxia` MCP server:
+
+- `subagent_harnesses`: the harnesses there are, and whether each can be started on this machine.
+- `subagent_run(harness, task, name?, model?, mode?, wait_seconds?)`: starts a subagent with a task. It has not seen the
+  chat, so the task has to say everything. It works in the chat's checkout, **read-only** unless `mode` is `edit`, and
+  then it asks the developer for permissions as any agent does (the request is on the subagent's conversation, among the
+  chat's subagents). The call waits for the answer up to `wait_seconds` (default 120, at most 900). With `0`, or when
+  the time runs out, the subagent goes on in the background and, when it ends, its answer is queued for the chat as a
+  `[Subagent update]` message (shown as a line, with the answer to open), which wakes the agent if it is idle. An answer
+  the agent has already been given in a call is not sent again.
+- `subagent_check(id?, wait_seconds?)`: how each of the chat's subagents stands, or one, waiting for it if asked.
+- `subagent_message(id, text, wait_seconds?)`: a follow-up to one that has answered, in the same conversation.
+- `subagent_stop(id)`.
+
+A subagent is a hidden conversation on its harness, listed among the chat's subagents (the developer can read it and
+write to it) and with a BTW task, which is where permission requests are answered. It cannot start subagents of its own
+(one level), a chat has at most four working at once, one still working after 45 minutes is stopped, and stopping the
+chat (or reaching a usage limit) stops them. A read-only token can only look (`subagent_harnesses`, `subagent_check`).
+Subagents are not kept across a restart of the app: an id from before it is gone.
+
 ## Instructions
 
 User-wide guidance goes in `$XDG_CONFIG_HOME/ataraxia/AGENTS.md`. Repository-wide guidance uses
