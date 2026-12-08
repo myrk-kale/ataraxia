@@ -20,6 +20,13 @@ are the section of this file for its version.
   starts it again.
 - `npx`, `npm` and `pnpx` servers start with `npm_config_prefer_offline=true` unless their config
   sets it, so a package already in the cache starts without waiting on the registry.
+- The files the app writes for its agents (the guide, the records of a conversation, the
+  `git parhel` link) are kept in the system's temporary folder, not in `~/Library/Application
+  Support`. An agent searching wide on a Mac walked through `~/Library` and made macOS ask the
+  developer for access to other apps' data. They are written again when the system cleans them.
+- The first message of a chat tells the agent to stay inside the workspace's folders and not to read,
+  list or search outside them (home, Documents, Desktop, Downloads, other projects), unless the
+  developer gives it a path or asks.
 - The handoff written when a usage limit is reached, a rule fires or a chat changes harness is now
   written by the chat's own model. The chat shows the working dots until it is done, and then a line
   in the history says it is saved; before, the chat stopped with nothing to show for it. The next
