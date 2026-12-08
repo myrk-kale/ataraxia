@@ -178,6 +178,41 @@ impl BackendSession for FakeSession {
     }
 
     fn prompt(&self, turn_id: TurnId, text: &str) -> Result<()> {
+        // A subagent task (tests): the answer says which mode it was started in and what it was told.
+        if let Some((kind, body)) = subagent_task(text) {
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.state.lock().cancel = Some(Arc::clone(&cancel));
+            let emit = Arc::clone(&self.emit);
+            let delay = self.step_delay;
+            let mode = if self.read_only { "read-only" } else { "edit" };
+            thread::spawn(move || {
+                match kind.as_str() {
+                    "slow" => thread::sleep(delay + Duration::from_millis(700)),
+                    "hang" => {
+                        while !cancel.load(Ordering::SeqCst) {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        emit(BackendEvent::TurnDone { turn_id, ok: false });
+                        return;
+                    }
+                    _ => thread::sleep(delay),
+                }
+                if kind == "fail" {
+                    emit(BackendEvent::Delta {
+                        turn_id,
+                        text: format!("[{mode}] partial: {body}"),
+                    });
+                    emit(BackendEvent::TurnDone { turn_id, ok: false });
+                    return;
+                }
+                emit(BackendEvent::Delta {
+                    turn_id,
+                    text: format!("[{mode}] {body}"),
+                });
+                emit(BackendEvent::TurnDone { turn_id, ok: true });
+            });
+            return Ok(());
+        }
         // Tasks the app gives to hidden sessions get a scripted answer in one go, so the
         // whole pipeline can be exercised without a real agent.
         if let Some(answer) = scripted_answer(text, self.read_only) {
@@ -358,6 +393,19 @@ impl TurnRun {
             questions: Vec::new(),
         });
     }
+}
+
+/// A task for a subagent in a test: `ATARAXIA_TASK:subagent[-slow|-fail|-hang] <what it is told>`.
+/// Returns its kind (`ok`, `slow`, `fail` or `hang`) and the rest of that line.
+fn subagent_task(text: &str) -> Option<(String, String)> {
+    const MARKER: &str = "ATARAXIA_TASK:subagent";
+    let line = text.lines().find(|line| line.contains(MARKER))?;
+    let rest = &line[line.find(MARKER)? + MARKER.len()..];
+    let (kind, body) = match rest.strip_prefix('-') {
+        Some(tail) => tail.split_once(' ').unwrap_or((tail, "")),
+        None => ("ok", rest.trim_start()),
+    };
+    Some((kind.to_string(), body.trim().to_string()))
 }
 
 /// Canned answers for the app's own prompts (`None` for an ordinary chat message).

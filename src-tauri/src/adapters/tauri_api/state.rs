@@ -173,6 +173,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         api.set_code_graph(Arc::clone(&engine) as Arc<dyn crate::api::CodeGraph>);
         api.set_scheduler(Arc::clone(&engine) as Arc<dyn crate::api::Scheduling>);
         api.set_workbench(Arc::clone(&engine) as Arc<dyn crate::api::Workbench>);
+        api.set_subagents(Arc::new(Arc::clone(&engine)) as Arc<dyn crate::api::Subagents>);
         // Without its own server the files simply cannot be offered: the rest of the app works.
         match crate::files::FileServer::start() {
             Ok(files) => api.set_files(files as Arc<dyn crate::api::FileSharing>),

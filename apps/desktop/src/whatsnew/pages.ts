@@ -9,6 +9,18 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "subagents",
+    eyebrow: "New in 0.40",
+    title: "Agents that call on other harnesses",
+    problem: "One harness cannot ask another for a second opinion, or hand it a piece of the work, without you copying between chats.",
+    points: [
+      "An agent starts a subagent of Claude Code, Codex, OpenCode, Grok Build or Antigravity with a task, in the same checkout",
+      "Read-only by default; when it may edit it asks you for permissions as usual",
+      "Its answer comes back in the call, or wakes the agent when it ends; you read it among the chat's subagents",
+    ],
+    visual: { scene: "subagents" },
+  },
+  {
     id: "mcp-tools",
     eyebrow: "New in 0.39",
     title: "Choose which tools agents may use",
