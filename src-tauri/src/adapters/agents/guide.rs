@@ -52,6 +52,23 @@ pub fn install(dir: &Path) -> Result<PathBuf> {
     Ok(dir.join("README.md"))
 }
 
+/// Writes the guide and the `git parhel` link again when the system cleaned the temporary folder
+/// they live in while the app was open. Nothing to do when they are there.
+pub fn restore(index: &Path) {
+    let Some(dir) = index.parent() else {
+        return;
+    };
+    if !index.exists() {
+        let _ = install(dir);
+    }
+    if let Some(scratch) = dir.parent() {
+        let bin = scratch.join("bin");
+        if !bin.exists() {
+            let _ = crate::adapters::worktrees::install(&bin);
+        }
+    }
+}
+
 /// Said to the agent ahead of the first message of a chat, once per agent process. `memory` adds
 /// what the shared memory is for; `parhel` is the program that answers as `git parhel`, when the
 /// app has one, and adds that worktrees are made with it.
@@ -85,6 +102,7 @@ fn base_preamble(index: &Path) -> String {
          - Never generate or record any of these on your own.\n\
          - When you finish reviewing code, or writing or changing code, end your reply with one short question, in the developer's language, asking whether they want you to generate decisions, a flow diagram, review comments or priorities. Do not ask after an exchange that neither reviewed nor changed code.\n\
          - Write a TLDR last. After reviewing or changing code, the last thing in your reply, right before that question, is a TLDR of two to four short lines in the developer's language: what changed, why, and what to check first to validate it. Skip it after an exchange that neither reviewed nor changed code.\n\
+         - Stay inside this workspace's folders. Do not read, list or search outside them (home, Documents, Desktop, Downloads, other projects): macOS asks the developer for permission each time. Exceptions: files Ataraxia names by path, temporary folders, paths the developer gives you.\n\
          - Only once the developer says yes, or asks for any of them, read {} (it says what each is and how to call the API), then do what they chose. Do not read it before.\n\
          - A diagram asked for with no kind is a Mermaid diagram (a mermaid code block in your reply). Make a Flow diagram (saved in Ataraxia's Flow tab) only when the developer says Flow, and do not ask which.\n\
          - For Mermaid flowcharts, use the animated renderer's compatible subset: `flowchart TD` or `flowchart LR`, simple node IDs and quoted plain-text labels, and `-->` links with optional `|label|`. Avoid HTML, backticks, escaped newlines, styling, subgraphs and special link syntax; keep labels short and diagrams under 60 nodes and 100 edges. Do not replace an explicitly requested non-flowchart diagram type. Rendering also depends on device support.\n\
@@ -176,6 +194,9 @@ mod tests {
         let prompt = preamble(&index, true, None);
         assert!(prompt.contains(&index.display().to_string()));
         assert!(prompt.contains("Never generate"));
+        // Agents are kept inside the workspace unless the developer sends them out of it.
+        assert!(prompt.contains("Stay inside this workspace's folders"));
+        assert!(prompt.contains("paths the developer gives you"));
         assert!(prompt.contains("one short question"));
         assert!(prompt.contains("ATARAXIA_API_URL"));
         // Every agent is told, in the prompt itself, when and how to hold the developer's queue.
@@ -197,6 +218,17 @@ mod tests {
             assert!(readme.contains(name), "{name} is not listed in the index");
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_guide_the_system_cleaned_away_is_written_again() {
+        let scratch = std::env::temp_dir().join(format!("ataraxia-guide-{}", uuid::Uuid::new_v4()));
+        let index = install(&scratch.join("guide")).expect("install");
+        std::fs::remove_dir_all(scratch.join("guide")).unwrap();
+        assert!(!index.exists());
+        restore(&index);
+        assert!(index.exists());
+        let _ = std::fs::remove_dir_all(scratch);
     }
 
     #[test]
@@ -333,7 +365,7 @@ mod tests {
             Some(Path::new("/data/bin/git-parhel")),
         );
         assert!(
-            text.split_whitespace().count() < 800,
+            text.split_whitespace().count() < 850,
             "{} words",
             text.split_whitespace().count()
         );
