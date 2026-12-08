@@ -466,3 +466,116 @@ export function McpScene() {
     </Scene>
   );
 }
+
+/** The three dots, bouncing with the frame, so that they move in a still render too. */
+function Dots({ at }: { at: number }) {
+  const frame = useCurrentFrame();
+  return (
+    <span aria-hidden="true" className="flex items-center gap-1.5">
+      {[0, 1, 2].map((index) => (
+        <span
+          key={index}
+          className="h-2 w-2 rounded-full bg-cg-muted-strong"
+          style={{ opacity: 0.35 + 0.65 * Math.max(0, Math.sin((frame - at) / 4 - index * 0.9)), translate: `0 ${-3 * Math.max(0, Math.sin((frame - at) / 4 - index * 0.9))}px` }}
+        />
+      ))}
+    </span>
+  );
+}
+
+/** A usage limit stops the chat; the chat's own model writes the handoff, then the history says so. */
+export function HandoffScene() {
+  const frame = useCurrentFrame();
+  const writing = frame >= 40 && frame < 110;
+  const saved = frame >= 110;
+  return (
+    <Scene label="A usage limit stops the chat, three dots show the model writing the handoff, and a line in the history says it is saved">
+      <div className="flex w-[500px] flex-col gap-4">
+        <Window title="Chat · usage limit at 90%">
+          <div className="flex min-h-[250px] flex-col gap-4 p-4">
+            <Appear at={6} className="self-end rounded-[14px] bg-cg-panel-strong px-4 py-2.5 text-[15px] text-cg-ink">
+              Keep going
+            </Appear>
+            <Appear at={18} className="max-w-[360px] text-[14px] text-cg-muted-strong">
+              Running the tests for the parser…
+            </Appear>
+            <Appear at={30} className="flex items-center gap-2 text-[13px] font-semibold text-cg-red">
+              <CircleAlert aria-hidden="true" size={14} /> Stopped: the 5-hour limit is at 90%
+            </Appear>
+            {writing ? <Dots at={40} /> : null}
+            {saved ? (
+              <Appear at={110} className="flex items-center gap-3 text-[13px] text-cg-muted">
+                <span className="h-px flex-1 bg-cg-line" />
+                <span>Handoff saved.</span>
+                <span className="h-px flex-1 bg-cg-line" />
+              </Appear>
+            ) : null}
+          </div>
+        </Window>
+        {frame >= 132 ? (
+          <Pop at={132}>
+            <div className="rounded-[14px] border border-cg-line-strong bg-cg-panel p-4 shadow-cg-float">
+              <p className="text-[13px] font-semibold text-cg-muted-strong">Next message, after switching agent</p>
+              <p className="mt-1.5 text-[14px] text-cg-ink">
+                <Typed perSecond={40} start={140} text="Goal: fix the parser. Stopped while running its tests. Next: run them again." />
+              </p>
+            </div>
+          </Pop>
+        ) : null}
+      </div>
+    </Scene>
+  );
+}
+
+/** Choosing which tools of an MCP server agents may use: ticks appear, and a call to a tool that is off is refused. */
+export function McpToolsScene() {
+  const frame = useCurrentFrame();
+  const tools = [
+    { name: "search_docs", on: true },
+    { name: "read_page", on: true },
+    { name: "delete_page", on: false },
+  ];
+  return (
+    <Scene label="An MCP server's tools with a tick for each one agents may use, and a call to a tool that is off refused">
+      <div className="flex w-[500px] flex-col gap-4">
+        <Window title="docs · Tools agents may use">
+          <div className="flex flex-col gap-3 p-4">
+            <Appear at={4} className="flex gap-1.5 text-[13px]">
+              {["All tools", "Only these", "All except"].map((label) => (
+                <span
+                  key={label}
+                  className={`rounded-[8px] border px-2.5 py-1 ${label === "Only these" ? "border-cg-line-strong bg-cg-tint font-semibold text-cg-ink" : "border-cg-line text-cg-muted-strong"}`}
+                >
+                  {label}
+                </span>
+              ))}
+            </Appear>
+            {tools.map((tool, index) => (
+              <Appear key={tool.name} at={22 + index * 14} className="flex items-center gap-3">
+                <span
+                  className={`grid h-5 w-5 place-items-center rounded-[5px] border ${tool.on && progress(frame, 40 + index * 14, 8) > 0.5 ? "border-cg-accent bg-cg-accent text-white" : "border-cg-line-strong"}`}
+                >
+                  {tool.on && progress(frame, 40 + index * 14, 8) > 0.5 ? <Check aria-hidden="true" size={13} /> : null}
+                </span>
+                <span className="font-mono text-[15px] text-cg-ink">{tool.name}</span>
+              </Appear>
+            ))}
+            <Appear at={76}>
+              <p className="text-[13px] text-cg-muted-strong">2 of 3 allowed · every tool is allowed until you choose a list</p>
+            </Appear>
+          </div>
+        </Window>
+        {frame >= 96 ? (
+          <Pop at={96}>
+            <div className="rounded-[14px] border border-cg-line-strong bg-cg-panel p-4 shadow-cg-float">
+              <p className="text-[13px] font-semibold text-cg-muted-strong">Agent · call_tool delete_page</p>
+              <p className="mt-1.5 text-[15px] text-cg-red">
+                <Typed perSecond={40} start={104} text="“delete_page” of “docs” is turned off by the developer." />
+              </p>
+            </div>
+          </Pop>
+        ) : null}
+      </div>
+    </Scene>
+  );
+}
