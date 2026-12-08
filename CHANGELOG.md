@@ -6,16 +6,42 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-08
+
+### Added
+
+- Choose which tools of an MCP server agents may use. In Settings > Skills & MCP > MCP servers >
+  Edit, a server has "Tools agents may use": all tools (the default), only the ones you tick, or all
+  but the ones you tick. The tools the server offers are listed to tick, from what was saved the last
+  time it ran or, with Reload, by starting it for the occasion; there is a search, select all and
+  clear, a field for a name the server cannot list, and a way to remove a name it no longer offers.
+  The server's row says "Only 3 tools allowed" or "2 tools blocked". The rule is kept per scope
+  (global, workspace, project; the narrowest that has one applies, and a narrower "all" lifts a broader
+  restriction). A tool that is off is not in `list_tools`, `call_tool` refuses it with a reason without
+  starting the server, and it is left out of what the agent is told at the start. A change reaches a
+  chat that is running without restarting its server.
+
 ### Changed
 
+- The handoff written when a usage limit is reached, a rule fires or a chat changes harness is now
+  written by the chat's own model. The chat shows the working dots until it is done, and then a line
+  in the history says it is saved; before, the chat stopped with nothing to show for it. The next
+  message carries that handoff and says where the whole conversation is. When the model cannot write
+  it (out of limit, no answer in 90 seconds) the note the app makes from the conversation stands in,
+  and the next message tells the new agent how to read the conversation a piece at a time: the user's
+  messages first, through an index with their lines, size and first words, the agent's only when
+  needed, and the latest message of each in full.
 - Listing the MCP servers is instant and starts nothing: `list_tools` answers from what is known
   (the servers, how each stands, the tools seen before). Before, it started every server it did not
   know and waited for all of them, so one slow `npx` (72 seconds, in one case, retrying the registry
   with the network down) held the whole list. Asking for one server never seen starts it in the
   background and answers `starting` if it is not up in a few seconds; a saved list is answered
-  without a start. `call_tool` waits a short while for a server that is starting and then answers
-  `server_starting`, having run nothing, so the agent can use another server meanwhile. One start
-  runs per server, however many ask.
+  without a start. `call_tool`, `read_resource` and `get_prompt` wait a short while for a server that
+  is starting and then answer `server_starting`, having run nothing, so the agent can use another
+  server meanwhile; `list_resources` and `list_prompts` report it as `starting` in its entry while
+  the others answer. One start runs per server, however many ask.
+- The composer's pickers (`/` and `@mcp:`) list what running MCP servers offer and start nothing.
+  Before, opening one started every server of the chat and waited for them.
 - Settings > MCP processes shows a server that is starting. Stop ends a running one, and the next use
   starts it again.
 - `npx`, `npm` and `pnpx` servers start with `npm_config_prefer_offline=true` unless their config
@@ -27,14 +53,21 @@ are the section of this file for its version.
 - The first message of a chat tells the agent to stay inside the workspace's folders and not to read,
   list or search outside them (home, Documents, Desktop, Downloads, other projects), unless the
   developer gives it a path or asks.
-- The handoff written when a usage limit is reached, a rule fires or a chat changes harness is now
-  written by the chat's own model. The chat shows the working dots until it is done, and then a line
-  in the history says it is saved; before, the chat stopped with nothing to show for it. The next
-  message carries that handoff and says where the whole conversation is.
-- When the model cannot write it (out of limit, no answer in 90 seconds) the note the app makes from
-  the conversation stands in, and the next message tells the new agent how to read the conversation
-  a piece at a time: the user's messages first, through an index with their lines, size and first
-  words, the agent's only when needed, and the latest message of each in full.
+- The browser belongs to the workspace. A tab carries the workspace it was opened in; a workspace
+  lists only its own tabs, brings its own tab to the front when another workspace's was in front, and
+  remembers the one it had. The agent's thumbnail and the "an agent is using the browser" notice
+  show only for agents' tabs of the workspace in view, and an agent reaches only the tabs of its own
+  workspace.
+
+### Fixed
+
+- MCP calls at once are safe. A failed connection no longer closes a healthy one another call had just
+  opened (several calls failing together on a session the server forgot, or on a process that died).
+  Reading a chat's servers again no longer leaves a server running with nobody to stop it. One server's
+  sign-in refresh no longer holds up every other server of every chat. Chats of different workspaces
+  never share a process, a connection or a call.
+- A document keeps its card in the message once it is sent: an icon for what it is, its name and its
+  extension, the same card it had while it waited to be sent. Before it became a small plain name.
 
 ## [0.38.0] - 2026-12-07
 

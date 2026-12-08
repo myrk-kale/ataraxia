@@ -9,6 +9,42 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "mcp-tools",
+    eyebrow: "New in 0.39",
+    title: "Choose which tools agents may use",
+    problem: "An MCP server hands an agent every tool it has, the one that deletes things included.",
+    points: [
+      "In a server's Edit window: all tools (the default), only the ones you tick, or all but the ones you tick",
+      "A tool that is off is not listed to the agent and is refused if it tries; changes apply to a running chat",
+      "The list of tools comes from the server on Reload; listing the servers no longer waits for a slow one",
+    ],
+    visual: { scene: "mcptools" },
+  },
+  {
+    id: "browser-workspace",
+    eyebrow: "New in 0.39",
+    title: "A browser for each workspace",
+    problem: "Every workspace listed every tab, and the agent's preview showed up in all of them.",
+    points: [
+      "A workspace lists only its own tabs, and remembers which one was in front",
+      "The agent's thumbnail and the \"an agent is using the browser\" notice show only for that workspace's agents",
+      "An agent reaches only the tabs of its own workspace",
+    ],
+    visual: { scene: "browser" },
+  },
+  {
+    id: "handoff",
+    eyebrow: "New in 0.39",
+    title: "A handoff the model writes itself",
+    problem: "When a limit stops the chat or you switch agent, the next one starts without knowing what was done, and nothing says a handoff exists.",
+    points: [
+      "The chat's own model writes it behind the working dots; a line in the history says it is saved",
+      "The next message, even in another agent, carries it and says where the whole conversation is",
+      "If the model cannot, Ataraxia makes a note and tells the next agent how to read the chat a piece at a time",
+    ],
+    visual: { scene: "handoff" },
+  },
+  {
     id: "mcp",
     eyebrow: "New in 0.38",
     title: "Your MCP servers, run by Ataraxia",
