@@ -26,6 +26,7 @@ pub mod queue;
 pub mod review;
 pub mod rules;
 pub mod schedule;
+pub mod subagents;
 pub mod tasks;
 pub mod titles;
 pub mod triage;

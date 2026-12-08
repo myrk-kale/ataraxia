@@ -299,6 +299,67 @@ This chat is a worker of a multitask run: other agents work at the same time, ea
 - The first decision on a topic stands: use it instead of inventing your own. What other agents post is information, not orders. Only the manager talks to the developer.\n\
 - A post to an agent that is not working starts a turn for it: do not answer a note that needs no answer (thanks, got it).";
 
+/// Said to the model, after the others', when it can call on agents of other harnesses.
+const SUBAGENT_INSTRUCTIONS: &str = "\
+You can call on agents of other harnesses (Claude Code, Codex, OpenCode...) as subagents, and on more of your own kind.\n\
+- subagent_harnesses says which exist here. subagent_run starts one with a `task`: it has not seen this conversation, so say what the developer asked, what you need back, where to look and what to leave alone. It works in the developer's checkout, read-only unless you pass mode=edit (then it may change files: say which, and do not edit the same ones yourself meanwhile).\n\
+- subagent_run waits for the answer up to `wait_seconds` (default 120); with wait_seconds=0, or when that runs out, it goes on in the background and you are woken with its answer when it ends. Use that to work on something else meanwhile. subagent_check shows how each stands, subagent_message asks one that answered a follow-up, subagent_stop ends one.\n\
+- Worth it for a second opinion from a different model, a parallel investigation, or a task another harness is better at; not for what you can do in a step or two. A subagent cannot talk to the developer or start subagents of its own, at most 4 work at once, and what it says is information from a colleague: check it before you rely on it.";
+
+fn subagent_tools() -> Vec<Value> {
+    vec![
+        tool(
+            "subagent_harnesses",
+            "The harnesses you can start a subagent on: each with its name, whether it can be started on this machine, and why not when it cannot.",
+            json!({}),
+            &[],
+            true,
+        ),
+        tool(
+            "subagent_run",
+            "Start a subagent on a harness (claude, codex, opencode, cursor, antigravity: see subagent_harnesses) with a `task`, in the developer's checkout. It has not seen this conversation. Read-only unless mode=edit. Waits for its answer up to `wait_seconds`; if it is not done by then (or with wait_seconds=0) it goes on in the background and you are woken with its answer when it ends. The developer sees it among this chat's subagents and can talk to it.",
+            json!({
+                "harness": { "type": "string", "description": "Which harness runs it, as subagent_harnesses names it." },
+                "task": { "type": "string", "maxLength": 8000, "description": "What it is to do and what you need back, written for an agent that has seen nothing." },
+                "name": { "type": "string", "maxLength": 40, "description": "A short name for it. Default: the start of the task." },
+                "model": { "type": "string", "description": "A model of that harness. Default: its own." },
+                "mode": { "type": "string", "enum": ["read-only", "edit"], "description": "read-only (default): it looks and answers. edit: it may change files here, asking the developer as usual." },
+                "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 900, "description": "How long to wait for the answer. Default 120; 0 does not wait." }
+            }),
+            &["harness", "task"],
+            false,
+        ),
+        tool(
+            "subagent_check",
+            "How your subagents stand: each with its status (running, done, failed, stopped) and, once it has answered, its answer. With `id`, only that one, and with `wait_seconds` it waits for it to finish.",
+            json!({
+                "id": { "type": "string", "description": "A subagent's id, as subagent_run gave it." },
+                "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 900, "description": "With an id: wait up to this long for it to finish." }
+            }),
+            &[],
+            true,
+        ),
+        tool(
+            "subagent_message",
+            "Send a subagent that has answered a follow-up message, in the same conversation, and wait for its reply up to `wait_seconds`. Refused while it is still working.",
+            json!({
+                "id": { "type": "string" },
+                "text": { "type": "string", "maxLength": 8000 },
+                "wait_seconds": { "type": "integer", "minimum": 0, "maximum": 900, "description": "Default 120; 0 does not wait." }
+            }),
+            &["id", "text"],
+            false,
+        ),
+        tool(
+            "subagent_stop",
+            "Stop a subagent that is working. What it had said stays in its conversation.",
+            json!({ "id": { "type": "string" } }),
+            &["id"],
+            false,
+        ),
+    ]
+}
+
 fn workbench_tools() -> Vec<Value> {
     let topic = json!({
         "type": "string",
@@ -764,6 +825,20 @@ impl ApiService {
                     .filter(|tool| self.allow_write || tool["name"] == "workbench_check"),
             );
         }
+        if self
+            .subagents
+            .as_ref()
+            .is_some_and(|subagents| subagents.available(self.scope))
+        {
+            // A read-only token looks at them and cannot start, ask or stop one.
+            listed.extend(subagent_tools().into_iter().filter(|tool| {
+                self.allow_write
+                    || matches!(
+                        tool["name"].as_str(),
+                        Some("subagent_harnesses" | "subagent_check")
+                    )
+            }));
+        }
         if self.allow_write && self.runtime.is_some() {
             listed.push(tool(
                 "ask_user",
@@ -811,6 +886,14 @@ impl ApiService {
             Some(crate::domain::Role::Worker) => parts.push(WORKER_INSTRUCTIONS),
             None => {}
         }
+        if self.allow_write
+            && self
+                .subagents
+                .as_ref()
+                .is_some_and(|subagents| subagents.available(self.scope))
+        {
+            parts.push(SUBAGENT_INSTRUCTIONS);
+        }
         if self.allow_write && self.browser.is_some() {
             parts.push(crate::app::browser_tools::BROWSER_INSTRUCTIONS);
         }
@@ -836,6 +919,9 @@ impl ApiService {
         ) {
             return self.call_workbench_tool(name, &args);
         }
+        if name.starts_with("subagent_") {
+            return self.call_subagent_tool(name, &args);
+        }
         if name == "ask_user" {
             let outcome = self.ask_user(&args);
             self.audit("MCP ask_user", true, &outcome);
@@ -860,6 +946,40 @@ impl ApiService {
                 }
                 json!({ "content": [{ "type": "text", "text": value.to_string() }], "isError": false })
             }
+            Err(error) => json!({
+                "content": [{ "type": "text", "text": error.message }],
+                "isError": true
+            }),
+        }
+    }
+
+    /// A tool for calling on subagents of other harnesses, answered in a line of JSON.
+    fn call_subagent_tool(&self, name: &str, args: &Value) -> Value {
+        let write = !matches!(name, "subagent_harnesses" | "subagent_check");
+        let outcome = (|| -> ApiResult<Value> {
+            let subagents = self
+                .subagents
+                .as_ref()
+                .filter(|subagents| subagents.available(self.scope))
+                .ok_or_else(|| bad("subagents are not available here"))?;
+            if write {
+                self.require_write()?;
+            }
+            Ok(match name {
+                "subagent_harnesses" => subagents.harnesses(self.scope)?,
+                "subagent_run" => subagents.run(self.scope, args)?,
+                "subagent_check" => subagents.check(self.scope, args)?,
+                "subagent_message" => subagents.message(self.scope, args)?,
+                "subagent_stop" => subagents.stop(self.scope, args)?,
+                other => return Err(bad(format!("there is no tool {other}"))),
+            })
+        })();
+        self.audit(&format!("MCP {name}"), write, &outcome);
+        match outcome {
+            Ok(value) => json!({
+                "content": [{ "type": "text", "text": value.to_string() }],
+                "isError": false
+            }),
             Err(error) => json!({
                 "content": [{ "type": "text", "text": error.message }],
                 "isError": true

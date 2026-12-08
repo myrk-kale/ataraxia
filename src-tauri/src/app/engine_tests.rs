@@ -70,6 +70,14 @@ fn world() -> World {
 
 /// The same world, with the chat on another harness (a real one, for the tests that need a login).
 fn world_on(provider: ProviderKind, backend: Arc<dyn AgentBackend>) -> World {
+    world_backends(provider, vec![(provider, backend)])
+}
+
+/// The same world with several harnesses, the chat on `provider`.
+fn world_backends(
+    provider: ProviderKind,
+    backends: Vec<(ProviderKind, Arc<dyn AgentBackend>)>,
+) -> World {
     let repo = std::env::temp_dir().join(format!("ataraxia-engine-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
@@ -123,12 +131,13 @@ fn world_on(provider: ProviderKind, backend: Arc<dyn AgentBackend>) -> World {
 
     let tee = Arc::new(TeeEventSink::new(Arc::new(NullSink)));
     let store: Arc<dyn Store> = db.clone();
-    let host = Arc::new(
-        AgentHost::new(store, tee.clone())
-            .with_attachment_dir(repo.join(".attachments"))
-            .with_insights(db.clone())
-            .with_backend(provider, backend),
-    );
+    let mut builder = AgentHost::new(store, tee.clone())
+        .with_attachment_dir(repo.join(".attachments"))
+        .with_insights(db.clone());
+    for (kind, backend) in backends {
+        builder = builder.with_backend(kind, backend);
+    }
+    let host = Arc::new(builder);
     let events = Arc::new(Recorder::default());
     let database: Arc<dyn Database> = db.clone();
     let runtime: Arc<dyn AgentRuntime> = host.clone();
@@ -3623,5 +3632,903 @@ fn the_model_of_the_chat_writes_its_handoff_and_leaves_no_helper_behind() {
     assert!(written.text.contains("Goal: fix the parser."));
     assert!(!written.text.contains("Notes made by the app"));
     assert!(w.db.list_child_sessions(w.session.id).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+// ------------------------------------------------------------------ subagents of other harnesses
+
+/// A harness that is not installed.
+struct MissingHarness;
+impl AgentBackend for MissingHarness {
+    fn availability(&self) -> std::result::Result<(), String> {
+        Err("the opencode CLI is not installed".into())
+    }
+    fn start(
+        &self,
+        _context: crate::adapters::agents::backend::BackendContext,
+    ) -> crate::domain::Result<Arc<dyn crate::adapters::agents::backend::BackendSession>> {
+        Err(crate::domain::Error::new(
+            crate::domain::ErrorCode::Unsupported,
+            "not installed",
+        ))
+    }
+}
+
+/// A chat on Claude Code, with Codex and Grok Build that start and OpenCode that is not installed.
+fn subagent_world() -> World {
+    let fake = || -> Arc<dyn AgentBackend> { Arc::new(FakeBackend::new(Duration::from_millis(5))) };
+    world_backends(
+        ProviderKind::Claude,
+        vec![
+            (ProviderKind::Claude, fake()),
+            (ProviderKind::Codex, fake()),
+            (ProviderKind::Cursor, fake()),
+            (ProviderKind::OpenCode, Arc::new(MissingHarness)),
+        ],
+    )
+}
+
+fn call_on(w: &World, args: serde_json::Value) -> crate::domain::Result<serde_json::Value> {
+    w.engine.subagent_run_by(w.session.id, &args)
+}
+
+/// What the agent is asked to do, in the form the fake harness answers.
+fn task(text: &str) -> String {
+    format!("ATARAXIA_TASK:subagent {text}")
+}
+
+fn id_of(view: &serde_json::Value) -> String {
+    view["id"].as_str().unwrap().to_string()
+}
+
+fn child_of(view: &serde_json::Value) -> SessionId {
+    SessionId(uuid::Uuid::parse_str(view["id"].as_str().unwrap()).unwrap())
+}
+
+fn check(w: &World, id: &str, wait: u64) -> serde_json::Value {
+    w.engine
+        .subagent_check_by(
+            w.session.id,
+            &serde_json::json!({ "id": id, "wait_seconds": wait }),
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_harnesses_a_chat_can_call_on_are_the_real_ones_and_say_which_cannot_start() {
+    let w = subagent_world();
+    let listed = w.engine.subagent_harnesses_of(w.session.id).unwrap();
+    let by = |name: &str| {
+        listed["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["harness"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {name}: {listed}"))
+    };
+    assert_eq!(by("claude")["yours"], true);
+    assert_eq!(by("codex")["available"], true);
+    assert_eq!(by("codex")["yours"], false);
+    assert_eq!(by("opencode")["available"], false);
+    assert!(
+        by("opencode")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("not installed")
+    );
+    // The fake harness of the tests is not one to offer.
+    assert!(
+        listed["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["harness"] != "fake")
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_of_another_harness_does_the_task_and_its_answer_comes_back_in_the_call() {
+    let w = subagent_world();
+    let view = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("look at the parser") }),
+    )
+    .unwrap();
+    assert_eq!(view["status"], "done", "{view}");
+    assert_eq!(view["harness"], "codex");
+    assert_eq!(view["mode"], "read-only");
+    assert_eq!(view["answer"], "[read-only] look at the parser");
+    assert_eq!(view["turns"], 1);
+    // It is a conversation of its own on that harness, in the checkout of the chat that asked.
+    let child = w.db.get_session(child_of(&view)).unwrap().unwrap();
+    assert_eq!(child.provider, ProviderKind::Codex);
+    assert_eq!(child.kind, crate::domain::SessionKind::Btw);
+    assert_eq!(child.parent_session_id, Some(w.session.id));
+    assert_eq!(child.worktree_id, w.session.worktree_id);
+    assert!(
+        child.title.starts_with("Subagent · Codex: "),
+        "{}",
+        child.title
+    );
+    // The developer sees it among the chat's subagents, with what it was told and what it said.
+    let listed = w.host.snapshot(&w.session.id).unwrap().subagents;
+    let shown = listed
+        .iter()
+        .find(|item| item.id == id_of(&view))
+        .expect("listed among the subagents");
+    assert_eq!(shown.status, crate::domain::SubagentStatus::Done);
+    assert!(
+        shown
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(m)
+        if m.role == ChatRole::Assistant && m.text.contains("look at the parser")))
+    );
+    // And it has the task the developer answers its permission requests in.
+    let tasks = w.db.list_btw_tasks(w.session.id).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].session_id, child.id);
+    assert_eq!(tasks[0].return_policy, crate::domain::ReturnPolicy::Manual);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_may_edit_only_when_the_agent_asks_for_it() {
+    let w = subagent_world();
+    let read = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("x") }),
+    )
+    .unwrap();
+    let edit = call_on(
+        &w,
+        serde_json::json!({ "harness": "cursor", "task": task("x"), "mode": "edit" }),
+    )
+    .unwrap();
+    assert_eq!(read["answer"], "[read-only] x");
+    assert_eq!(edit["answer"], "[edit] x");
+    assert_eq!(edit["mode"], "edit");
+    // A change delegated this way is the chat's own, with the usual permissions.
+    let child = w.db.get_session(child_of(&edit)).unwrap().unwrap();
+    assert_eq!(child.kind, crate::domain::SessionKind::Delegate);
+    assert_eq!(child.provider, ProviderKind::Cursor);
+    assert!(
+        call_on(
+            &w,
+            serde_json::json!({ "harness": "codex", "task": task("x"), "mode": "write" })
+        )
+        .unwrap_err()
+        .message
+        .contains("read-only or edit")
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn the_agents_own_harness_can_be_called_on_too_and_a_model_is_passed_on() {
+    let w = subagent_world();
+    let view = call_on(&w, serde_json::json!({ "harness": "Claude Code", "task": task("second opinion"), "model": " opus-x ", "name": "reviewer" })).unwrap();
+    assert_eq!(view["status"], "done");
+    assert_eq!(view["harness"], "claude");
+    assert_eq!(view["name"], "reviewer");
+    let child = w.db.get_session(child_of(&view)).unwrap().unwrap();
+    assert_eq!(child.provider, ProviderKind::Claude);
+    assert_eq!(child.model.as_deref(), Some("opus-x"));
+    assert!(child.title.contains("reviewer"));
+    for alias in ["grok", "Grok Build", "CURSOR"] {
+        let view = call_on(
+            &w,
+            serde_json::json!({ "harness": alias, "task": task("x") }),
+        )
+        .unwrap();
+        assert_eq!(view["harness"], "cursor", "{alias}");
+    }
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_call_that_cannot_be_made_says_why_and_leaves_nothing_behind() {
+    let w = subagent_world();
+    let refused = |args: serde_json::Value| call_on(&w, args).unwrap_err().message;
+    assert!(
+        refused(serde_json::json!({ "harness": "gemini", "task": task("x") }))
+            .contains("no harness \"gemini\"")
+    );
+    assert!(
+        refused(serde_json::json!({ "harness": "", "task": task("x") })).contains("no harness")
+    );
+    assert!(refused(serde_json::json!({ "task": task("x") })).contains("no harness"));
+    assert!(
+        refused(serde_json::json!({ "harness": "codex", "task": "   " }))
+            .contains("what the subagent is to do")
+    );
+    assert!(
+        refused(serde_json::json!({ "harness": "codex" })).contains("what the subagent is to do")
+    );
+    let long = "x".repeat(8_001);
+    assert!(refused(serde_json::json!({ "harness": "codex", "task": long })).contains("over 8000"));
+    let missing = refused(serde_json::json!({ "harness": "opencode", "task": task("x") }));
+    assert!(
+        missing.contains("cannot be started on this machine") && missing.contains("not installed"),
+        "{missing}"
+    );
+    // Nothing was made for any of them.
+    assert!(w.db.list_btw_tasks(w.session.id).unwrap().is_empty());
+    assert!(
+        w.engine
+            .subagent_check_by(w.session.id, &serde_json::json!({}))
+            .unwrap()["subagents"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_cannot_call_on_subagents_and_neither_can_a_helper() {
+    let w = subagent_world();
+    let view = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("x") }),
+    )
+    .unwrap();
+    let child = child_of(&view);
+    let error = w
+        .engine
+        .subagent_run_by(
+            child,
+            &serde_json::json!({ "harness": "codex", "task": task("y") }),
+        )
+        .unwrap_err();
+    assert!(
+        error.message.contains("cannot call on subagents"),
+        "{}",
+        error.message
+    );
+    for call in [
+        w.engine.subagent_check_by(child, &serde_json::json!({})),
+        w.engine.subagent_harnesses_of(child),
+        w.engine
+            .subagent_message_by(child, &serde_json::json!({ "id": "x", "text": "y" })),
+        w.engine
+            .subagent_stop_by(child, &serde_json::json!({ "id": "x" })),
+    ] {
+        assert!(call.is_err());
+    }
+    assert!(!crate::api::Subagents::available(&w.engine, child));
+    assert!(crate::api::Subagents::available(&w.engine, w.session.id));
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_that_does_not_finish_in_the_time_given_goes_on_and_is_checked_later() {
+    let w = subagent_world();
+    let began = Instant::now();
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-slow report", "wait_seconds": 0 })).unwrap();
+    assert!(
+        began.elapsed() < Duration::from_millis(400),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(view["status"], "running");
+    assert!(view["note"].as_str().unwrap().contains("woken"));
+    assert!(view.get("answer").is_none());
+    // Waiting for it in a later call gives the answer once it is there.
+    let done = check(&w, &id_of(&view), 10);
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["answer"], "[read-only] report");
+    // The call that took the answer was the delivery: the chat is not also told in a message.
+    std::thread::sleep(Duration::from_millis(300));
+    let updates = w
+        .host
+        .snapshot(&w.session.id)
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| {
+            matches!(item, ChatItem::Message(m)
+        if m.role == ChatRole::User && m.text.starts_with(crate::app::subagents::UPDATE_HEADER))
+        })
+        .count();
+    assert_eq!(updates, 0);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_that_ends_in_the_background_hands_its_answer_to_the_chat_once() {
+    let w = subagent_world();
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-slow second opinion", "name": "opinion", "wait_seconds": 0 })).unwrap();
+    assert_eq!(view["status"], "running");
+    let received = wait_for("the answer in the chat", || {
+        let items = w.host.snapshot(&w.session.id).ok()?.items;
+        items.into_iter().find_map(|item| match item {
+            ChatItem::Message(m)
+                if m.role == ChatRole::User
+                    && m.text.starts_with(crate::app::subagents::UPDATE_HEADER) =>
+            {
+                Some(m.text)
+            }
+            _ => None,
+        })
+    });
+    assert!(
+        received.starts_with("[Subagent update] opinion (Codex) finished."),
+        "{received}"
+    );
+    assert!(
+        received.contains("Answer:\n[read-only] second opinion"),
+        "{received}"
+    );
+    assert!(
+        received.contains("not a message from the developer"),
+        "{received}"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let count = w
+        .host
+        .snapshot(&w.session.id)
+        .unwrap()
+        .items
+        .into_iter()
+        .filter(|item| {
+            matches!(item, ChatItem::Message(m)
+        if m.role == ChatRole::User && m.text.starts_with(crate::app::subagents::UPDATE_HEADER))
+        })
+        .count();
+    assert_eq!(count, 1, "told more than once");
+    // Asking for it afterwards still gives it.
+    assert_eq!(
+        check(&w, &id_of(&view), 0)["answer"],
+        "[read-only] second opinion"
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_that_fails_says_what_it_had_said() {
+    let w = subagent_world();
+    let view = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-fail the parser" }),
+    )
+    .unwrap();
+    assert_eq!(view["status"], "failed", "{view}");
+    let answer = view["answer"].as_str().unwrap();
+    assert!(
+        answer.contains("did not finish") && answer.contains("partial: the parser"),
+        "{answer}"
+    );
+    // A failure in the background reaches the chat the same way.
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-fail again", "wait_seconds": 0 })).unwrap();
+    assert_eq!(view["status"], "running");
+    let text = wait_for("the failure in the chat", || {
+        w.host
+            .snapshot(&w.session.id)
+            .ok()?
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Message(m)
+                    if m.role == ChatRole::User && m.text.contains(") failed.") =>
+                {
+                    Some(m.text)
+                }
+                _ => None,
+            })
+    });
+    assert!(text.contains("did not finish"), "{text}");
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_that_answered_can_be_asked_more_and_one_that_is_working_cannot() {
+    let w = subagent_world();
+    let first = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("first") }),
+    )
+    .unwrap();
+    let id = id_of(&first);
+    let again = w
+        .engine
+        .subagent_message_by(
+            w.session.id,
+            &serde_json::json!({ "id": id, "text": task("second") }),
+        )
+        .unwrap();
+    assert_eq!(again["status"], "done", "{again}");
+    assert_eq!(again["answer"], "[read-only] second");
+    assert_eq!(again["turns"], 2);
+    // A subagent that is working is not asked.
+    let hung = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-hang x", "wait_seconds": 0 })).unwrap();
+    let refused = w
+        .engine
+        .subagent_message_by(
+            w.session.id,
+            &serde_json::json!({ "id": id_of(&hung), "text": "more" }),
+        )
+        .unwrap_err();
+    assert!(
+        refused.message.contains("still working"),
+        "{}",
+        refused.message
+    );
+    assert!(
+        w.engine
+            .subagent_message_by(w.session.id, &serde_json::json!({ "id": id, "text": "  " }))
+            .unwrap_err()
+            .message
+            .contains("what to ask")
+    );
+    assert!(
+        w.engine
+            .subagent_message_by(
+                w.session.id,
+                &serde_json::json!({ "id": "nope", "text": "x" })
+            )
+            .unwrap_err()
+            .message
+            .contains("no subagent")
+    );
+    w.engine
+        .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id_of(&hung) }))
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_is_stopped_on_request_and_what_was_stopped_stays_stopped() {
+    let w = subagent_world();
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-hang x", "wait_seconds": 1 })).unwrap();
+    // Not done in the second given: it goes on, and says so.
+    assert_eq!(view["status"], "running");
+    let child = child_of(&view);
+    let stopped = w
+        .engine
+        .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id_of(&view) }))
+        .unwrap();
+    assert_eq!(stopped["status"], "stopped");
+    assert!(
+        stopped["answer"]
+            .as_str()
+            .unwrap()
+            .contains("stopped by the agent")
+    );
+    // The turn that ends because of the stop does not turn it into a failure, nor tell the chat.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(w.engine.subagent_status(child), Some("stopped"));
+    assert!(
+        w.host
+            .snapshot(&w.session.id)
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| !matches!(item, ChatItem::Message(m)
+        if m.role == ChatRole::User && m.text.starts_with(crate::app::subagents::UPDATE_HEADER)))
+    );
+    // Stopping one that is over only says how it stands.
+    let again = w
+        .engine
+        .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id_of(&view) }))
+        .unwrap();
+    assert_eq!(again["status"], "stopped");
+    let done = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("x") }),
+    )
+    .unwrap();
+    assert_eq!(
+        w.engine
+            .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id_of(&done) }))
+            .unwrap()["status"],
+        "done"
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_chat_has_at_most_four_subagents_working_and_calls_at_once_cannot_go_over() {
+    let w = Arc::new(subagent_world());
+    let outcomes: Vec<bool> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..9)
+            .map(|n| {
+                let w = &w;
+                scope.spawn(move || {
+                    call_on(w, serde_json::json!({ "harness": "codex", "task": format!("ATARAXIA_TASK:subagent-hang {n}"), "wait_seconds": 0 })).is_ok()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    });
+    assert_eq!(
+        outcomes.iter().filter(|ok| **ok).count(),
+        crate::app::subagents::MAX_ACTIVE
+    );
+    let listed = w
+        .engine
+        .subagent_check_by(w.session.id, &serde_json::json!({}))
+        .unwrap();
+    let all = listed["subagents"].as_array().unwrap();
+    assert_eq!(all.len(), 4);
+    assert!(all.iter().all(|item| item["status"] == "running"));
+    let error = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("x") }),
+    )
+    .unwrap_err();
+    assert!(
+        error.message.contains("4 subagents are working"),
+        "{}",
+        error.message
+    );
+    // One that is stopped makes room.
+    w.engine
+        .subagent_stop_by(w.session.id, &serde_json::json!({ "id": all[0]["id"] }))
+        .unwrap();
+    assert!(
+        call_on(
+            &w,
+            serde_json::json!({ "harness": "codex", "task": task("fits") })
+        )
+        .is_ok()
+    );
+    w.engine.cancel_subagents(w.session.id);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn stopping_a_chat_stops_the_subagents_it_called_on_and_nobody_else_s() {
+    let w = subagent_world();
+    let other = {
+        let mut session = w.session.clone();
+        session.id = SessionId::new();
+        session.title = "Chat 2".into();
+        w.db.create_session(&session).unwrap();
+        session
+    };
+    let mine: Vec<_> = (0..2)
+        .map(|n| call_on(&w, serde_json::json!({ "harness": "codex", "task": format!("ATARAXIA_TASK:subagent-hang {n}"), "wait_seconds": 0 })).unwrap())
+        .collect();
+    let theirs = w.engine.subagent_run_by(other.id, &serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-hang x", "wait_seconds": 0 })).unwrap();
+    w.engine.cancel_subagents(w.session.id);
+    for view in &mine {
+        let after = check(&w, &id_of(view), 0);
+        assert_eq!(after["status"], "stopped", "{after}");
+        assert!(
+            after["answer"]
+                .as_str()
+                .unwrap()
+                .contains("stopped with the chat")
+        );
+    }
+    // The other chat's subagent keeps working.
+    assert_eq!(w.engine.subagent_status(child_of(&theirs)), Some("running"));
+    // And the backends were cancelled: their conversations are idle again.
+    wait_for("the stopped subagents to be idle", || {
+        mine.iter()
+            .all(|view| !w.engine.is_working(child_of(view)))
+            .then_some(())
+    });
+    w.engine.cancel_subagents(other.id);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_chat_sees_and_reaches_only_its_own_subagents() {
+    let w = subagent_world();
+    let other = {
+        let mut session = w.session.clone();
+        session.id = SessionId::new();
+        session.title = "Chat 2".into();
+        w.db.create_session(&session).unwrap();
+        session
+    };
+    let mine = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("mine") }),
+    )
+    .unwrap();
+    let theirs = w
+        .engine
+        .subagent_run_by(
+            other.id,
+            &serde_json::json!({ "harness": "codex", "task": task("theirs") }),
+        )
+        .unwrap();
+    let listed = |chat: SessionId| {
+        w.engine
+            .subagent_check_by(chat, &serde_json::json!({}))
+            .unwrap()["subagents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["answer"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(listed(w.session.id), vec!["[read-only] mine"]);
+    assert_eq!(listed(other.id), vec!["[read-only] theirs"]);
+    for call in [
+        w.engine
+            .subagent_check_by(w.session.id, &serde_json::json!({ "id": id_of(&theirs) })),
+        w.engine.subagent_message_by(
+            w.session.id,
+            &serde_json::json!({ "id": id_of(&theirs), "text": "x" }),
+        ),
+        w.engine
+            .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id_of(&theirs) })),
+    ] {
+        assert!(call.unwrap_err().message.contains("no subagent"));
+    }
+    assert!(
+        w.engine
+            .subagent_check_by(other.id, &serde_json::json!({ "id": id_of(&mine) }))
+            .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn checking_a_subagent_that_is_not_there_says_so_and_the_list_is_in_the_order_they_were_started() {
+    let w = subagent_world();
+    assert!(
+        w.engine
+            .subagent_check_by(w.session.id, &serde_json::json!({ "id": "not-an-id" }))
+            .unwrap_err()
+            .message
+            .contains("no subagent")
+    );
+    for name in ["first", "second", "third"] {
+        call_on(
+            &w,
+            serde_json::json!({ "harness": "codex", "task": task(name), "name": name }),
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let names: Vec<String> = w
+        .engine
+        .subagent_check_by(w.session.id, &serde_json::json!({}))
+        .unwrap()["subagents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(names, ["first", "second", "third"]);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn the_wait_is_capped_and_the_longest_task_comes_back_whole() {
+    assert_eq!(crate::app::subagents::MAX_ACTIVE, 4);
+    let w = subagent_world();
+    // A wait of a day is a wait of fifteen minutes at most: it is checked by a call that ends at once.
+    let view = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("x"), "wait_seconds": 86_400 }),
+    )
+    .unwrap();
+    assert_eq!(view["status"], "done");
+    // The longest task there may be comes back whole: the answer is cut only past twenty thousand characters.
+    let long = "y".repeat(7_900);
+    let big = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task(&long) }),
+    )
+    .unwrap();
+    assert_eq!(
+        big["answer"].as_str().unwrap().chars().count(),
+        "[read-only] ".len() + 7_900
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn every_subagent_that_nobody_waits_for_is_told_to_the_chat_once_and_every_one_waited_for_never() {
+    let w = subagent_world();
+    let updates = |w: &World| {
+        w.host
+            .snapshot(&w.session.id)
+            .unwrap()
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Message(m)
+                    if m.role == ChatRole::User
+                        && m.text.starts_with(crate::app::subagents::UPDATE_HEADER) =>
+                {
+                    Some(m.text)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // Waited for: the answer is in the call and the chat is told nothing, however the end and the
+    // wait fall against each other.
+    for round in 0..3 {
+        let answers: Vec<String> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|n| {
+                    let w = &w;
+                    scope.spawn(move || {
+                        let view = call_on(w, serde_json::json!({ "harness": "codex", "task": task(&format!("waited {round} {n}")), "wait_seconds": 10 })).unwrap();
+                        view["answer"].as_str().unwrap().to_string()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+        assert!(
+            answers
+                .iter()
+                .all(|answer| answer.starts_with("[read-only] waited")),
+            "{answers:?}"
+        );
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(
+        updates(&w).is_empty(),
+        "told what it had been given in the call: {:?}",
+        updates(&w)
+    );
+    // Not waited for: told once each.
+    let mut expected = Vec::new();
+    for round in 0..3 {
+        for n in 0..4 {
+            let label = format!("background {round} {n}");
+            call_on(
+                &w,
+                serde_json::json!({ "harness": "codex", "task": task(&label), "wait_seconds": 0 }),
+            )
+            .unwrap();
+            expected.push(label);
+        }
+        wait_for("the round to be told", || {
+            (updates(&w).len() == (round + 1) * 4).then_some(())
+        });
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let told = updates(&w);
+    assert_eq!(told.len(), 12, "{told:?}");
+    for label in expected {
+        assert_eq!(
+            told.iter()
+                .filter(|text| text.contains(&format!("Answer:\n[read-only] {label}")))
+                .count(),
+            1,
+            "{label}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_stopped_subagent_can_be_asked_again_and_goes_on_in_the_same_conversation() {
+    let w = subagent_world();
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-hang x", "wait_seconds": 0 })).unwrap();
+    let id = id_of(&view);
+    w.engine
+        .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id }))
+        .unwrap();
+    wait_for("the stopped one to be idle", || {
+        (!w.engine.is_working(child_of(&view))).then_some(())
+    });
+    let again = w
+        .engine
+        .subagent_message_by(
+            w.session.id,
+            &serde_json::json!({ "id": id, "text": task("try again") }),
+        )
+        .unwrap();
+    assert_eq!(again["status"], "done", "{again}");
+    assert_eq!(again["answer"], "[read-only] try again");
+    assert_eq!(again["turns"], 2);
+    assert_eq!(again["id"], id, "the same conversation");
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_follow_up_that_is_not_waited_for_is_told_to_the_chat_like_the_first_answer() {
+    let w = subagent_world();
+    let first = call_on(
+        &w,
+        serde_json::json!({ "harness": "codex", "task": task("first"), "name": "scout" }),
+    )
+    .unwrap();
+    let again = w
+        .engine
+        .subagent_message_by(
+            w.session.id,
+            &serde_json::json!({ "id": id_of(&first), "text": task("second"), "wait_seconds": 0 }),
+        )
+        .unwrap();
+    assert_eq!(again["status"], "running");
+    let text = wait_for("the follow-up in the chat", || {
+        w.host
+            .snapshot(&w.session.id)
+            .ok()?
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Message(m)
+                    if m.role == ChatRole::User
+                        && m.text.contains("Answer:\n[read-only] second") =>
+                {
+                    Some(m.text)
+                }
+                _ => None,
+            })
+    });
+    assert!(
+        text.starts_with("[Subagent update] scout (Codex) finished."),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn the_subagents_of_a_chat_that_was_stopped_are_not_started_again_by_late_answers() {
+    // A subagent that ends after its chat was stopped does not wake that chat with a message.
+    let w = subagent_world();
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "ATARAXIA_TASK:subagent-slow late", "wait_seconds": 0 })).unwrap();
+    w.engine.cancel_subagents(w.session.id);
+    std::thread::sleep(Duration::from_millis(1_000));
+    assert_eq!(w.engine.subagent_status(child_of(&view)), Some("stopped"));
+    assert!(
+        w.host
+            .snapshot(&w.session.id)
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| !matches!(item, ChatItem::Message(m)
+        if m.role == ChatRole::User && m.text.starts_with(crate::app::subagents::UPDATE_HEADER)))
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_subagent_that_waits_for_the_developers_permission_says_so_and_can_be_stopped() {
+    let w = subagent_world();
+    // No scripted task: the fake harness asks to read a file, as one that edits would.
+    let view = call_on(&w, serde_json::json!({ "harness": "codex", "task": "tidy the parser", "mode": "edit", "wait_seconds": 1 })).unwrap();
+    assert_eq!(view["status"], "running", "{view}");
+    assert!(
+        view["note"]
+            .as_str()
+            .unwrap()
+            .contains("waiting for the developer to allow something"),
+        "{view}"
+    );
+    // The developer sees the request on the subagent's own conversation.
+    let child = child_of(&view);
+    assert!(
+        w.host
+            .snapshot(&child)
+            .unwrap()
+            .pending_permission
+            .is_some()
+    );
+    let stopped = w
+        .engine
+        .subagent_stop_by(w.session.id, &serde_json::json!({ "id": id_of(&view) }))
+        .unwrap();
+    assert_eq!(stopped["status"], "stopped");
+    wait_for("the request to be gone", || {
+        w.host
+            .snapshot(&child)
+            .ok()?
+            .pending_permission
+            .is_none()
+            .then_some(())
+    });
     let _ = std::fs::remove_dir_all(&w.repo);
 }

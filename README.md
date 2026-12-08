@@ -21,6 +21,11 @@ memory of what they learn about you and your code.
   usage meters and subagents you can open.
 - **Multitask mode.** A manager chat splits a big change among agents that work at the same time, each in its own
   worktree.
+- **Subagents of other harnesses.** An agent can call on an agent of another harness (Claude Code, Codex, OpenCode,
+  Grok Build, Antigravity) or of its own kind: it gives a task, the subagent works in the same checkout (read-only
+  unless it is asked to edit, and then with the usual permissions), and its answer comes back in the call or, when the
+  agent went on with something else, as a message that wakes it. The developer sees each one among the chat's subagents
+  and can talk to it; stopping the chat stops them.
 - **Decisions and Flow.** The choices that deserve your verdict, kept as cards you approve or reject, and
   diagrams whose nodes point at files that exist.
 - **Memory.** One graph of notes shared by every chat, for Claude Code, Codex and OpenCode, that you can read,
