@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { attachmentMime, type Attachment } from "./attachments";
+import { FileCard } from "./FileCard";
 
 /** Files chosen for the next message, with a way to remove each one. */
 export function AttachmentStrip({
@@ -25,9 +26,7 @@ export function AttachmentStrip({
               src={item.preview}
             />
           ) : (
-            <span className="flex min-h-14 max-w-52 items-center break-all rounded-cg-md border border-cg-line-strong bg-cg-panel px-3 py-2 text-small text-cg-ink">
-              {item.file.name}
-            </span>
+            <FileCard mime={attachmentMime(item.file)} name={item.file.name} />
           )}
           <button
             aria-label={`Remove ${item.file.name || "pasted image"}`}

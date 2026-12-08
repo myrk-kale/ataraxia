@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { agentAttachment, type ImageAttachment } from "../lib/agent";
+import { FileCard } from "./FileCard";
 import { ImageCache } from "./imageCache";
 
 // A picture is read from the app once, not at every redraw or every time its message scrolls
@@ -68,7 +69,7 @@ function Picture({ sessionId, image }: { sessionId: string; image: ImageAttachme
   );
 }
 
-/** Images and document names attached to a user's message. */
+/** The pictures and documents attached to a user's message: a thumbnail for each picture, a card for each document. */
 export function MessageImages({ sessionId, images }: { sessionId: string; images: ImageAttachment[] }) {
   if (images.length === 0) {
     return null;
@@ -79,12 +80,7 @@ export function MessageImages({ sessionId, images }: { sessionId: string; images
         image.mime.startsWith("image/") ? (
           <Picture key={image.id} image={image} sessionId={sessionId} />
         ) : (
-          <span
-            key={image.id}
-            className="max-w-full break-all rounded-cg-sm border border-cg-line px-2 py-1 text-small text-cg-muted-strong"
-          >
-            {image.name}
-          </span>
+          <FileCard key={image.id} mime={image.mime} name={image.name} />
         ),
       )}
     </div>
