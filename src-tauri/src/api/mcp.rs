@@ -212,7 +212,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "memory_context_put",
-            "Replace a contextual document in full. Summarize what is there and add to it, within `max_tokens`: merge what repeats, drop what is stale, keep a reference (a memory id, a chat title) instead of copying its contents. `base_version` is the version you read; if the document changed since, nothing is written and you get the current text to merge. Never put a secret in one.",
+            "Replace a contextual document in full. Summarize what is there and add to it, within `max_tokens`: merge what repeats, drop what is stale, keep a reference (a memory id, a chat title) instead of copying its contents. User is global: only lasting traits and preferences of the developer, never a project, repository, account or role. `base_version` is the version you read; if the document changed since, nothing is written and you get the current text to merge. Never put a secret in one.",
             json!({
                 "kind": context_kinds(),
                 "body": { "type": "string", "description": "The whole new document." },

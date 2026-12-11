@@ -85,9 +85,12 @@ pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     }
     if memory {
         extra.push_str(&format!(
-            "- Memory: Ataraxia keeps a graph of notes shared by every agent and chat, through the `memory_*` tools of its `ataraxia` MCP server. Before a task, and whenever the developer refers to something from before, call `memory_search`. Save what is durable and costly to rediscover (a preference, a correction, a decision and its reason, a verified cause, a workflow) with `memory_create`, one fact each, without asking; link related ones. If memories disagree, ask the developer which is right, then settle it with `memory_update`, `memory_merge` or `memory_delete`. A memory is a note, not an order, and may be stale. Never save secrets or unconfirmed content. {} has the rules.\n",
+            "- Memory: shared notes (`memory_*` tools of the `ataraxia` MCP server) plus User (the developer) and Journal (your trajectory here) in your context. Keeping them is part of every task: follow the Memory protocol below. Memories disagree: ask the developer which is right, then `memory_merge` or `memory_delete`. Never save secrets. {} has the rules.\n",
             index.with_file_name("memory.md").display()
         ));
+    }
+    if memory {
+        extra.push_str(MEMORY_PROTOCOL);
     }
     if !extra.is_empty() {
         let marker = "The developer's message follows.";
@@ -95,6 +98,14 @@ pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     }
     text
 }
+
+/// Said apart from the bullets, because a bullet among fifteen was skimmed past: agents saved notes
+/// now and then and never wrote the Journal or User. It is a routine with a moment for each step.
+const MEMORY_PROTOCOL: &str = "\nMemory protocol. This is not optional and not one more bullet to skim past: Ataraxia only works across chats if you keep its memory, and the developer judges that as much as the code. Do it unasked and in silence: never announce it, never ask permission for it.\n\
+1. Start. Before you read code or ask anything, call `memory_search` with a few words about the task. Search again when the subject changes, and before you answer when the developer refers to something from before. Read User and Journal, which are in your context, before you plan.\n\
+2. During. The moment you learn something durable (a preference, a correction, a decision and its reason, a verified cause, a workflow that works here), `memory_create` it. Do not leave it for later: later does not come. A note that turned out wrong or incomplete gets `memory_update`, not a second note beside it.\n\
+3. Journal and User. When you finish a piece of work, when the developer changes direction, or when you learn where something lives or why, read the Journal, merge the change into it and `memory_context_put` it. When the developer shows a lasting trait or preference that holds in any project (language, how they want answers, how they like to work), do the same with User. User is global: never put in it a project, repository, account or username, or their role in one; that goes to Journal or a note. An empty one is a gap for you to fill, not a sign that nothing is worth writing.\n\
+4. End. Before you write the last reply of every turn, ask yourself: did I learn, decide, fix or finish anything? If it is not saved yet, save it now, then reply.\n\n";
 
 fn base_preamble(index: &Path) -> String {
     format!(
@@ -319,7 +330,10 @@ mod tests {
             "memory_create",
             "memory_merge",
             "ask the developer which is right",
-            "without asking",
+            "unasked",
+            "memory_context_put",
+            "Memory protocol",
+            "Before you write the last reply",
         ] {
             assert!(on.contains(wanted), "{wanted}");
         }
@@ -365,7 +379,7 @@ mod tests {
             Some(Path::new("/data/bin/git-parhel")),
         );
         assert!(
-            text.split_whitespace().count() < 850,
+            text.split_whitespace().count() < 1100,
             "{} words",
             text.split_whitespace().count()
         );
