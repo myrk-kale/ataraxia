@@ -6,6 +6,19 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- Agents now keep the memory on their own. The first message of a chat carries a separate Memory protocol
+  (search before the task, save a note the moment something durable is learned, update the Journal when a
+  piece of work ends or the direction changes, update User for lasting preferences, and a check before the
+  last reply of each turn), and the preamble may be longer for it.
+- Every third message of yours without a memory write, the agent gets an optional reminder to save a note
+  or update User or Journal. It is a suggestion: when nothing applies it is ignored and not mentioned.
+- User and Journal that were never written are introduced to the agent as empty, once per agent process,
+  so it knows they exist and starts them. Before, an empty document was not mentioned at all.
+- User is now described as global: only lasting traits and preferences of the developer, never a project,
+  repository, account or role. That goes to the Journal or to a note.
+
 ## [0.40.1] - 2026-12-11
 
 ### Changed

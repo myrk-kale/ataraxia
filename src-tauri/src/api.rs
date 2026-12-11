@@ -4053,6 +4053,9 @@ mod tests {
 
         let cwd = tempfile::tempdir().unwrap();
         let (db, chat, other, _) = seeded_at(cwd.path().to_owned());
+        for kind in crate::domain::ContextKind::ALL {
+            crate::app::memory_context::set_enabled(db.as_ref(), kind, false).unwrap();
+        }
         let server = start(&db);
         let (send, events) = std::sync::mpsc::channel();
         let backend = CursorBackend::with_command(
