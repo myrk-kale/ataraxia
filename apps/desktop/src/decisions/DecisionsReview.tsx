@@ -13,7 +13,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Overlay";
 import { LOADING, READY, StateMessage, type LoadState } from "../ui/State";
 import { generationState, KIND_LABEL, nextPendingDecision, refLabel, STATE_LABEL, type Generation } from "./model";
-import { canReject, cardLabel, reviewOrder, tally } from "./review";
+import { canReject, cardLabel, tally, walkOrder } from "./review";
 
 /** The decisions of one chat, read and kept fresh as they change. */
 export function useDecisions(sessionId: SessionId | null) {
@@ -130,9 +130,10 @@ export function DecisionsReview({
 }) {
   const { decisions, generation, state, load, verdict } = useDecisions(isOpen ? sessionId : null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const shown = reviewOrder(decisions, searchId ?? null);
+  const shown = walkOrder(decisions, searchId ?? null);
   const counts = tally(decisions);
-  const current = shown.find((item) => item.id === (selectedId ?? searchId))
+  const current = shown.find((item) => item.id === selectedId)
+    ?? shown.find((item) => item.id === searchId)
     ?? shown.find((item) => item.state === "pending")
     ?? shown[0];
   const position = current ? shown.indexOf(current) : -1;

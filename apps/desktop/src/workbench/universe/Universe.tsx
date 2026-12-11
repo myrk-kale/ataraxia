@@ -121,6 +121,13 @@ export function Universe({
     let last = performance.now();
     let ticks = 0;
     const loop = (now: number) => {
+      // A window that is not in use shows nothing worth the work: the world stands where it is and
+      // goes on from there, with no jump, when the window comes back.
+      if (document.hidden || !document.hasFocus()) {
+        last = now;
+        frameId = requestAnimationFrame(loop);
+        return;
+      }
       const dt = (now - last) / 1000;
       last = now;
       ticks += 1;

@@ -364,6 +364,31 @@ select:focus-visible {
   }
 }
 
+/*
+ * Once the A is gone the background is drawn one time, taller than the chat, and only slid up and
+ * back by the browser: a move of one layer, with no script running (see AsciiMark.tsx).
+ */
+@keyframes ascii-drift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(calc(-1 * var(--ascii-drift, 240px)));
+  }
+}
+
+.ascii-drift {
+  animation: ascii-drift 110s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+/* A window that is not the one in use does not animate: it goes on from here when it comes back. */
+html[data-window-idle] *,
+html[data-window-idle] *::before,
+html[data-window-idle] *::after {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

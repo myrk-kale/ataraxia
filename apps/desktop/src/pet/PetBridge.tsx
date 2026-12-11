@@ -2,6 +2,7 @@ import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
+import { useIsHostWindow } from "../lib/useHostWindow";
 import type { SessionId } from "../lib/workspace";
 import { PET_EVENTS, type PetCommand, type PetOpen, type PetView } from "./bridge";
 import { savePlace } from "./config";
@@ -36,7 +37,8 @@ export function PetBridge({
 }) {
   const pet = usePet();
   const { queue, working, dismiss } = useAttentionQueue(chats, viewing);
-  const first = inApp() && getCurrentWindow().label === "main";
+  const hosts = useIsHostWindow();
+  const first = inApp() && hosts;
   const on = first && pet.mode === "pet";
 
   const view: PetView = { config: pet, queue, working };
