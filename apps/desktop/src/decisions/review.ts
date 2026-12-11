@@ -14,6 +14,14 @@ export function reviewOrder(decisions: readonly Decision[], keepId: string | nul
     });
 }
 
+/**
+ * The order the review walks through, "n / total" and the arrows included: the order they were
+ * recorded, so settling one does not move it and the number keeps counting forward.
+ */
+export function walkOrder(decisions: readonly Decision[], keepId: string | null = null): Decision[] {
+  return reviewOrder(decisions, keepId).sort((a, b) => a.seq - b.seq);
+}
+
 export type ReviewTally = { total: number; pending: number; approved: number; rejected: number };
 
 export function tally(decisions: readonly Decision[]): ReviewTally {

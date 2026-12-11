@@ -271,9 +271,8 @@ impl AppState {
 /// of worktrees (which costs a process).
 const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(800);
 const REDISCOVER_EVERY: u32 = 6;
-/// Read `git status` on every look. File edits do not move `HEAD` or the index, so a longer
-/// interval here leaves the project tree and open file stale after an outside edit.
-const STATUS_EVERY: u32 = 1;
+/// While no window is in use the files are read once in this many looks.
+const UNFOCUSED_FILES_EVERY: u32 = 5;
 
 /// Keeps the app 1:1 with git: when a branch is switched outside the app, the app switches too,
 /// and when the files of the worktree on screen change (git or not), the views over them reload.
@@ -286,7 +285,6 @@ pub fn follow_git(app: &AppHandle) {
         let mut files: std::collections::HashMap<String, std::collections::HashMap<_, _>> =
             std::collections::HashMap::new();
         let mut tick = 0u32;
-        let mut was_hidden = false;
         loop {
             std::thread::sleep(FOLLOW_EVERY);
             tick = tick.wrapping_add(1);
@@ -306,12 +304,13 @@ pub fn follow_git(app: &AppHandle) {
                 Err(error) => eprintln!("ataraxia: could not follow git: {error}"),
             }
             if !super::windows::any_shown(&app) {
-                was_hidden = true;
                 continue;
             }
-            // The first look after being hidden reads the status whatever the tick.
-            let check_status = was_hidden || tick % STATUS_EVERY == 0;
-            was_hidden = false;
+            // With no window in use, a change from outside can wait: the files are read every few
+            // looks, and on the first look after a window comes back to the front.
+            if !super::windows::any_focused(&app) && tick % UNFOCUSED_FILES_EVERY != 0 {
+                continue;
+            }
             let open = super::windows::labels(&app);
             files.retain(|label, _| open.contains(label));
             let mut moved = std::collections::HashSet::new();
@@ -321,7 +320,10 @@ pub fn follow_git(app: &AppHandle) {
                     git: state.git.as_ref(),
                     store: state.store.as_ref(),
                 };
-                match own.follow_files(files.entry(label.clone()).or_default(), check_status) {
+                // `git status` is read on every look: file edits do not move `HEAD` or the index, so
+                // a longer interval would leave the project tree and open file stale after an
+                // outside edit.
+                match own.follow_files(files.entry(label.clone()).or_default(), true) {
                     Ok(Some(worktree)) => {
                         moved.insert(worktree);
                     }

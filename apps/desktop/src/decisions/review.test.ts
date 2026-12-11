@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Decision } from "../lib/insights";
-import { canReject, cardLabel, reviewOrder, tally } from "./review";
+import { canReject, cardLabel, reviewOrder, tally, walkOrder } from "./review";
 
 function decision(seq: number, state: Decision["state"]): Decision {
   return {
@@ -47,5 +47,21 @@ describe("a decision review", () => {
     expect(canReject("")).toBe(false);
     expect(canReject("   ")).toBe(false);
     expect(canReject("Keep the old endpoint")).toBe(true);
+  });
+});
+
+describe("walkOrder", () => {
+  it("keeps the order they were recorded, so settling one does not move it", () => {
+    const list = [decision(1, "approved"), decision(2, "pending"), decision(3, "superseded"), decision(4, "rejected"), decision(5, "pending")];
+    expect(walkOrder(list).map((item) => item.seq)).toEqual([1, 2, 4, 5]);
+    expect(walkOrder(list, "d3").map((item) => item.seq)).toEqual([1, 2, 3, 4, 5]);
+  });
+});
+
+describe("walkOrder", () => {
+  it("keeps the order they were recorded, so settling one does not move it", () => {
+    const list = [decision(1, "approved"), decision(2, "pending"), decision(3, "superseded"), decision(4, "rejected"), decision(5, "pending")];
+    expect(walkOrder(list).map((item) => item.seq)).toEqual([1, 2, 4, 5]);
+    expect(walkOrder(list, "d3").map((item) => item.seq)).toEqual([1, 2, 3, 4, 5]);
   });
 });

@@ -152,10 +152,14 @@ export function brightness(mark: Mark, p: Point, time: number, pointer: Pointer 
   return clamp01(core * 0.62 + pulse + halo + field + lantern);
 }
 
+/** Where in `RAMP` a brightness lands: 0 is the blank, the last the densest character. */
+export function rampIndex(level: number): number {
+  return Math.round(clamp01(level) * (RAMP.length - 1));
+}
+
 /** The character a brightness becomes. */
 export function glyphFor(level: number): string {
-  const index = Math.round(clamp01(level) * (RAMP.length - 1));
-  return RAMP[index];
+  return RAMP[rampIndex(level)];
 }
 
 /** Half the width of the column the messages are laid out in, with room for their edges. */

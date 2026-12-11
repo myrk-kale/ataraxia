@@ -30,7 +30,7 @@ pub fn run() {
             app.manage(adapters::lsp::LspManager::new(app.handle().clone()));
             tauri_api::menu::install(app.handle())?;
             tauri_api::follow_git(app.handle());
-            tauri_api::windows::restore(app.handle(), &app.state::<tauri_api::AppState>());
+            tauri_api::windows::forget_saved(&app.state::<tauri_api::AppState>());
             Ok(())
         })
         .on_menu_event(tauri_api::menu::on_menu_event)
@@ -60,6 +60,7 @@ pub fn run() {
             tauri_api::workspace_delete_session,
             tauri_api::windows::window_open,
             tauri_api::windows::window_label,
+            tauri_api::windows::window_host,
             tauri_api::pet::pet_window,
             tauri_api::terminal_ensure,
             tauri_api::terminal_write,
