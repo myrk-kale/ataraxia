@@ -9,6 +9,7 @@ import { AsciiMark } from "./AsciiMark";
 /** A canvas that only counts what is written on it. */
 const context = {
   fillText: vi.fn(),
+  drawImage: vi.fn(),
   clearRect: vi.fn(),
   setTransform: vi.fn(),
   measureText: vi.fn(() => ({ width: 8 })),
@@ -35,6 +36,8 @@ beforeEach(() => {
   reduced.matches = false;
   reduced.listeners.clear();
   context.fillText.mockClear();
+  context.drawImage.mockClear();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(performance, "now").mockImplementation(() => clock);
   vi.stubGlobal(
     "requestAnimationFrame",
@@ -88,14 +91,17 @@ afterEach(() => {
   Reflect.deleteProperty(document, "hidden");
 });
 
-function mount(): () => void {
+function mount(mark = true): { unmount: () => void; set: (mark: boolean) => void } {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<AsciiMark mark />));
-  return () => {
-    act(() => root.unmount());
-    host.remove();
+  act(() => root.render(<AsciiMark mark={mark} />));
+  return {
+    set: (next) => act(() => root.render(<AsciiMark mark={next} />)),
+    unmount: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
   };
 }
 
@@ -122,18 +128,18 @@ function setReduced(on: boolean) {
   reduced.listeners.forEach((listener) => listener());
 }
 
-const drawn = () => context.fillText.mock.calls.length;
+const drawn = () => context.drawImage.mock.calls.length;
 const asked = () => vi.mocked(requestAnimationFrame).mock.calls.length;
 
 it("paints the picture at once, before the web view calls for any frame", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   expect(drawn()).toBeGreaterThan(0);
   expect(pending.size).toBe(1);
   unmount();
 });
 
 it("keeps the picture moving on a timer when the web view never calls for a frame", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   const first = drawn();
 
   // About a second in, nothing is wrong yet: only the watch is running.
@@ -152,7 +158,7 @@ it("keeps the picture moving on a timer when the web view never calls for a fram
 });
 
 it("leaves the timer alone while the web view keeps calling for frames", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   for (let i = 0; i < 180; i += 1) {
     tick(17);
     frame();
@@ -163,7 +169,7 @@ it("leaves the timer alone while the web view keeps calling for frames", () => {
 });
 
 it("does not count a hidden window as a web view that stopped", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   hidden = true;
   tick(34, 150);
   expect(vi.getTimerCount()).toBe(1);
@@ -171,7 +177,7 @@ it("does not count a hidden window as a web view that stopped", () => {
 });
 
 it("asks for a frame again when the window comes back, and gives frames another try", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   const before = asked();
 
   hidden = true;
@@ -193,7 +199,7 @@ it("asks for a frame again when the window comes back, and gives frames another 
 });
 
 it("follows the choice to reduce motion while the app is open", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   expect(vi.getTimerCount()).toBe(1);
   const before = drawn();
 
@@ -211,7 +217,7 @@ it("follows the choice to reduce motion while the app is open", () => {
 
 it("stays a still picture, with no frames or timers, when motion is reduced from the start", () => {
   reduced.matches = true;
-  const unmount = mount();
+  const { unmount } = mount();
   expect(drawn()).toBeGreaterThan(0);
   expect(pending.size).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
@@ -219,7 +225,7 @@ it("stays a still picture, with no frames or timers, when motion is reduced from
 });
 
 it("leaves nothing running when it goes away", () => {
-  const unmount = mount();
+  const { unmount } = mount();
   tick(34, 120);
   unmount();
   expect(vi.getTimerCount()).toBe(0);
@@ -230,4 +236,55 @@ it("leaves nothing running when it goes away", () => {
   document.dispatchEvent(new Event("visibilitychange"));
   window.dispatchEvent(new Event("focus"));
   expect(asked()).toBe(before);
+});
+
+it("draws a chat that is already under way once, and then does no work at all", () => {
+  const { unmount } = mount(false);
+  expect(drawn()).toBeGreaterThan(0);
+  const once = drawn();
+  expect(pending.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  tick(34, 300);
+  expect(drawn()).toBe(once);
+  unmount();
+});
+
+it("hands the picture over once the A has risen away, and stops asking for frames", () => {
+  const { unmount, set } = mount(true);
+  set(false);
+  for (let i = 0; i < 160 && pending.size > 0; i += 1) {
+    tick(50);
+    frame();
+  }
+  expect(pending.size).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  const settled = drawn();
+  tick(50, 100);
+  expect(drawn()).toBe(settled);
+  unmount();
+});
+
+it("goes back to drawing frames when the A is asked for again", () => {
+  const { unmount, set } = mount(false);
+  expect(pending.size).toBe(0);
+  set(true);
+  expect(pending.size).toBe(1);
+  expect(vi.getTimerCount()).toBe(1);
+  unmount();
+});
+
+it("draws nothing while the window is not the one in use", () => {
+  const { unmount } = mount(true);
+  vi.mocked(document.hasFocus).mockReturnValue(false);
+  const before = drawn();
+  for (let i = 0; i < 30; i += 1) {
+    tick(50);
+    frame();
+  }
+  expect(drawn()).toBe(before);
+  vi.mocked(document.hasFocus).mockReturnValue(true);
+  tick(50);
+  frame();
+  expect(drawn()).toBeGreaterThan(before);
+  unmount();
 });

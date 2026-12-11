@@ -6,6 +6,27 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.40.1] - 2026-12-11
+
+### Changed
+
+- Only the first window opens with the app. The windows opened after it are no longer brought back
+  the next time: they, and what each one had on screen, are forgotten when they close or the app quits.
+- When the first window closes while others stay, the next one becomes the first: the browser's pages
+  move to it, with their tabs, and the companion follows. Before, the pages went with the window that
+  closed, and the other windows said the browser lives in the first window.
+- The chat's ASCII background does far less work. While the A is on screen it is drawn from a table of
+  characters instead of text, and only while the window is in use and the chat is in view. Once the chat
+  has begun it is drawn one time and the browser slides it slowly up and back, with no script running;
+  the cursor no longer lights it there. Spinners and other looping animations stop while the window is
+  not the one in use, the workbench world stands still, a dozing companion uses fewer frames, and the
+  files of the worktree are read less often while no window is in use.
+
+### Fixed
+
+- Reviewing decisions: approving or rejecting one no longer sends the counter back to 1. The decisions
+  keep the order they were recorded in, and the review moves on to the next open one.
+
 ## [0.40.0] - 2026-12-08
 
 ### Added
