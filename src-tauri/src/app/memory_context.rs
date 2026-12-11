@@ -13,7 +13,8 @@ use crate::domain::memory::refuse_secrets;
 use crate::domain::memory_context::{KEPT_VERSIONS, estimate_tokens};
 use crate::domain::time::now_rfc3339;
 use crate::domain::{
-    ContextDoc, ContextKind, ContextWrite, Error, ErrorCode, MemoryAuthor, Result,
+    ChatItem, ChatRole, ContextDoc, ContextKind, ContextWrite, Error, ErrorCode, MemoryAuthor,
+    Result,
 };
 use crate::ports::Store;
 
@@ -167,16 +168,14 @@ pub fn update_for(
             continue;
         };
         let known = seen.get(&kind).copied();
-        // Nobody has written it and the agent was never told otherwise: nothing to say.
-        if doc.version == 0 && known.is_none() {
-            continue;
-        }
+        // A document nobody has written is still introduced once: an agent that never hears it
+        // exists never starts it.
         if known == Some(doc.version) {
             continue;
         }
         seen.insert(kind, doc.version);
         let body = if doc.body.is_empty() {
-            "(empty)"
+            "(empty: nobody has written it yet. Start it with `memory_context_put`, base_version 0, as soon as you learn something that belongs here)"
         } else {
             doc.body.as_str()
         };
@@ -191,9 +190,42 @@ pub fn update_for(
         return None;
     }
     Some(format!(
-        "[Ataraxia contextual memory] Notes kept for you across conversations. If this appears more than once in the conversation, the latest copy replaces the earlier ones. User is who the developer is and how to work with them (every workspace); Journal is your trajectory in this workspace and where to pick things up again. Update them with `memory_context_put`, giving the version you read. When you start a subagent, paste what it needs from them into its prompt: it does not see them.\n{}\n",
+        "[Ataraxia contextual memory] Notes kept for you across conversations. If this appears more than once in the conversation, the latest copy replaces the earlier ones. User is the developer as a person, for every workspace and project: language, how they like answers and to work, their preferences and particularities. Nothing that names a project, a repository, an account or a role (that goes to Journal or to a note); Journal is your trajectory in this workspace and where to pick things up again. They stay useful only if you keep them: do not wait to be asked, and do it quietly, in the same turn, without announcing it. Update User as soon as the developer shows something lasting about themselves (a preference, a correction, how they want you to answer, their role or goals). Update Journal when you finish a piece of work, when the developer changes direction, when you learn where something lives or why, and before a long conversation is compacted. Read the current copy, merge your change into it, and write it with `memory_context_put`, giving the version you read. When you start a subagent, paste what it needs from them into its prompt: it does not see them.\n{}\n",
         parts.join("")
     ))
+}
+
+/// How many messages from the developer pass between one reminder and the next.
+const REMIND_EVERY: usize = 3;
+
+/// The tools that write to the memory, whatever name a harness gives them (`mcp__ataraxia__...`).
+const WRITES: [&str; 4] = [
+    "memory_create",
+    "memory_update",
+    "memory_merge",
+    "memory_context_put",
+];
+
+/// A reminder, to go with the developer's next message, when the agent has let several of them pass
+/// without writing to the memory. It is a suggestion the agent may decline: the host cannot know
+/// whether anything durable came up, so it only asks the agent to look. Worked out from the
+/// transcript (`items` is what came before the new message), so it needs no state of its own and
+/// survives a restart; it comes back every [`REMIND_EVERY`] messages until the agent writes.
+pub fn reminder(items: &[ChatItem]) -> Option<String> {
+    let since = items
+        .iter()
+        .rposition(|item| matches!(item, ChatItem::Tool(call) if WRITES.iter().any(|name| call.name.contains(name))))
+        .map_or(0, |at| at + 1);
+    let messages = items[since..]
+        .iter()
+        .filter(|item| matches!(item, ChatItem::Message(message) if message.role == ChatRole::User))
+        .count()
+        + 1;
+    (messages.is_multiple_of(REMIND_EVERY)).then(|| {
+        format!(
+            "[Ataraxia] Optional reminder: {messages} messages from the developer have passed without a memory note or an update of User or Journal. Only if it makes sense: `memory_create` what you learned that is durable; update User only for a lasting trait or preference of the developer that holds in any project; update Journal if you finished something or the direction changed. If nothing applies, ignore this and do not mention it.\n\n"
+        )
+    })
 }
 
 #[cfg(test)]
@@ -316,9 +348,14 @@ mod tests {
         let store = store();
         let workspace = workspace();
         let mut seen = Seen::new();
+        let intro =
+            update_for(&store, workspace, &mut seen).expect("empty documents are introduced");
+        assert!(intro.contains("<user version=\"0\""));
+        assert!(intro.contains("<journal version=\"0\""));
+        assert!(intro.contains("nobody has written it yet"));
         assert!(
             update_for(&store, workspace, &mut seen).is_none(),
-            "nothing written yet"
+            "an empty document is introduced once"
         );
 
         write(
@@ -366,7 +403,8 @@ mod tests {
         )
         .unwrap();
         let mut elsewhere = Seen::new();
-        assert!(update_for(&store, workspace(), &mut elsewhere).is_none());
+        let given = update_for(&store, workspace(), &mut elsewhere).unwrap_or_default();
+        assert!(!given.contains("mine"));
     }
 
     #[test]
@@ -385,5 +423,47 @@ mod tests {
         assert!(update_for(&store, None, &mut Seen::new()).is_none());
         set_enabled(&store, ContextKind::User, true).unwrap();
         assert!(update_for(&store, None, &mut Seen::new()).is_some());
+    }
+
+    fn said(text: &str) -> ChatItem {
+        ChatItem::Message(crate::domain::ChatMessage {
+            id: text.into(),
+            role: ChatRole::User,
+            text: text.into(),
+            turn_id: None,
+            images: Vec::new(),
+        })
+    }
+
+    fn used(name: &str) -> ChatItem {
+        ChatItem::Tool(crate::domain::ToolCallRecord {
+            call_id: Default::default(),
+            turn_id: Default::default(),
+            name: name.into(),
+            input: String::new(),
+            output: None,
+            status: crate::domain::ToolStatus::Done,
+        })
+    }
+
+    #[test]
+    fn the_reminder_comes_every_third_message_until_the_agent_writes() {
+        let mut items = Vec::new();
+        for turn in 1..=7 {
+            let reminded = reminder(&items).is_some();
+            assert_eq!(reminded, turn % 3 == 0, "message {turn}");
+            items.push(said("hi"));
+        }
+        items.push(used("mcp__ataraxia__memory_context_put"));
+        assert!(reminder(&items).is_none(), "the count starts over");
+        items.extend([said("a"), said("b")]);
+        assert!(reminder(&items).is_some(), "three messages after the write");
+    }
+
+    #[test]
+    fn a_read_does_not_count_as_a_write() {
+        let mut items = vec![said("a"), said("b")];
+        items.push(used("memory_search"));
+        assert!(reminder(&items).is_some());
     }
 }

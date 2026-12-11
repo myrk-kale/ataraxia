@@ -1203,7 +1203,7 @@ impl AgentHost {
             .ok()
             .flatten()
             .and_then(|session| session.workspace_id);
-        let (backend, guide_intro, config_intro, config_preamble, is_chat, context, notices) = {
+        let (backend, guide_intro, config_intro, config_preamble, is_chat, context, notices, nudge) = {
             let mut sessions = self.inner.sessions.lock();
             let live = sessions
                 .get_mut(session_id)
@@ -1230,6 +1230,12 @@ impl AgentHost {
             } else {
                 Vec::new()
             };
+            // A suggestion, not an order: the agent may find nothing worth saving.
+            let nudge = (live.chat
+                && !is_command
+                && crate::app::memory::enabled(self.inner.store.as_ref()))
+            .then(|| crate::app::memory_context::reminder(&live.transcript))
+            .flatten();
             let context = if live.chat && !is_command {
                 let before = live.context_seen.clone();
                 crate::app::memory_context::update_for(
@@ -1262,6 +1268,7 @@ impl AgentHost {
                 live.chat,
                 context,
                 notices,
+                nudge,
             )
         };
 
@@ -1290,6 +1297,9 @@ impl AgentHost {
         }
         if let Some((context, _)) = &context {
             sent.push_str(context);
+        }
+        if let Some(text) = &nudge {
+            sent.push_str(text);
         }
         for notice in &notices {
             sent.push_str("[Ataraxia] ");
@@ -4126,8 +4136,8 @@ mod tests {
             )
         );
         assert!(sent[0].ends_with("second question"));
-        assert_eq!(
-            sent[1], "third question",
+        assert!(
+            sent[1].ends_with("third question") && !sent[1].contains("Context from Ataraxia"),
             "only the first message after a switch carries it"
         );
         let shown = h.host.snapshot(&h.session.id).expect("snapshot");
@@ -4461,7 +4471,11 @@ mod tests {
             "a change comes with the next message: {}",
             sent[1]
         );
-        assert_eq!(sent[2], "third", "an unchanged document is not repeated");
+        // The third message also carries the reminder to write to the memory, but not the document.
+        assert!(
+            sent[2].ends_with("third") && !sent[2].contains("<user"),
+            "an unchanged document is not repeated"
+        );
         // What the developer sees is what they typed.
         let shown = h.host.snapshot(&h.session.id).expect("snapshot");
         assert!(shown.items.iter().all(|item| match item {
@@ -4579,6 +4593,9 @@ mod tests {
     #[test]
     fn news_from_the_workbench_goes_with_the_message_and_not_into_what_the_chat_shows() {
         let mut h = harness();
+        for kind in crate::domain::ContextKind::ALL {
+            crate::app::memory_context::set_enabled(h.store.as_ref(), kind, false).unwrap();
+        }
         let prompts = Arc::new(Mutex::new(Vec::new()));
         h.host
             .backends

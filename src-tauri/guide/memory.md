@@ -88,9 +88,11 @@ its `max_tokens`. When one changes (you, the developer or another chat of the wo
 the next message carries the new full text; if the text appears more than once in the conversation,
 the latest copy is the one that counts.
 
-- **User** is the only global document: who the developer is, how they like to work, their goals and
-  particularities, so you can talk to them the way they want. Write what is stable and was shown
-  (said or repeatedly confirmed), not a one-off remark.
+- **User** is the only global document: the developer as a person, so you can talk to them the way
+  they want in any project: language, how they like answers and to work, their preferences and
+  particularities. Write what is stable and was shown (said or repeatedly confirmed), not a one-off
+  remark. Keep out of it anything tied to a project, repository, account, username or role ("owner
+  of X"): that is the Journal's or a note's.
 - **Journal** belongs to this workspace: your trajectory in it, and where to pick things up again.
   It is a meta-memory. Prefer references (a memory id to `memory_get`, a chat title to read with
   `chats_read`, a file, a PR) to copies of their contents.
@@ -104,9 +106,22 @@ drop what still matters. The tool refuses, and says why:
 - a body over the limit (the answer has the count): consolidate it (merge what repeats, drop what is
   stale, shorten) and write again.
 
-Update the Journal when you finish a piece of work, when the developer changes direction, and before
-a long conversation would be compacted; update User when you learn something lasting about the
-developer. Secrets are refused. The developer can read, edit, restore earlier versions of and switch
+Do not wait to be asked, and do not announce it: write in the same turn. A document that arrives as
+`(empty)` is yours to start (`base_version` 0).
+
+- Update the Journal when you finish a piece of work, when the developer changes direction, when you
+  learn where something lives or why, and before a long conversation would be compacted.
+- Update User when the developer shows a lasting trait or preference that holds in any project: a
+  correction, how they want answers, how they like to work. One clear sign is enough; a one-off
+  remark is not.
+- Before you end a turn in which you changed or learned something, check once: is there a memory to
+  save, a note to `memory_update`, a document to write?
+
+Every third message of the developer without a write to memory (`memory_create`, `memory_update`,
+`memory_merge` or `memory_context_put`), Ataraxia adds an optional reminder to the message. It is a
+suggestion: if nothing durable came up, ignore it and do not mention it.
+
+Secrets are refused. The developer can read, edit, restore earlier versions of and switch
 off each document. A subagent does not see them: paste what it needs into its prompt. Helper
 conversations (BTW, decisions, analysis) do not receive them either.
 
