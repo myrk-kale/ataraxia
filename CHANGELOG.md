@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.41.0] - 2026-12-11
+
 ### Changed
 
 - Agents now keep the memory on their own. The first message of a chat carries a separate Memory protocol
