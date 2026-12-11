@@ -32,6 +32,8 @@ import { BtwPalette } from "../btw/BtwPalette";
 import { ChatPanel } from "../chat/ChatPanel";
 import { CodeSpace } from "../code/CodeSpace";
 import { DecisionsReview } from "../decisions/DecisionsReview";
+import { useIsHostWindow } from "../lib/useHostWindow";
+import { useWindowIdle } from "../lib/useWindowIdle";
 import { FlowSpace } from "../flow/FlowSpace";
 import { waitingForApproval } from "../workbench/model";
 import { useWorkbench } from "../workbench/useWorkbench";
@@ -83,7 +85,6 @@ import {
   workspaceCreateBranch,
   workspaceFetchBranches,
   workspaceGoToBranch,
-  windowLabel,
   windowOpen,
   type BranchView,
   type ProviderKind,
@@ -282,12 +283,9 @@ export function AppShell() {
   useUsageLimitStop(allSessions, setError);
   const liveStatuses = useLiveStatus(allSessions);
   const roster = useRoster(workspace.selected_workspace_id);
-  // The first window hosts the built-in browser's pages; the others say so instead of showing it.
-  const [windowName, setWindowName] = useState<string | null>(null);
-  useEffect(() => {
-    void windowLabel().then(setWindowName).catch(() => setWindowName("main"));
-  }, []);
-  const hostsBrowser = windowName === null || windowName === "main";
+  // The first window open hosts the built-in browser's pages; the others say so instead of showing it.
+  const hostsBrowser = useIsHostWindow();
+  useWindowIdle();
   // A chat read on its own, in the workbench's drawer.
   const sideChat = (item: ChatSession) => (
     <ErrorBoundary key={item.id} label="Side chat">

@@ -5,6 +5,9 @@ import "./manta.css";
 import { glassWave, knockDepth } from "./knock";
 import { Animator, type Mood } from "./mood";
 
+/** The longest a dozing companion goes between two frames: 20 a second is plenty for a breath. */
+const DOZE_FRAME_MS = 50;
+
 /** What the screen around the body can ask of it. */
 export type LiquidPetHandle = {
   /** A click: it answers, and answers differently the more it is clicked. */
@@ -148,6 +151,12 @@ export function LiquidPet({
     let lastDisplayFrame = last;
     const paint = (now: number) => {
       lastDisplayFrame = now;
+      // Dozing, it only breathes: a third of the frames show the same. Any touch wakes it, and it
+      // is back at the full rate on the next frame.
+      if (animator.current.mood === "sleepy" && now - last < DOZE_FRAME_MS && (now - knockStart.current) / 1000 > 2.05) {
+        frame = requestAnimationFrame(paint);
+        return;
+      }
       loop(Math.max(now, last));
       frame = requestAnimationFrame(paint);
     };

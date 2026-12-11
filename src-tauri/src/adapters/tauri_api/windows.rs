@@ -4,23 +4,30 @@
 //! (kept under its name, see `WorkspaceService::window`), and the work behind them (agents,
 //! terminals, git) is shared. A chat can be open in two windows, and both follow it.
 //!
-//! The first window is `main`; the others are `w-2`, `w-3`, and so on. The ones left open when the
-//! app quits come back the next time, each where it was.
+//! The first window is `main`; the others are `w-2`, `w-3`, and so on. Only `main` comes back when
+//! the app is opened again: the others are forgotten when they close or the app quits. The first
+//! window of those still open hosts the built-in browser's pages; when it closes, the next one takes
+//! them over and becomes the first.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Manager, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindowBuilder, WindowEvent};
 
 use super::{AppState, map_error};
 use crate::app::workspace::{MAIN_WINDOW, WorkspaceService};
 use crate::domain::ids::{SessionId, WorkspaceId};
 use crate::domain::{Error, ErrorCode, Result};
 
-/// The windows to bring back, as a JSON list of labels (the first window is not in it).
+/// Older versions kept the windows to bring back here, as a JSON list of labels. Nothing is
+/// restored any more; the key is only read to clean up what an earlier run left.
 const PREF_OPEN_WINDOWS: &str = "open_windows";
 const EXTRA_PREFIX: &str = "w-";
+/// Told to every window when the first one changes, so the one that is first now can take the
+/// browser's pages and the companion.
+pub const HOST_EVENT: &str = "windows://host";
+const BROWSER_PREFIX: &str = "browser-";
 
-/// Set when the app is quitting, so that the windows closed by it are not forgotten.
+/// Set when the app is quitting, so that the browser's pages are not handed over window by window.
 static QUITTING: AtomicBool = AtomicBool::new(false);
 
 /// Whether `label` is a window of the app (and not a page of the built-in browser).
@@ -66,21 +73,19 @@ pub fn any_shown(app: &AppHandle) -> bool {
         })
 }
 
+/// Whether one of the windows is the one in use.
+pub fn any_focused(app: &AppHandle) -> bool {
+    labels(app).into_iter().any(|label| {
+        app.get_window(&label)
+            .is_some_and(|window| window.is_focused().unwrap_or(false))
+    })
+}
+
 fn service<'a>(state: &'a AppState, window: &'a str) -> WorkspaceService<'a> {
     WorkspaceService {
         window: Some(window),
         git: state.git.as_ref(),
         store: state.store.as_ref(),
-    }
-}
-
-fn remember_open(app: &AppHandle, state: &AppState) {
-    let extra: Vec<String> = labels(app)
-        .into_iter()
-        .filter(|label| label != MAIN_WINDOW)
-        .collect();
-    if let Ok(json) = serde_json::to_string(&extra) {
-        let _ = state.store.set_preference(PREF_OPEN_WINDOWS, &json);
     }
 }
 
@@ -158,7 +163,6 @@ fn open(
         let _ = fresh.clear_view();
         return Err(error);
     }
-    remember_open(app, state);
     Ok(label)
 }
 
@@ -199,39 +203,82 @@ pub fn window_label(window: tauri::Window) -> String {
     window.label().to_string()
 }
 
-/// Brings back the windows that were open when the app last quit.
-pub fn restore(app: &AppHandle, state: &AppState) {
+/// The label of the window that hosts the browser's pages and the companion: the first one open.
+#[tauri::command]
+pub fn window_host(app: AppHandle) -> String {
+    labels(&app)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| MAIN_WINDOW.to_string())
+}
+
+/// Only the first window opens with the app. What the extra windows of an earlier run kept (the
+/// view of each, and the list of them) is dropped, so a closed or crashed run leaves nothing behind.
+pub fn forget_saved(state: &AppState) {
     let Some(json) = state.store.get_preference(PREF_OPEN_WINDOWS).ok().flatten() else {
         return;
     };
-    let Ok(saved) = serde_json::from_str::<Vec<String>>(&json) else {
+    if let Ok(saved) = serde_json::from_str::<Vec<String>>(&json) {
+        for label in saved.iter().filter(|label| label.starts_with(EXTRA_PREFIX)) {
+            let _ = service(state, label).clear_view();
+        }
+    }
+    let _ = state.store.set_preference(PREF_OPEN_WINDOWS, "[]");
+}
+
+/// The first window is closing while others stay: its pages move to the next window while both are
+/// alive, because a page goes with the window it is drawn in.
+fn hand_over_browser(app: &AppHandle, closing: &str) {
+    if QUITTING.load(Ordering::SeqCst) {
+        return;
+    }
+    let open = labels(app);
+    if open.first().map(String::as_str) != Some(closing) {
+        return;
+    }
+    let Some(next) = open
+        .iter()
+        .find(|label| *label != closing)
+        .and_then(|label| app.get_window(label))
+    else {
         return;
     };
-    for (index, label) in saved.iter().enumerate() {
-        if label.starts_with(EXTRA_PREFIX) && app.get_window(label).is_none() {
-            if let Err(error) = create(app, label, index + 1) {
-                eprintln!("ataraxia: could not bring back window {label}: {error}");
+    for (label, webview) in app.webviews() {
+        if label.starts_with(BROWSER_PREFIX) {
+            if let Err(error) = webview.reparent(&next) {
+                eprintln!(
+                    "ataraxia: could not move {label} to {}: {error}",
+                    next.label()
+                );
             }
         }
     }
+    if let Some(state) = app.try_state::<AppState>() {
+        // The next window has not measured the browser's view yet: the pages wait out of sight
+        // until it says where they go.
+        state.browser.set_visible(false);
+    }
 }
 
-/// A closed window is forgotten, unless the whole app is closing: then it returns next time.
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
-    if !matches!(event, WindowEvent::Destroyed) {
-        return;
-    }
     let label = window.label();
-    if is_app_window(label) {
-        super::pet::close_when_alone(window.app_handle(), label);
-    }
-    if label == MAIN_WINDOW || !label.starts_with(EXTRA_PREFIX) || QUITTING.load(Ordering::SeqCst) {
-        return;
-    }
     let app = window.app_handle();
-    if let Some(state) = app.try_state::<AppState>() {
-        let _ = service(&state, label).clear_view();
-        remember_open(app, &state);
+    match event {
+        WindowEvent::CloseRequested { .. } if is_app_window(label) => hand_over_browser(app, label),
+        WindowEvent::Destroyed => {
+            if is_app_window(label) {
+                super::pet::close_when_alone(app, label);
+                // Which window is first may have changed.
+                let _ = app.emit(HOST_EVENT, ());
+            }
+            // A window that closes is forgotten, even with the app: only the first comes back.
+            if label.starts_with(EXTRA_PREFIX) {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = service(&state, label).clear_view();
+                }
+            }
+        }
+        _ => {}
     }
 }
 
