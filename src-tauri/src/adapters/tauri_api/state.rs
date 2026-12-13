@@ -162,13 +162,13 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     if let Some(index) = &guide {
         engine.set_workbench_guide(index.clone());
     }
-    agents.set_reviewer(Arc::new(
-        crate::app::permission_review::EngineReviewer::new(&engine),
-    ));
+    let reviewer = Arc::new(crate::app::permission_review::EngineReviewer::new(&engine));
+    agents.set_reviewer(reviewer.clone());
     agents.set_preface(Arc::new(crate::app::workbench::EngineWorkbench::new(
         &engine,
     )));
     if let Some(api) = &api {
+        api.set_reviewer(reviewer);
         api.set_anchor(Arc::clone(&engine) as Arc<dyn crate::api::Anchor>);
         api.set_code_graph(Arc::clone(&engine) as Arc<dyn crate::api::CodeGraph>);
         api.set_scheduler(Arc::clone(&engine) as Arc<dyn crate::api::Scheduling>);

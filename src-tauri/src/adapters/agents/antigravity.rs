@@ -12,15 +12,137 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use super::backend::{
-    AgentBackend, BackendContext, BackendSession, Launch, api_env, compose_env, profile_args,
-    profile_program,
+    API_SESSION_ENV, API_TOKEN_ENV, API_URL_ENV, AgentBackend, BackendContext, BackendEvent,
+    BackendSession, Launch, api_env, compose_env, profile_args, profile_program,
 };
 use super::isolated_home;
 use super::opencode::{Dialect, launch_acp};
-use super::process::resolve_binary;
+use super::process::{ManagedProcess, SpawnSpec, resolve_binary};
+use crate::domain::usage::{UsageGroup, UsageWindow, UsageWindowKind};
 use crate::domain::{Error, ErrorCode, Result};
+
+const MIN_USAGE_VERSION: (u32, u32, u32) = (1, 5, 22);
+const USAGE_REFRESH: Duration = Duration::from_secs(60);
+
+fn cli_version(line: &str) -> Option<(u32, u32, u32)> {
+    let version = line.split_whitespace().last()?.trim_start_matches('v');
+    let mut parts = version.split(['-', '+']).next()?.split('.');
+    Some((
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ))
+}
+
+fn usage_groups(stdout: &str) -> Vec<UsageGroup> {
+    use serde_json::Value;
+    let Some(groups) = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|frame| {
+            frame
+                .pointer("/command/data/groups")
+                .and_then(Value::as_array)
+                .cloned()
+        })
+    else {
+        return Vec::new();
+    };
+    groups
+        .iter()
+        .filter_map(|group| {
+            let name = group.get("name")?.as_str()?.to_owned();
+            let mut windows: Vec<_> = group
+                .get("buckets")?
+                .as_array()?
+                .iter()
+                .filter_map(|bucket| {
+                    let kind = match bucket.get("window")?.as_str()? {
+                        "5h" => UsageWindowKind::FiveHour,
+                        "weekly" => UsageWindowKind::Weekly,
+                        _ => return None,
+                    };
+                    let remaining = bucket.get("remaining_fraction")?.as_f64()?;
+                    if !(0.0..=1.0).contains(&remaining) {
+                        return None;
+                    }
+                    let resets_at =
+                        bucket
+                            .get("reset_time")
+                            .and_then(Value::as_str)
+                            .and_then(|reset| {
+                                time::OffsetDateTime::parse(
+                                    reset,
+                                    &time::format_description::well_known::Rfc3339,
+                                )
+                                .ok()
+                                .map(time::OffsetDateTime::unix_timestamp)
+                            });
+                    Some(UsageWindow::new(kind, (1.0 - remaining) * 100.0, resets_at))
+                })
+                .collect();
+            windows.sort_by_key(|window| window.kind == UsageWindowKind::Weekly);
+            (!windows.is_empty()).then_some(UsageGroup { name, windows })
+        })
+        .collect()
+}
+
+fn quota_command(spec: &SpawnSpec) -> Option<String> {
+    let (finished, result) = std::sync::mpsc::channel();
+    let stdout = Arc::new(parking_lot::Mutex::new(String::new()));
+    let output = Arc::clone(&stdout);
+    let process = ManagedProcess::spawn(
+        spec,
+        move |line| {
+            let mut output = output.lock();
+            if output.len() + line.len() < 256 * 1024 {
+                output.push_str(&line);
+                output.push('\n');
+            }
+        },
+        move |exit| {
+            let _ = finished.send(exit.code == Some(0));
+        },
+    )
+    .ok()?;
+    match result.recv_timeout(Duration::from_secs(20)) {
+        Ok(true) => Some(std::mem::take(&mut *stdout.lock())),
+        Ok(false) => None,
+        Err(_) => {
+            process.kill();
+            None
+        }
+    }
+}
+
+fn report_usage(mut spec: SpawnSpec, emit: &dyn Fn(BackendEvent)) {
+    spec.args.push("--version".into());
+    let version = quota_command(&spec).and_then(|output| output.lines().find_map(cli_version));
+    if let Some(version) = version
+        && version < MIN_USAGE_VERSION
+    {
+        emit(BackendEvent::GroupedUsage {
+            groups: Vec::new(),
+            warning: Some(format!(
+                "Antigravity CLI {}.{}.{} is installed. Update to 1.5.22 or later to see usage limits.",
+                version.0, version.1, version.2
+            )),
+        });
+        return;
+    }
+    spec.args.pop();
+    spec.args.extend(["usage".into(), "--json".into()]);
+    let groups = quota_command(&spec).map_or_else(Vec::new, |output| usage_groups(&output));
+    if !groups.is_empty() || version.is_some() {
+        emit(BackendEvent::GroupedUsage {
+            groups,
+            warning: None,
+        });
+    }
+}
 
 const BINARY_NAME: &str = "agy";
 const OVERRIDE_ENV: &str = "ATARAXIA_ANTIGRAVITY_BIN";
@@ -81,10 +203,30 @@ impl AgentBackend for AntigravityBackend {
         self.command(None).map(|_| ())
     }
 
-    fn start(&self, ctx: BackendContext) -> Result<Arc<dyn BackendSession>> {
-        let (program, args) = self
+    fn start(&self, mut ctx: BackendContext) -> Result<Arc<dyn BackendSession>> {
+        let (program, mut args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
+        if ctx.reviewer.is_some() && !ctx.read_only && matches!(self.launcher, Launcher::Resolve) {
+            if args.iter().any(|arg| {
+                arg.trim_start_matches('-').split('=').next()
+                    == Some("dangerously-skip-permissions")
+            }) {
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    "Antigravity cannot forward approvals with permission bypass enabled.",
+                ));
+            }
+            let acp = args.len() - 1;
+            args.splice(
+                acp..acp,
+                [
+                    "--settings".to_owned(),
+                    r#"{"toolPermission":"strict"}"#.to_owned(),
+                ],
+            );
+            args.push("--sandbox".into());
+        }
         let mut env = vec![(NO_UPDATE_ENV.to_string(), "true".to_string())];
         env.extend(compose_env(
             api_env(ctx.session_id, ctx.api.as_ref()),
@@ -106,7 +248,54 @@ impl AgentBackend for AntigravityBackend {
                 "could not isolate Antigravity's configuration",
             ));
         }
-        launch_acp(
+        let refresh = if matches!(self.launcher, Launcher::Resolve) && !ctx.read_only {
+            let spec = SpawnSpec {
+                program: program.clone(),
+                args: profile_args(ctx.launch.as_ref(), Vec::new()),
+                cwd: ctx.cwd.clone(),
+                env: env
+                    .iter()
+                    .filter(|(key, _)| {
+                        !matches!(key.as_str(), API_SESSION_ENV | API_TOKEN_ENV | API_URL_ENV)
+                    })
+                    .cloned()
+                    .collect(),
+                env_remove: [API_SESSION_ENV, API_TOKEN_ENV, API_URL_ENV]
+                    .map(str::to_owned)
+                    .to_vec(),
+            };
+            let emit = Arc::clone(&ctx.emit);
+            let last = parking_lot::Mutex::new(None::<Instant>);
+            let refresh = Arc::new(move || {
+                let mut last = last.lock();
+                if last.is_some_and(|time| time.elapsed() < USAGE_REFRESH) {
+                    return;
+                }
+                *last = Some(Instant::now());
+                let spec = SpawnSpec {
+                    program: spec.program.clone(),
+                    args: spec.args.clone(),
+                    cwd: spec.cwd.clone(),
+                    env: spec.env.clone(),
+                    env_remove: spec.env_remove.clone(),
+                };
+                let emit = Arc::clone(&emit);
+                std::thread::spawn(move || report_usage(spec, emit.as_ref()));
+            });
+            let after_turn = Arc::clone(&refresh);
+            let emit = Arc::clone(&ctx.emit);
+            ctx.emit = Arc::new(move |event| {
+                let finished = matches!(event, BackendEvent::TurnDone { .. });
+                emit(event);
+                if finished {
+                    after_turn();
+                }
+            });
+            Some(refresh)
+        } else {
+            None
+        };
+        let session = launch_acp(
             Dialect::Antigravity,
             ctx,
             program,
@@ -114,7 +303,11 @@ impl AgentBackend for AntigravityBackend {
             env,
             Vec::new(),
             None,
-        )
+        )?;
+        if let Some(refresh) = refresh {
+            refresh();
+        }
+        Ok(session)
     }
 }
 
@@ -127,6 +320,26 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn reports_rolling_quotas_separately_for_each_model_group() {
+        let output = json!({"command":{"data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"window":"weekly","remaining_fraction":0.98},
+                {"window":"5h","remaining_fraction":0.94,"reset_time":"2026-12-13T20:10:53Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_fraction":1.0}]}
+        ]}}});
+        let groups = usage_groups(&output.to_string());
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].windows[0].kind, UsageWindowKind::FiveHour);
+        assert_eq!(groups[0].windows[0].used_percent, 6);
+        assert!(groups[0].windows[0].resets_at.is_some());
+        assert_eq!(groups[0].windows[1].used_percent, 2);
+        assert_eq!(groups[1].windows[0].used_percent, 0);
+        assert!(cli_version("agy v1.5.21") < Some(MIN_USAGE_VERSION));
+        assert_eq!(cli_version("1.5.22"), Some(MIN_USAGE_VERSION));
+    }
     use crate::adapters::agents::backend::BackendEvent;
     use crate::domain::ids::{SessionId, TurnId};
 
@@ -185,6 +398,7 @@ mod tests {
         agent: Option<&'a str>,
         resume: Option<&'a str>,
         servers: Option<serde_json::Value>,
+        reviewer: Option<Arc<dyn crate::ports::PermissionReviewer>>,
     }
 
     impl<'a> Setup<'a> {
@@ -197,15 +411,20 @@ mod tests {
                 agent: None,
                 resume: None,
                 servers: None,
+                reviewer: None,
             }
         }
 
         fn start(self) -> Result<Harness> {
             let (sender, events) = mpsc::channel();
             let sender = Mutex::new(sender);
+            let api = self.reviewer.as_ref().map(|_| crate::ports::ApiAccess {
+                url: "http://127.0.0.1:1".into(),
+                token: "mock".into(),
+            });
             let session = self.backend.start(BackendContext {
                 launch: None,
-                reviewer: None,
+                reviewer: self.reviewer,
                 read_only: self.read_only,
                 session_id: SessionId::new(),
                 cwd: std::env::temp_dir(),
@@ -214,7 +433,7 @@ mod tests {
                 effort: self.effort.map(str::to_string),
                 agent: self.agent.map(str::to_string),
                 resume: self.resume.map(str::to_string),
-                api: None,
+                api,
                 config: super::super::config::AgentConfiguration {
                     mcp_servers: self
                         .servers
@@ -228,6 +447,60 @@ mod tests {
             })?;
             Ok(Harness { session, events })
         }
+    }
+
+    #[test]
+    fn managed_agy_forwards_app_calls_and_returns_denials_without_a_modal() {
+        #[derive(Default)]
+        struct Reviewer(Mutex<Vec<crate::evaluator::action::Action>>);
+        impl crate::ports::PermissionReviewer for Reviewer {
+            fn review(&self, _: SessionId, _: &str) -> bool {
+                panic!("Antigravity must use the contextual reviewer");
+            }
+            fn review_action(
+                &self,
+                _: SessionId,
+                action: &crate::evaluator::action::Action,
+                _: Option<&std::path::Path>,
+            ) -> std::result::Result<(), String> {
+                self.0.lock().push(action.clone());
+                Err("Probe denied".into())
+            }
+        }
+        let reviewer = Arc::new(Reviewer::default());
+        let mut setup = Setup::new(mock(None));
+        setup.reviewer = Some(reviewer.clone());
+        setup.agent = Some("plan");
+        let harness = setup.start().expect("start");
+        assert!(harness.session.options().agents.is_empty());
+        assert!(harness.say("state").contains("mode=default"));
+        assert!(
+            harness
+                .session
+                .apply_settings(None, Some("low"), Some("auto"))
+        );
+        assert!(harness.say("state").contains("thinking=low mode=default"));
+        harness
+            .session
+            .prompt(TurnId::new(), "permission-probe")
+            .unwrap();
+        let events = harness.until_done(Duration::from_secs(10));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, BackendEvent::Permission { .. }))
+        );
+        let replies: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                BackendEvent::Delta { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, ["allow\n", "deny\n"]);
+        let calls = reviewer.0.lock();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].command.as_deref(), Some("printf probe"));
     }
 
     #[test]

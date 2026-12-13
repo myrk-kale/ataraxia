@@ -268,6 +268,7 @@ pub(super) fn launch_acp(
             && !ctx.read_only
             && super::cursor::auto_review_on(),
         reviewer: ctx.reviewer.clone(),
+        app_api: ctx.api.is_some(),
         session_id: ctx.session_id,
         me: OnceLock::new(),
         roots: std::iter::once(ctx.cwd.clone())
@@ -454,6 +455,7 @@ impl Opener {
             self.effort.as_deref(),
             self.agent.as_deref(),
         );
+        shared.enforce_agy_mode()?;
         if self.read_only && !shared.runs_read_only() {
             return Err(Error::new(
                 ErrorCode::Unsupported,
@@ -963,6 +965,7 @@ struct AcpShared {
     roots: Vec<PathBuf>,
     /// Vouches for the requests the rules leave in doubt, so they need not reach the person.
     reviewer: Option<Arc<dyn crate::ports::PermissionReviewer>>,
+    app_api: bool,
     session_id: crate::domain::ids::SessionId,
     /// This value, for the threads that outlive a call.
     me: OnceLock<std::sync::Weak<AcpShared>>,
@@ -1060,6 +1063,9 @@ impl AcpShared {
     /// ever runs in a mode that does not write, whatever was chosen.
     fn mode_for(&self, agent: Option<&str>) -> Result<Option<String>> {
         if !self.read_only {
+            if self.agy_managed() {
+                return Ok(Some("default".into()));
+            }
             return Ok(agent.map(str::to_string));
         }
         if let Some(agent) = agent.filter(|agent| self.dialect.read_only_modes().contains(agent)) {
@@ -1077,6 +1083,36 @@ impl AcpShared {
                     ),
                 )
             })
+    }
+
+    fn agy_managed(&self) -> bool {
+        self.dialect == Dialect::Antigravity && !self.read_only && self.reviewer.is_some()
+    }
+
+    fn enforce_agy_mode(&self) -> Result<()> {
+        if !self.agy_managed() {
+            return Ok(());
+        }
+        let mode = || {
+            self.config
+                .lock()
+                .iter()
+                .find(|option| option.is("mode", "mode"))
+                .cloned()
+        };
+        if let Some(option) = mode() {
+            if option.current == "default" {
+                return Ok(());
+            }
+            self.set_to(&option.id, Some("default"))?;
+            if mode().is_some_and(|option| option.current == "default") {
+                return Ok(());
+            }
+        }
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "Antigravity could not switch to a mode that forwards permissions to Ataraxia.",
+        ))
     }
 
     /// False when the session reports a mode that writes.
@@ -1641,8 +1677,79 @@ impl AcpShared {
                 _ => {}
             }
         }
+        if self.agy_managed()
+            && let (Some(reviewer), Some(me)) = (
+                self.reviewer.clone(),
+                self.me.get().and_then(|me| me.upgrade()),
+            )
+        {
+            let app_mcp = self.app_api && agy_app_mcp(&tool_call);
+            let action = agy_permission_action(&tool_call);
+            drop(state);
+            thread::spawn(move || {
+                let outcome = if app_mcp {
+                    Ok(())
+                } else if let Some(action) = action {
+                    match action
+                        .command
+                        .as_deref()
+                        .and_then(crate::domain::watchers::watcher_in)
+                    {
+                        Some(watcher) => Err(crate::domain::watchers::refusal(watcher)),
+                        None => reviewer.review_action(
+                            me.session_id,
+                            &action,
+                            me.roots.first().map(PathBuf::as_path),
+                        ),
+                    }
+                } else {
+                    Err(
+                        "Antigravity did not provide the arguments needed to review this action."
+                            .into(),
+                    )
+                };
+                me.finish_agy_review(queued, outcome);
+            });
+            return;
+        }
         state.queue.push_back(queued);
         self.pump_permissions(&mut state);
+    }
+
+    fn finish_agy_review(
+        &self,
+        queued: QueuedPermission,
+        outcome: std::result::Result<(), String>,
+    ) {
+        let state = self.state.lock();
+        if state.turn != Some(queued.turn_id) || state.cancel_requested {
+            self.answer(
+                &queued.rpc_id,
+                json!({ "outcome": { "outcome": "cancelled" } }),
+            );
+            return;
+        }
+        let option = if outcome.is_ok() {
+            queued
+                .options
+                .iter()
+                .find(|option| option.kind == "allow_once")
+                .map(|option| option.id.clone())
+        } else {
+            queued
+                .options
+                .iter()
+                .find(|option| option.kind == "reject_once")
+                .map(|option| option.id.clone())
+        };
+        if let Some(option) = option {
+            self.allow_once(&queued.rpc_id, &option);
+        } else {
+            self.answer(
+                &queued.rpc_id,
+                json!({ "outcome": { "outcome": "cancelled" } }),
+            );
+        }
     }
 
     /// The agent is gone: the helper that reviewed its requests is no longer needed.
@@ -1786,6 +1893,13 @@ impl AcpShared {
             (self.emit)(BackendEvent::TurnDone { turn_id, ok: false });
             return;
         }
+        if let Err(error) = self.enforce_agy_mode() {
+            self.state.lock().turn = None;
+            (self.emit)(BackendEvent::Error {
+                message: error.message,
+            });
+            return;
+        }
         let Some(client) = self.client.get() else {
             return;
         };
@@ -1919,9 +2033,10 @@ impl BackendSession for AcpSession {
             efforts: Reasoning::of(&config).choices(),
             agents: values("mode", "mode")
                 .into_iter()
+                .filter(|_| !self.shared.agy_managed())
                 .map(|item| AgentChoice {
-                    id: item.value,
                     label: item.name,
+                    id: item.value,
                     description: item.description,
                 })
                 .collect(),
@@ -2052,6 +2167,61 @@ fn raw_input_text(raw: Option<&Value>) -> Option<String> {
         Some(Value::String(text)) => Some(text.clone()),
         Some(other) => serde_json::to_string_pretty(other).ok(),
     }
+}
+
+/// These server names are assigned by our ACP configuration. The app reviews the actual call
+/// after resolving the operation, whether the agent uses MCP or the HTTP API.
+fn agy_app_mcp(call: &Value) -> bool {
+    if !matches!(
+        call.get("kind").and_then(Value::as_str),
+        Some("other" | "tool")
+    ) {
+        return false;
+    }
+    let tool = call.get("name").and_then(Value::as_str);
+    if tool.is_some_and(|tool| {
+        tool.starts_with("mcp_ataraxia_")
+            || tool.starts_with("mcp_ataraxia-mcp_")
+            || tool.starts_with("mcp_ataraxia_mcp_")
+    }) {
+        return true;
+    }
+    tool == Some("call_mcp_tool")
+        && call.get("rawInput").is_some_and(|raw| {
+            raw.get("ServerName")
+                .and_then(Value::as_str)
+                .is_some_and(|name| matches!(name, "ataraxia" | "ataraxia-mcp"))
+        })
+}
+
+fn agy_permission_action(tool_call: &Value) -> Option<crate::evaluator::action::Action> {
+    use crate::evaluator::action::{Action, ToolKind};
+
+    let kind = tool_call
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or("other");
+    let title = tool_call
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or(kind);
+    let raw = tool_call.get("rawInput").filter(|value| !value.is_null())?;
+    let tool = tool_call
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| title.strip_prefix("Run ").unwrap_or(title));
+    let mut action = Action::from_tool_call(tool, raw.clone());
+    action.paths = request_paths(tool_call);
+    if kind == "execute" {
+        action.kind = ToolKind::Shell;
+        action.command = ["command", "CommandLine"]
+            .iter()
+            .find_map(|name| raw.get(name).and_then(Value::as_str))
+            .filter(|command| !command.trim().is_empty())
+            .map(str::to_owned);
+        action.command.as_ref()?;
+    }
+    Some(action)
 }
 
 /// The files a tool call names: where it says it works, and the path its input carries.

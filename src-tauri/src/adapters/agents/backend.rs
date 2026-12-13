@@ -75,6 +75,10 @@ pub enum BackendEvent {
         plan: Option<String>,
         windows: Vec<UsageWindow>,
     },
+    GroupedUsage {
+        groups: Vec<crate::domain::usage::UsageGroup>,
+        warning: Option<String>,
+    },
     /// Progress inside a subagent's own conversation.
     Subagent {
         id: String,

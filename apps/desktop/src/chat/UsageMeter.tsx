@@ -99,7 +99,10 @@ export function UsageView({
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState({ left: 0, top: 0 });
-  const views = viewUsage(usage, now);
+  const groups = (usage.groups?.length ? usage.groups : [{ name: "", windows: usage.windows }])
+    .map((group) => ({ ...group, views: viewUsage({ ...usage, windows: group.windows }, now) }))
+    .filter((group) => group.views.length > 0);
+  const views = groups.flatMap((group) => group.views);
   if (views.length === 0) {
     return null;
   }
@@ -118,7 +121,9 @@ export function UsageView({
     menuRef.current?.showPopover();
   }
 
-  const spoken = views.map(describeWindow).join(". ");
+  const spoken = groups.map((group) =>
+    [group.name, ...group.views.map(describeWindow)].filter(Boolean).join(". "),
+  ).join(". ");
   return (
     <>
       <button
@@ -173,12 +178,17 @@ export function UsageView({
               </p>
             ) : null}
           </header>
-          {views.map((view) => (
-            <WindowDetails
-              key={view.kind}
-              resetsAt={usage.windows.find((item) => item.kind === view.kind)?.resetsAt ?? null}
-              view={view}
-            />
+          {groups.map((group) => (
+            <div key={group.name} className="grid gap-3.5">
+              {group.name ? <h3 className="text-small font-semibold">{group.name}</h3> : null}
+              {group.views.map((view) => (
+                <WindowDetails
+                  key={view.kind}
+                  resetsAt={group.windows.find((item) => item.kind === view.kind)?.resetsAt ?? null}
+                  view={view}
+                />
+              ))}
+            </div>
           ))}
           <p className="border-t border-cg-line pt-2.5 text-small text-cg-muted">
             Reported {formatAge(usage.updatedAt, now)} by {label}. It updates while the agent works.
@@ -206,7 +216,15 @@ export function UsageMeter({
   const profile = useChatProfile(provider, profileId);
   const usage = useProviderUsage(provider, profile?.id ?? null);
   const tick = useNowSeconds();
-  if (!usage || usage.windows.length === 0) {
+  if (usage?.warning) {
+    return (
+      <span className="flex items-center gap-1 text-small text-cg-amber" title={usage.warning}>
+        <TriangleAlert aria-hidden="true" size={14} />
+        Update agy to 1.5.22+ for usage limits
+      </span>
+    );
+  }
+  if (!usage || (!usage.windows.length && !usage.groups?.length)) {
     return null;
   }
   // The clock only moves every so often; a report that has just come in is never "ahead" of it.
