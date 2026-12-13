@@ -494,12 +494,16 @@ impl Inner {
             all.insert(slot, usage.clone());
             usage
         };
+        self.publish_usage(usage);
+    }
+
+    fn publish_usage(&self, usage: ProviderUsage) {
         if let Ok(json) = serde_json::to_string(&usage) {
-            let key = Self::usage_key(provider, profile.as_deref());
+            let key = Self::usage_key(usage.provider, usage.profile.as_deref());
             if let Err(error) = self.store.set_preference(&key, &json) {
                 eprintln!(
                     "ataraxia: could not keep the limits of {}: {error}",
-                    provider.as_str()
+                    usage.provider.as_str()
                 );
             }
         }
@@ -526,6 +530,7 @@ impl Inner {
             ProviderKind::Claude,
             ProviderKind::Codex,
             ProviderKind::OpenCode,
+            ProviderKind::Antigravity,
             ProviderKind::Fake,
         ] {
             let accounts = std::iter::once(None).chain(
@@ -793,7 +798,7 @@ impl Inner {
                 self.publish_status(session_id, SessionStatus::Ready);
             }
             // Taken before a chat sees events (see `start_session`).
-            BackendEvent::Usage { .. } => {}
+            BackendEvent::Usage { .. } | BackendEvent::GroupedUsage { .. } => {}
             BackendEvent::TurnStarted { turn_id } => {
                 if live.active_turn.is_none() {
                     live.active_turn = Some(turn_id);
@@ -2013,6 +2018,32 @@ impl AgentRuntime for AgentHost {
                 // About the account, not about this chat.
                 BackendEvent::Usage { plan, windows } => {
                     inner.record_usage(provider, usage_profile.clone(), plan, windows)
+                }
+                BackendEvent::GroupedUsage { groups, warning } => {
+                    let slot = (provider, usage_profile.clone());
+                    let mut cache = inner.usage.lock();
+                    if groups.is_empty()
+                        && warning.is_none()
+                        && !cache
+                            .get(&slot)
+                            .cloned()
+                            .or_else(|| inner.stored_usage(provider, usage_profile.as_deref()))
+                            .is_some_and(|previous| previous.warning.is_some())
+                    {
+                        return;
+                    }
+                    let usage = ProviderUsage {
+                        provider,
+                        profile: usage_profile.clone(),
+                        plan: None,
+                        windows: Vec::new(),
+                        groups,
+                        warning,
+                        updated_at: time::OffsetDateTime::now_utc().unix_timestamp(),
+                    };
+                    cache.insert(slot, usage.clone());
+                    drop(cache);
+                    inner.publish_usage(usage);
                 }
                 event => inner.handle(session_id, event),
             }
