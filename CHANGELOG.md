@@ -6,6 +6,27 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.42.1] - 2026-12-13
+
+### Changed
+
+- Antigravity keeps its native sandbox and Auto mode (falling back to default when Auto is unavailable)
+  for terminal commands and file edits, while Ataraxia's contextual evaluator reviews external MCP calls.
+- Built-in harmless Ataraxia tools — including `code_graph`, memory reads and updates (`memory_search`,
+  `memory_get`, `memory_create`, `memory_update`, `memory_link`, `memory_unlink`, `memory_merge`,
+  `memory_context_get`, `memory_context_put`), chat history tools and `ask_user` — run automatically without
+  invoking the evaluator.
+- Refusals from Ataraxia's MCP evaluator return the reason inside the MCP tool result rather than an ACP
+  `reject_once`, guiding the agent to continue via a safe alternative or stop and summarize the prerequisite
+  for your approval without cancelling sibling tool calls or aborting the turn.
+
+### Fixed
+
+- Recognise real `agy acp` frames for Ataraxia MCP calls (`rawInput.ServerName` without a `toolCall.name`
+  field) so built-in tools like `memory_search` and `code_graph` are no longer denied at the ACP gate.
+- Apply workspace roots and deterministic `tiers::precheck` rules before the payload-size guard and model
+  classifier inside `Engine::review_action`, and apply ACP session mode independently of stale saved models.
+
 ## [0.42.0] - 2026-12-13
 
 ### Added

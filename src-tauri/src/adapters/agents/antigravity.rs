@@ -207,24 +207,16 @@ impl AgentBackend for AntigravityBackend {
         let (program, mut args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        if ctx.reviewer.is_some() && !ctx.read_only && matches!(self.launcher, Launcher::Resolve) {
-            if args.iter().any(|arg| {
-                arg.trim_start_matches('-').split('=').next()
-                    == Some("dangerously-skip-permissions")
-            }) {
-                return Err(Error::new(
-                    ErrorCode::Unsupported,
-                    "Antigravity cannot forward approvals with permission bypass enabled.",
-                ));
-            }
-            let acp = args.len() - 1;
-            args.splice(
-                acp..acp,
-                [
-                    "--settings".to_owned(),
-                    r#"{"toolPermission":"strict"}"#.to_owned(),
-                ],
-            );
+        if ctx.reviewer.is_some()
+            && !ctx.read_only
+            && matches!(self.launcher, Launcher::Resolve)
+            && !args.iter().any(|arg| {
+                matches!(
+                    arg.trim_start_matches('-').split('=').next(),
+                    Some("sandbox" | "no-sandbox" | "dangerously-skip-permissions")
+                )
+            })
+        {
             args.push("--sandbox".into());
         }
         let mut env = vec![(NO_UPDATE_ENV.to_string(), "true".to_string())];
@@ -450,57 +442,85 @@ mod tests {
     }
 
     #[test]
-    fn managed_agy_forwards_app_calls_and_returns_denials_without_a_modal() {
-        #[derive(Default)]
-        struct Reviewer(Mutex<Vec<crate::evaluator::action::Action>>);
+    fn managed_agy_runs_native_auto_allows_app_mcp_and_surfaces_native_prompts() {
+        struct Reviewer;
         impl crate::ports::PermissionReviewer for Reviewer {
             fn review(&self, _: SessionId, _: &str) -> bool {
-                panic!("Antigravity must use the contextual reviewer");
+                panic!("Antigravity uses its native evaluator for non-MCP commands");
             }
             fn review_action(
                 &self,
                 _: SessionId,
-                action: &crate::evaluator::action::Action,
+                _: &crate::evaluator::action::Action,
                 _: Option<&std::path::Path>,
             ) -> std::result::Result<(), String> {
-                self.0.lock().push(action.clone());
-                Err("Probe denied".into())
+                panic!("ACP layer must not run Ataraxia's evaluator on native commands");
             }
         }
-        let reviewer = Arc::new(Reviewer::default());
+        let reviewer = Arc::new(Reviewer);
         let mut setup = Setup::new(mock(None));
-        setup.reviewer = Some(reviewer.clone());
+        setup.reviewer = Some(reviewer);
         setup.agent = Some("plan");
         let harness = setup.start().expect("start");
         assert!(harness.session.options().agents.is_empty());
-        assert!(harness.say("state").contains("mode=default"));
+        assert!(harness.say("state").contains("mode=auto"));
         assert!(
             harness
                 .session
-                .apply_settings(None, Some("low"), Some("auto"))
+                .apply_settings(None, Some("low"), Some("default"))
         );
-        assert!(harness.say("state").contains("thinking=low mode=default"));
+        assert!(harness.say("state").contains("thinking=low mode=auto"));
         harness
             .session
             .prompt(TurnId::new(), "permission-probe")
             .unwrap();
-        let events = harness.until_done(Duration::from_secs(10));
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, BackendEvent::Permission { .. }))
-        );
-        let replies: Vec<_> = events
-            .iter()
-            .filter_map(|event| match event {
-                BackendEvent::Delta { text, .. } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(replies, ["allow\n", "deny\n"]);
-        let calls = reviewer.0.lock();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].command.as_deref(), Some("printf probe"));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut permission_events = 0;
+        let mut replies = Vec::new();
+        while Instant::now() < deadline {
+            if let Ok(event) = harness.events.recv_timeout(Duration::from_millis(50)) {
+                match event {
+                    BackendEvent::Permission {
+                        request_id,
+                        tool_name,
+                        ..
+                    } => {
+                        assert_eq!(tool_name, "Shell");
+                        permission_events += 1;
+                        harness
+                            .session
+                            .resolve_permission(&crate::domain::PermissionDecision {
+                                request_id,
+                                allow: false,
+                                remember: false,
+                                answers: Default::default(),
+                            })
+                            .expect("resolve");
+                    }
+                    BackendEvent::Delta { text, .. } => replies.push(text),
+                    BackendEvent::TurnDone { .. } | BackendEvent::Error { .. } => break,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(permission_events, 1);
+        assert_eq!(replies, ["allow\n", "allow\n", "deny\n"]);
+    }
+
+    #[test]
+    fn managed_agy_falls_back_to_default_mode_when_auto_is_unavailable() {
+        struct Reviewer;
+        impl crate::ports::PermissionReviewer for Reviewer {
+            fn review(&self, _: SessionId, _: &str) -> bool {
+                false
+            }
+        }
+        let mut setup = Setup::new(mock(Some("--no-auto")));
+        setup.reviewer = Some(Arc::new(Reviewer));
+        setup.agent = Some("plan");
+        let harness = setup.start().expect("start");
+        assert!(harness.say("state").contains("mode=default"));
+        harness.session.shutdown();
     }
 
     #[test]

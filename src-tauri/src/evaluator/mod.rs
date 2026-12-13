@@ -18,7 +18,13 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
     match tool {
         "memory_search"
         | "memory_get"
+        | "memory_create"
+        | "memory_update"
+        | "memory_link"
+        | "memory_unlink"
+        | "memory_merge"
         | "memory_context_get"
+        | "memory_context_put"
         | "code_graph"
         | "chats_list"
         | "chats_search"
@@ -43,12 +49,59 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "GET /v1/mcp/prompts"
         | "POST /v1/questions"
         | "POST /v1/queue/pause" => true,
-        "memory_create" => args.get("scope").is_none_or(|scope| scope == "workspace"),
-        "memory_context_put" => args.get("kind").is_some_and(|kind| kind == "journal"),
         "browser_tabs" => args.get("action").is_none_or(|action| action == "list"),
         "browser_console" | "browser_network" | "browser_inspect" => args
             .get("reveal_secrets")
             .is_none_or(|reveal| reveal == false),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::app_action_allowed;
+    use serde_json::json;
+
+    #[test]
+    fn harmless_app_tools_including_code_graph_and_memory_bypass_the_evaluator() {
+        for tool in [
+            "code_graph",
+            "memory_search",
+            "memory_get",
+            "memory_create",
+            "memory_update",
+            "memory_link",
+            "memory_unlink",
+            "memory_merge",
+            "memory_context_get",
+            "memory_context_put",
+            "chats_list",
+            "chats_search",
+            "chats_read",
+            "ask_user",
+        ] {
+            assert!(app_action_allowed(tool, &json!({})), "{tool}");
+        }
+        assert!(app_action_allowed(
+            "memory_create",
+            &json!({"scope": "global"})
+        ));
+        assert!(app_action_allowed(
+            "memory_context_put",
+            &json!({"kind": "user"})
+        ));
+    }
+
+    #[test]
+    fn external_mcp_and_side_effect_tools_stay_under_evaluation() {
+        for tool in [
+            "memory_delete",
+            "mcp__typesense__change_cluster_data",
+            "browser_act",
+            "subagent_run",
+            "workbench_spawn",
+        ] {
+            assert!(!app_action_allowed(tool, &json!({})), "{tool}");
+        }
     }
 }
