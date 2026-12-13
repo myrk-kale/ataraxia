@@ -147,12 +147,27 @@ impl Engine {
         action: &Action,
         cwd: Option<&std::path::Path>,
     ) -> std::result::Result<(), String> {
-        if action.input.to_string().chars().count() > crate::evaluator::prompt::ACTION_LIMIT {
-            return Err("The action is too large to review in full.".into());
-        }
         let parent = self
             .session(session_id)
             .map_err(|_| "The originating chat is unavailable.".to_owned())?;
+        let mut roots: Vec<String> = self
+            .session_targets(&parent)
+            .map(|targets| {
+                targets
+                    .into_iter()
+                    .map(|target| target.path.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(dir) = cwd {
+            let dir = dir.to_string_lossy().into_owned();
+            if !roots.contains(&dir) {
+                roots.insert(0, dir);
+            }
+        }
+        let working_dir = cwd
+            .map(|path| path.to_string_lossy().into_owned())
+            .or_else(|| roots.first().cloned());
         let items = self
             .runtime
             .snapshot(&session_id)
@@ -162,12 +177,29 @@ impl Engine {
         let context = Context {
             turns: contextual_turns(&items),
             environment: Environment {
-                cwd: cwd.map(|path| path.to_string_lossy().into_owned()),
+                cwd: working_dir,
                 platform: Some(std::env::consts::OS.to_owned()),
                 shell: None,
             },
             ..Context::default()
         };
+        let config = Config {
+            roots,
+            ..Config::default()
+        };
+        match crate::evaluator::tiers::precheck(action, &context, &config) {
+            crate::evaluator::tiers::Precheck::Allow(_) => return Ok(()),
+            crate::evaluator::tiers::Precheck::Deny(rule) => {
+                return Err(format!("Blocked by the rule {rule}."));
+            }
+            crate::evaluator::tiers::Precheck::Ask(rule) => {
+                return Err(format!("The rule {rule} asks the developer first."));
+            }
+            crate::evaluator::tiers::Precheck::Classify => {}
+        }
+        if action.input.to_string().chars().count() > crate::evaluator::prompt::ACTION_LIMIT {
+            return Err("The action is too large to review in full.".into());
+        }
         let mut hidden = self
             .hidden_session_with(
                 &parent,
@@ -185,7 +217,7 @@ impl Engine {
             engine: self,
             session: hidden,
         };
-        let evaluation = Evaluator::new(&Config::default(), &reviewer).classify(action, &context);
+        let evaluation = Evaluator::new(&config, &reviewer).classify(action, &context);
         match evaluation.decision {
             Decision::Allow => Ok(()),
             Decision::Block | Decision::Ask => Err(evaluation.reason),

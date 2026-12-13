@@ -810,7 +810,13 @@ impl ApiService {
         let action = crate::evaluator::action::Action::from_tool_call(tool, args.clone());
         reviewer
             .review_action(self.scope, &action, None)
-            .map_err(|reason| ApiError::forbidden(format!("Action refused: {reason}")))
+            .map_err(|reason| {
+                ApiError::forbidden(format!(
+                    "Action refused by Ataraxia's evaluator: {reason}. Continue using a safe \
+                     alternative if possible. If this action is strictly required, stop and \
+                     summarize the exact action and its effects so the developer can approve it."
+                ))
+            })
     }
 
     pub fn with_mcp_servers(mut self, servers: Option<Arc<dyn McpServers>>) -> Self {
@@ -4406,7 +4412,7 @@ mod tests {
         let hub = Arc::new(FakeServers::default());
         server.set_mcp_servers(hub.clone());
         let token = server.issue_token(chat, true).token;
-        let (_, failed) = tool_call(
+        let (created, failed) = tool_call(
             &server,
             &token,
             "memory_create",
@@ -4414,6 +4420,20 @@ mod tests {
                 "kind": "working", "title": "Scoped test note", "body": "A new workspace note.",
                 "source": "observed"
             }),
+        );
+        assert!(!failed);
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "memory_update",
+            json!({ "id": created["id"], "body": "Updated note." }),
+        );
+        assert!(!failed);
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "memory_context_put",
+            json!({ "kind": "user", "body": "Concise answers.", "base_version": 0 }),
         );
         assert!(!failed);
         let (result, failed) = tool_call(
@@ -4434,6 +4454,11 @@ mod tests {
             json!({"name":"call_tool","arguments":args}),
         );
         assert_eq!(response.body["result"]["isError"], true);
+        let refused_text = response.body["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(refused_text.contains("outside the approved scope"));
+        assert!(refused_text.contains("safe alternative"));
         let response = req("POST", "/v1/mcp/call", Some(&token))
             .with(args.clone())
             .go(&server);
