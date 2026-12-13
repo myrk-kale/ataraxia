@@ -175,7 +175,7 @@ impl ProviderRegistry {
                     efforts: Vec::new(),
                     custom_model: false,
                     dynamic: true,
-                    agents: true,
+                    agents: false,
                     subagent_messages: false,
                 },
             },

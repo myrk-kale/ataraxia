@@ -650,6 +650,7 @@ impl ApiService {
         let composite = required_text(params, "uri")?;
         let (server, uri) = split_resource_uri(composite)
             .ok_or_else(|| ApiError::invalid("unknown MCP resource URI"))?;
+        self.review_agent_action(method, &json!({ "server": server, "uri": uri }))?;
         if method == "resources/read" {
             let mut resource = hub
                 .resource_contents(self.scope, &server, &uri)
@@ -739,9 +740,13 @@ impl ApiService {
             "list_tools" => self.mcp_tools(args),
             "call_tool" => self.mcp_call(args, Some(call_id)),
             "list_resources" => self.mcp_resources(args),
-            "read_resource" => self.mcp_read_resource(args),
+            "read_resource" => self
+                .review_agent_action("GET /v1/mcp/resource", args)
+                .and_then(|()| self.mcp_read_resource(args)),
             "list_prompts" => self.mcp_prompts(args),
-            "get_prompt" => self.mcp_prompt(args),
+            "get_prompt" => self
+                .review_agent_action("POST /v1/mcp/prompt", args)
+                .and_then(|()| self.mcp_prompt(args)),
             other => Err(bad(format!("there is no tool {other}"))),
         };
         // The audit trail keeps which tool of which server, never the arguments or the answer.
@@ -909,6 +914,13 @@ impl ApiService {
             .unwrap_or_else(|| Value::Object(Map::new()));
         if self.gateway {
             return self.call_gateway_tool(name, &args, &call_key(id));
+        }
+        if let Err(error) = self.review_agent_action(name, &args) {
+            self.audit(&format!("MCP {name}"), false, &Err(error.clone()));
+            return json!({
+                "content": [{ "type": "text", "text": error.message }],
+                "isError": true
+            });
         }
         if crate::app::browser_tools::is_browser_tool(name) {
             return self.call_browser_tool(name, &args);

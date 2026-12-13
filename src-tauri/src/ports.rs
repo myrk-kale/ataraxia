@@ -39,6 +39,14 @@ impl std::fmt::Debug for ApiAccess {
 pub trait PermissionReviewer: Send + Sync {
     /// Whether the request is safe to allow without asking. Blocks until it has an answer.
     fn review(&self, session_id: SessionId, request: &str) -> bool;
+    fn review_action(
+        &self,
+        _session_id: SessionId,
+        _action: &crate::evaluator::action::Action,
+        _cwd: Option<&std::path::Path>,
+    ) -> std::result::Result<(), String> {
+        Err("The contextual reviewer is unavailable.".into())
+    }
     /// Gets the reviewer of a chat ready, so its first request is not the one that waits for it.
     fn warm(&self, _session_id: SessionId) {}
     /// The chat's agent is gone: the reviewer of that chat goes with it.

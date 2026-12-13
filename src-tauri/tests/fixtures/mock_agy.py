@@ -92,7 +92,21 @@ def main():
             send({"id": ident, "result": {"configOptions": config_options()}})
         elif method == "session/prompt":
             text = prompt_text(params)
-            if "state" in text:
+            if text == "permission-probe":
+                cases = [
+                    ("mcp_ataraxia_memory_search", "other", "Run mcp_ataraxia_memory_search", {"query": "probe"}),
+                    ("run_command", "execute", "printf probe", {"CommandLine": "printf probe"}),
+                ]
+                for index, (name, kind, title, args) in enumerate(cases):
+                    send({"id": 500 + index, "method": "session/request_permission",
+                          "params": {"sessionId": SESSION, "toolCall": {
+                              "toolCallId": str(index), "name": name, "kind": kind,
+                              "title": title, "rawInput": args},
+                              "options": [{"optionId": "allow", "kind": "allow_once"},
+                                          {"optionId": "deny", "kind": "reject_once"}]}})
+                    response = json.loads(next(sys.stdin))
+                    say(response["result"]["outcome"]["optionId"] + "\n")
+            elif "state" in text:
                 say("model=%s thinking=%s mode=%s" % (
                     STATE["model"], STATE["thought_level"], STATE["mode"]))
             elif "mcp" in text:

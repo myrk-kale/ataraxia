@@ -473,7 +473,7 @@ impl Engine {
             self.db
                 .set_preference(&reported_pref(decision.id), &decision.version.to_string())?;
         }
-        self.enqueue(session_id, &review_report(&settled), Vec::new())?;
+        self.enqueue_notice(session_id, &review_report(&settled))?;
         Ok(())
     }
 

@@ -1126,6 +1126,7 @@ impl AgentHost {
         session_id: &SessionId,
         text: &str,
         mut uploads: Vec<ImageUpload>,
+        human: bool,
     ) -> Result<TurnId> {
         let text = text.trim();
         if text.is_empty() && uploads.is_empty() {
@@ -1170,6 +1171,19 @@ impl AgentHost {
             }
         }
         let turn_id = TurnId::new();
+        let role = if !human
+            && self
+                .inner
+                .store
+                .get_session(*session_id)?
+                .is_some_and(|session| {
+                    session.provider == ProviderKind::Antigravity
+                        && session.kind != crate::domain::SessionKind::Analysis
+                }) {
+            ChatRole::System
+        } else {
+            ChatRole::User
+        };
         self.follow_profile(session_id)?;
         self.ensure_running(session_id)?;
         let expanded = if let Some((command, args)) = mcp_prompt {
@@ -1249,12 +1263,16 @@ impl AgentHost {
             };
             live.active_turn = Some(turn_id);
             live.status = SessionStatus::Working;
-            append_user_message(&mut live.transcript, turn_id, text, attachments_of(&images));
+            if role == ChatRole::User {
+                append_user_message(&mut live.transcript, turn_id, text, attachments_of(&images));
+            } else {
+                append_text(&mut live.transcript, role, turn_id, text);
+            }
             self.inner.persist(*session_id, &live.transcript);
             self.inner.sink.emit_agent(AgentEvent::Delta {
                 session_id: *session_id,
                 turn_id,
-                role: ChatRole::User,
+                role,
                 text: text.to_string(),
                 images: attachments_of(&images),
             });
@@ -1925,7 +1943,18 @@ impl AgentRuntime for AgentHost {
             .store
             .get_worktree(session.worktree_id)?
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?;
-        let repository_mcp_fingerprint = self.trusted_repository_mcp_fingerprint(&worktree.path)?;
+        let contextual_review = session.kind == crate::domain::SessionKind::Analysis
+            && session.title == crate::app::permission_review::CONTEXTUAL_REVIEW_TITLE;
+        let cwd = if contextual_review {
+            std::env::temp_dir()
+        } else {
+            worktree.path.clone()
+        };
+        let repository_mcp_fingerprint = if contextual_review {
+            None
+        } else {
+            self.trusted_repository_mcp_fingerprint(&worktree.path)?
+        };
         let config_root = self.inner.config_dir.lock().clone();
         let agent_config = match config_root.as_deref() {
             Some(root) => {
@@ -1939,7 +1968,7 @@ impl AgentRuntime for AgentHost {
                 policy.app_runs_servers =
                     self.inner.mcp_hub.get().is_some() && self.inner.api.lock().is_some();
                 AgentConfiguration::load_with(
-                    &worktree.path,
+                    &cwd,
                     session.id,
                     Some(root),
                     repository_mcp_fingerprint.as_deref(),
@@ -1949,6 +1978,13 @@ impl AgentRuntime for AgentHost {
             None => AgentConfiguration::default(),
         };
         let mut agent_config = agent_config;
+        if contextual_review {
+            agent_config.mcp_servers.clear();
+            agent_config.preamble.clear();
+            agent_config.instructions_preamble.clear();
+            agent_config.skills.clear();
+            agent_config.skill_roots.clear();
+        }
         let mut agent_config_preamble = if session.provider == ProviderKind::Claude {
             agent_config.instructions_preamble.clone()
         } else {
@@ -1987,6 +2023,7 @@ impl AgentRuntime for AgentHost {
             .api
             .lock()
             .as_ref()
+            .filter(|_| !contextual_review)
             .map(|gateway| gateway.issue(session_id, !session.kind.read_only()));
         let api_token = api.as_ref().map(|access| access.token.clone());
         // The developer's servers are the app's to run: the harness is given none of them, only
@@ -2050,8 +2087,12 @@ impl AgentRuntime for AgentHost {
             .collect();
         let started = match backend.start(BackendContext {
             session_id,
-            cwd: worktree.path,
-            extra_dirs,
+            cwd,
+            extra_dirs: if contextual_review {
+                Vec::new()
+            } else {
+                extra_dirs
+            },
             read_only: session.kind.read_only(),
             model: session.model.clone(),
             effort: session.effort.clone(),
@@ -2548,7 +2589,7 @@ impl AgentRuntime for AgentHost {
     }
 
     fn prompt(&self, session_id: &SessionId, text: &str) -> Result<TurnId> {
-        self.send_prompt(session_id, text, Vec::new())
+        self.send_prompt(session_id, text, Vec::new(), false)
     }
 
     fn prompt_with_images(
@@ -2557,7 +2598,7 @@ impl AgentRuntime for AgentHost {
         text: &str,
         images: Vec<ImageUpload>,
     ) -> Result<TurnId> {
-        self.send_prompt(session_id, text, images)
+        self.send_prompt(session_id, text, images, true)
     }
 
     fn attachment(&self, session_id: &SessionId, id: &str) -> Result<String> {
