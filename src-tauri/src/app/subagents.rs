@@ -626,7 +626,7 @@ impl Engine {
             deliver.then(|| (run.parent, update_message(run)))
         };
         if let Some((parent, text)) = wake {
-            if let Err(error) = self.enqueue(parent, &text, Vec::new()) {
+            if let Err(error) = self.enqueue_notice(parent, &text) {
                 eprintln!("ataraxia: could not hand a subagent's answer to its chat: {error}");
             }
         }

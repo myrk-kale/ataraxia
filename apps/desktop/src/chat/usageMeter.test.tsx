@@ -75,4 +75,19 @@ describe("UsageView", () => {
   it("renders nothing for a report with no window", () => {
     expect(render(usage({ windows: [] }))).toBe("");
   });
+
+  it("shows separate model-group quotas even without account-wide windows", () => {
+    const html = renderToStaticMarkup(<UsageView label="Antigravity" now={NOW} usage={usage({
+      provider: "antigravity",
+      windows: [],
+      groups: [
+        { name: "Gemini Models", windows: [{ kind: "five_hour", usedPercent: 6, resetsAt: null }] },
+        { name: "Claude and GPT models", windows: [{ kind: "weekly", usedPercent: 23, resetsAt: null }] },
+      ],
+    })} />);
+    expect(html).toContain(">Gemini Models<");
+    expect(html).toContain(">Claude and GPT models<");
+    expect(html).toContain("6%");
+    expect(html).toContain("23%");
+  });
 });

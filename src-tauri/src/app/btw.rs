@@ -780,7 +780,7 @@ impl Engine {
 
     fn queue_btw_result(&self, task: &BtwTask, question: &str, summary: &str) -> Result<()> {
         let note = interaction_note(question, summary);
-        self.enqueue(task.parent_session_id, &note, Vec::new())?;
+        self.enqueue_notice(task.parent_session_id, &note)?;
         let now = self.now();
         self.db
             .update_btw_task(task.id, ArtifactStatus::Ready, None, Some(&now), &now)?;

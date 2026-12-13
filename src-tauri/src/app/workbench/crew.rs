@@ -391,7 +391,7 @@ impl Engine {
         self.sink.emit_insight(InsightEvent::Sessions {
             workspace_id: board.crew.workspace_id,
         });
-        self.enqueue(worker.id, &prompt, Vec::new()).map_err(|error| {
+        self.enqueue_notice(worker.id, &prompt).map_err(|error| {
             Error::new(
                 error.code,
                 format!(

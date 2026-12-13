@@ -6,6 +6,19 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-13
+
+### Added
+
+- Antigravity chats use automatic permission review. Routine workspace operations are approved immediately,
+  other requests are evaluated in the context of the chat, and refusals are sent back to the agent.
+- The chat header shows Antigravity's five-hour and weekly usage limits by model group and account profile.
+  It shows an update notice when the Antigravity CLI is older than 1.5.22.
+
+### Changed
+
+- The Antigravity composer shows profile, model and reasoning effort. Automatic review stays active.
+
 ## [0.41.0] - 2026-12-11
 
 ### Changed

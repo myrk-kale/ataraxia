@@ -759,6 +759,7 @@ pub struct ApiService {
     files: Option<Arc<dyn FileSharing>>,
     browser: Option<Arc<dyn Browsing>>,
     mcp_servers: Option<Arc<dyn McpServers>>,
+    reviewer: Option<Arc<dyn crate::ports::PermissionReviewer>>,
     /// Answering as the `ataraxia-mcp` MCP server (`/mcp/servers`): only the tools that reach the
     /// developer's servers.
     gateway: bool,
@@ -781,10 +782,35 @@ impl ApiService {
             files: None,
             browser: None,
             mcp_servers: None,
+            reviewer: None,
             gateway: false,
             runtime: None,
             sink: None,
         }
+    }
+
+    fn review_agent_action(&self, tool: &str, args: &Value) -> ApiResult<()> {
+        let Some(reviewer) = &self.reviewer else {
+            return Ok(());
+        };
+        let Some(session) = self.db.get_session(self.scope)? else {
+            return Err(ApiError::forbidden("The originating chat is unavailable."));
+        };
+        if session.provider != crate::domain::agent::ProviderKind::Antigravity {
+            return Ok(());
+        }
+        if crate::evaluator::app_action_allowed(tool, args) {
+            return Ok(());
+        }
+        if session.kind.read_only() {
+            return Err(ApiError::forbidden(
+                "This chat cannot perform this operation.",
+            ));
+        }
+        let action = crate::evaluator::action::Action::from_tool_call(tool, args.clone());
+        reviewer
+            .review_action(self.scope, &action, None)
+            .map_err(|reason| ApiError::forbidden(format!("Action refused: {reason}")))
     }
 
     pub fn with_mcp_servers(mut self, servers: Option<Arc<dyn McpServers>>) -> Self {
@@ -867,6 +893,7 @@ impl ApiService {
             .filter(|name| !name.is_empty())
             .ok_or_else(|| ApiError::invalid("`tool` is required"))?;
         let arguments = object_arg(args, "arguments")?;
+        self.review_agent_action(&format!("mcp__{server}__{tool}"), &arguments)?;
         hub.call(
             self.scope,
             server,
@@ -1092,6 +1119,9 @@ impl ApiService {
             self.require_write()?;
         }
         self.session_arg(args)?;
+        if !matches!(endpoint, Endpoint::McpCall) {
+            self.review_agent_action(&endpoint.route().label(), args)?;
+        }
         let now = now_rfc3339()?;
         match endpoint {
             Endpoint::Index => Ok(index()),
@@ -1744,6 +1774,7 @@ struct ServerInner {
     runtime: std::sync::OnceLock<Weak<dyn AgentRuntime>>,
     sink: std::sync::OnceLock<Arc<dyn InsightSink>>,
     mcp_hub: std::sync::OnceLock<Arc<dyn McpServers>>,
+    reviewer: std::sync::OnceLock<Arc<dyn crate::ports::PermissionReviewer>>,
     port: u16,
     stop: AtomicBool,
     active: AtomicUsize,
@@ -1806,6 +1837,7 @@ impl ApiServer {
             runtime: std::sync::OnceLock::new(),
             sink: std::sync::OnceLock::new(),
             mcp_hub: std::sync::OnceLock::new(),
+            reviewer: std::sync::OnceLock::new(),
             port,
             stop: AtomicBool::new(false),
             active: AtomicUsize::new(0),
@@ -1860,6 +1892,10 @@ impl ApiServer {
     /// The developer's MCP servers, run by the app for each chat (see `mcp_hub`).
     pub fn set_mcp_servers(&self, servers: Arc<dyn McpServers>) {
         let _ = self.inner.mcp_hub.set(servers);
+    }
+
+    pub fn set_reviewer(&self, reviewer: Arc<dyn crate::ports::PermissionReviewer>) {
+        let _ = self.inner.reviewer.set(reviewer);
     }
 
     /// Lets agents put files on the local file server.
@@ -2274,6 +2310,7 @@ fn respond(
         .with_mcp_servers(inner.mcp_hub.get().cloned())
         .with_sink(inner.sink.get().cloned());
     service.code_graph = inner.code_graph.get().cloned();
+    service.reviewer = inner.reviewer.get().cloned();
     service.runtime = inner.runtime.get().cloned();
     let target = head.target.clone();
     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
@@ -4338,6 +4375,84 @@ mod tests {
             .with(json!("text"))
             .go(&server);
         assert_eq!(junk.body["error"]["code"], -32600);
+    }
+
+    #[test]
+    fn agy_approves_workspace_memory_and_refuses_external_calls_through_both_transports() {
+        use crate::evaluator::action::Action;
+        #[derive(Default)]
+        struct Reviewer(Mutex<Vec<Action>>);
+        impl crate::ports::PermissionReviewer for Reviewer {
+            fn review(&self, _: SessionId, _: &str) -> bool {
+                panic!("expected contextual review");
+            }
+            fn review_action(
+                &self,
+                _: SessionId,
+                action: &Action,
+                _: Option<&std::path::Path>,
+            ) -> std::result::Result<(), String> {
+                self.0.lock().push(action.clone());
+                Err("outside the approved scope".into())
+            }
+        }
+        let (db, other, ..) = seeded();
+        let (chat, _) = chat_in_workspace(&db, other, SessionKind::Chat, None);
+        db.update_session_provider(chat, ProviderKind::Antigravity, "2026-12-13T00:00:00Z")
+            .unwrap();
+        let reviewer = Arc::new(Reviewer::default());
+        let server = start(&db);
+        server.set_reviewer(reviewer.clone());
+        let hub = Arc::new(FakeServers::default());
+        server.set_mcp_servers(hub.clone());
+        let token = server.issue_token(chat, true).token;
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "memory_create",
+            json!({
+                "kind": "working", "title": "Scoped test note", "body": "A new workspace note.",
+                "source": "observed"
+            }),
+        );
+        assert!(!failed);
+        let (result, failed) = tool_call(
+            &server,
+            &token,
+            "memory_search",
+            json!({"query": "Scoped test"}),
+        );
+        assert!(!failed);
+        assert_eq!(result["count"], 1);
+        assert!(reviewer.0.lock().is_empty());
+
+        let args = json!({"server":"docs","tool":"search","arguments":{"query":"test"}});
+        let response = gateway(
+            &server,
+            &token,
+            "tools/call",
+            json!({"name":"call_tool","arguments":args}),
+        );
+        assert_eq!(response.body["result"]["isError"], true);
+        let response = req("POST", "/v1/mcp/call", Some(&token))
+            .with(args.clone())
+            .go(&server);
+        assert_eq!(response.status, 403);
+        assert!(hub.calls.lock().is_empty());
+        let calls = reviewer.0.lock();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], calls[1]);
+        assert_eq!(calls[0].tool, "mcp__docs__search");
+        assert_eq!(calls[0].input, args["arguments"]);
+        drop(calls);
+
+        let other_token = server.issue_token(other, true).token;
+        let response = req("POST", "/v1/mcp/call", Some(&other_token))
+            .with(args)
+            .go(&server);
+        assert_eq!(response.status, 200);
+        assert_eq!(hub.calls.lock().len(), 1);
+        assert_eq!(reviewer.0.lock().len(), 2);
     }
 
     #[test]

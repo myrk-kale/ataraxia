@@ -39,6 +39,7 @@ struct Entry {
     id: String,
     text: String,
     images: Vec<ImageUpload>,
+    human: bool,
 }
 
 impl Entry {
@@ -123,6 +124,20 @@ impl Engine {
         text: &str,
         images: Vec<ImageUpload>,
     ) -> Result<MessageQueue> {
+        self.enqueue_entry(session_id, text, images, true)
+    }
+
+    pub(crate) fn enqueue_notice(&self, session_id: SessionId, text: &str) -> Result<MessageQueue> {
+        self.enqueue_entry(session_id, text, Vec::new(), false)
+    }
+
+    fn enqueue_entry(
+        &self,
+        session_id: SessionId,
+        text: &str,
+        images: Vec<ImageUpload>,
+        human: bool,
+    ) -> Result<MessageQueue> {
         let text = text.trim();
         if text.is_empty() && images.is_empty() {
             return Err(Error::new(ErrorCode::Invalid, "message is empty"));
@@ -139,6 +154,7 @@ impl Engine {
                 id: uuid::Uuid::new_v4().to_string(),
                 text: text.to_string(),
                 images,
+                human,
             });
             state.view()
         };
@@ -215,6 +231,7 @@ impl Engine {
                     id: uuid::Uuid::new_v4().to_string(),
                     text: format!("I declined the last permission request. {instruction}"),
                     images: Vec::new(),
+                    human: true,
                 });
                 state.force = true;
                 state.view()
@@ -439,10 +456,13 @@ impl Engine {
             return Ok(Dispatch::Busy);
         }
         self.turn_started(session_id);
-        match self
-            .runtime
-            .prompt_with_images(&session_id, &item.text, item.images.clone())
-        {
+        let sent = if item.human {
+            self.runtime
+                .prompt_with_images(&session_id, &item.text, item.images.clone())
+        } else {
+            self.runtime.prompt(&session_id, &item.text)
+        };
+        match sent {
             Ok(_) => Ok(Dispatch::Sent),
             Err(error) if error.message.contains("already running") => Ok(Dispatch::Busy),
             Err(error) => Err(error),
