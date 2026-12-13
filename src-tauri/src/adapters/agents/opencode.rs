@@ -449,12 +449,16 @@ impl Opener {
         }
         // Starting anyway would let a session that must not write do so.
         shared.mode_for(self.agent.as_deref())?;
-        // Best effort: a stale saved model or agent must not stop the chat from opening.
-        let _ = shared.apply(
-            self.model.as_deref(),
-            self.effort.as_deref(),
-            self.agent.as_deref(),
-        );
+        // Best effort: a stale saved model must not stop mode (plan/auto) or effort from applying.
+        if let Some(config_id) = shared.option_id("model", "model") {
+            let _ = shared.set_to(&config_id, self.model.as_deref());
+        }
+        if let Some(config_id) = shared.option_id("mode", "mode")
+            && let Ok(mode) = shared.mode_for(self.agent.as_deref())
+        {
+            let _ = shared.set_to(&config_id, mode.as_deref());
+        }
+        let _ = shared.apply_effort(self.effort.as_deref());
         shared.enforce_agy_mode()?;
         if self.read_only && !shared.runs_read_only() {
             return Err(Error::new(
@@ -1064,7 +1068,7 @@ impl AcpShared {
     fn mode_for(&self, agent: Option<&str>) -> Result<Option<String>> {
         if !self.read_only {
             if self.agy_managed() {
-                return Ok(Some("default".into()));
+                return Ok(Some(self.agy_native_mode()));
             }
             return Ok(agent.map(str::to_string));
         }
@@ -1089,10 +1093,25 @@ impl AcpShared {
         self.dialect == Dialect::Antigravity && !self.read_only && self.reviewer.is_some()
     }
 
+    /// Antigravity keeps its own sandbox and native `auto` evaluator for commands and edits,
+    /// falling back to `default` when the account or OS does not offer `auto`.
+    fn agy_native_mode(&self) -> String {
+        if self
+            .mode_values()
+            .iter()
+            .any(|option| option.value == "auto")
+        {
+            "auto".into()
+        } else {
+            "default".into()
+        }
+    }
+
     fn enforce_agy_mode(&self) -> Result<()> {
         if !self.agy_managed() {
             return Ok(());
         }
+        let target = self.agy_native_mode();
         let mode = || {
             self.config
                 .lock()
@@ -1101,17 +1120,17 @@ impl AcpShared {
                 .cloned()
         };
         if let Some(option) = mode() {
-            if option.current == "default" {
+            if option.current == target {
                 return Ok(());
             }
-            self.set_to(&option.id, Some("default"))?;
-            if mode().is_some_and(|option| option.current == "default") {
+            self.set_to(&option.id, Some(&target))?;
+            if mode().is_some_and(|option| option.current == target) {
                 return Ok(());
             }
         }
         Err(Error::new(
             ErrorCode::Unsupported,
-            "Antigravity could not switch to a mode that forwards permissions to Ataraxia.",
+            format!("Antigravity could not switch to {target} mode."),
         ))
     }
 
@@ -1677,79 +1696,15 @@ impl AcpShared {
                 _ => {}
             }
         }
-        if self.agy_managed()
-            && let (Some(reviewer), Some(me)) = (
-                self.reviewer.clone(),
-                self.me.get().and_then(|me| me.upgrade()),
-            )
-        {
-            let app_mcp = self.app_api && agy_app_mcp(&tool_call);
-            let action = agy_permission_action(&tool_call);
-            drop(state);
-            thread::spawn(move || {
-                let outcome = if app_mcp {
-                    Ok(())
-                } else if let Some(action) = action {
-                    match action
-                        .command
-                        .as_deref()
-                        .and_then(crate::domain::watchers::watcher_in)
-                    {
-                        Some(watcher) => Err(crate::domain::watchers::refusal(watcher)),
-                        None => reviewer.review_action(
-                            me.session_id,
-                            &action,
-                            me.roots.first().map(PathBuf::as_path),
-                        ),
-                    }
-                } else {
-                    Err(
-                        "Antigravity did not provide the arguments needed to review this action."
-                            .into(),
-                    )
-                };
-                me.finish_agy_review(queued, outcome);
-            });
-            return;
+        if self.agy_managed() && self.app_api && agy_app_mcp(&tool_call) {
+            if let Some(option) = pick_option(&queued.options, true) {
+                drop(state);
+                self.allow_once(&queued.rpc_id, &option);
+                return;
+            }
         }
         state.queue.push_back(queued);
         self.pump_permissions(&mut state);
-    }
-
-    fn finish_agy_review(
-        &self,
-        queued: QueuedPermission,
-        outcome: std::result::Result<(), String>,
-    ) {
-        let state = self.state.lock();
-        if state.turn != Some(queued.turn_id) || state.cancel_requested {
-            self.answer(
-                &queued.rpc_id,
-                json!({ "outcome": { "outcome": "cancelled" } }),
-            );
-            return;
-        }
-        let option = if outcome.is_ok() {
-            queued
-                .options
-                .iter()
-                .find(|option| option.kind == "allow_once")
-                .map(|option| option.id.clone())
-        } else {
-            queued
-                .options
-                .iter()
-                .find(|option| option.kind == "reject_once")
-                .map(|option| option.id.clone())
-        };
-        if let Some(option) = option {
-            self.allow_once(&queued.rpc_id, &option);
-        } else {
-            self.answer(
-                &queued.rpc_id,
-                json!({ "outcome": { "outcome": "cancelled" } }),
-            );
-        }
     }
 
     /// The agent is gone: the helper that reviewed its requests is no longer needed.
@@ -2169,59 +2124,47 @@ fn raw_input_text(raw: Option<&Value>) -> Option<String> {
     }
 }
 
-/// These server names are assigned by our ACP configuration. The app reviews the actual call
-/// after resolving the operation, whether the agent uses MCP or the HTTP API.
+/// These server names are assigned by our ACP configuration. Allowing the transport lets the
+/// call reach Ataraxia's HTTP MCP server, where harmless app tools run immediately and external
+/// MCP calls are reviewed by Ataraxia's contextual evaluator without triggering ACP `reject_once`.
 fn agy_app_mcp(call: &Value) -> bool {
-    if !matches!(
+    if matches!(
         call.get("kind").and_then(Value::as_str),
-        Some("other" | "tool")
+        Some("execute" | "edit" | "delete" | "move")
     ) {
         return false;
     }
-    let tool = call.get("name").and_then(Value::as_str);
-    if tool.is_some_and(|tool| {
+    let is_app_server = |name: &str| matches!(name, "ataraxia" | "ataraxia-mcp");
+    let is_app_tool_name = |tool: &str| {
         tool.starts_with("mcp_ataraxia_")
             || tool.starts_with("mcp_ataraxia-mcp_")
             || tool.starts_with("mcp_ataraxia_mcp_")
-    }) {
+            || tool.starts_with("mcp__ataraxia__")
+            || tool.starts_with("mcp__ataraxia-mcp__")
+    };
+    let name = call.get("name").and_then(Value::as_str);
+    if name.is_some_and(is_app_tool_name) {
         return true;
     }
-    tool == Some("call_mcp_tool")
-        && call.get("rawInput").is_some_and(|raw| {
-            raw.get("ServerName")
-                .and_then(Value::as_str)
-                .is_some_and(|name| matches!(name, "ataraxia" | "ataraxia-mcp"))
-        })
-}
-
-fn agy_permission_action(tool_call: &Value) -> Option<crate::evaluator::action::Action> {
-    use crate::evaluator::action::{Action, ToolKind};
-
-    let kind = tool_call
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("other");
-    let title = tool_call
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or(kind);
-    let raw = tool_call.get("rawInput").filter(|value| !value.is_null())?;
-    let tool = tool_call
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| title.strip_prefix("Run ").unwrap_or(title));
-    let mut action = Action::from_tool_call(tool, raw.clone());
-    action.paths = request_paths(tool_call);
-    if kind == "execute" {
-        action.kind = ToolKind::Shell;
-        action.command = ["command", "CommandLine"]
-            .iter()
-            .find_map(|name| raw.get(name).and_then(Value::as_str))
-            .filter(|command| !command.trim().is_empty())
-            .map(str::to_owned);
-        action.command.as_ref()?;
-    }
-    Some(action)
+    let mcp_wrapper_name = name.is_none()
+        || matches!(
+            name,
+            Some("call_mcp_tool" | "list_resources" | "read_resource")
+        );
+    mcp_wrapper_name
+        && call
+            .get("rawInput")
+            .and_then(Value::as_object)
+            .is_some_and(|raw| {
+                raw.get("ServerName")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_app_server)
+                    && !raw.contains_key("CommandLine")
+                    && !raw.contains_key("command")
+                    && !raw.contains_key("Path")
+                    && !raw.contains_key("file_path")
+                    && !raw.contains_key("filepath")
+            })
 }
 
 /// The files a tool call names: where it says it works, and the path its input carries.
@@ -2247,14 +2190,19 @@ fn request_paths(tool_call: &Value) -> Vec<String> {
 fn permission_detail(kind: &str, tool_call: &Value) -> String {
     let raw = tool_call.get("rawInput");
     let command = raw
-        .and_then(|raw| raw.get("command"))
+        .and_then(|raw| raw.get("command").or_else(|| raw.get("CommandLine")))
         .and_then(Value::as_str);
     let path = tool_call
         .pointer("/locations/0/path")
         .and_then(Value::as_str)
         .or_else(|| {
-            raw.and_then(|raw| raw.get("filepath").or_else(|| raw.get("filePath")))
-                .and_then(Value::as_str)
+            raw.and_then(|raw| {
+                raw.get("filepath")
+                    .or_else(|| raw.get("filePath"))
+                    .or_else(|| raw.get("Path"))
+                    .or_else(|| raw.get("path"))
+            })
+            .and_then(Value::as_str)
         });
     let title = tool_call.get("title").and_then(Value::as_str);
     let subject = command.or(path).or(title).unwrap_or("this action");
@@ -2986,5 +2934,58 @@ mod tests {
         assert_eq!(pick_option(&options, true).as_deref(), Some("once"));
         assert_eq!(pick_option(&options, false).as_deref(), Some("no"));
         assert_eq!(pick_option(&options[..1], false), None);
+    }
+
+    #[test]
+    fn agy_app_mcp_recognises_real_acp_frames_without_spoofing() {
+        // Real `agy acp` omits `name` and passes ServerName/ToolName in rawInput.
+        assert!(agy_app_mcp(&json!({
+            "kind": "other",
+            "title": "MCP Tool memory_search",
+            "rawInput": {
+                "ServerName": "ataraxia",
+                "ToolName": "memory_search",
+                "Arguments": { "query": "test" }
+            }
+        })));
+        assert!(agy_app_mcp(&json!({
+            "kind": "read",
+            "title": "MCP Tool code_graph",
+            "rawInput": {
+                "ServerName": "ataraxia",
+                "ToolName": "code_graph",
+                "Arguments": { "query": "Engine" }
+            }
+        })));
+        assert!(agy_app_mcp(&json!({
+            "title": "MCP Tool call_tool",
+            "rawInput": {
+                "ServerName": "ataraxia-mcp",
+                "ToolName": "call_tool",
+                "Arguments": { "server": "docs", "tool": "search" }
+            }
+        })));
+        assert!(agy_app_mcp(&json!({
+            "name": "mcp_ataraxia_memory_search",
+            "kind": "other",
+            "rawInput": { "query": "test" }
+        })));
+        // External servers and shell/file calls must never match.
+        assert!(!agy_app_mcp(&json!({
+            "kind": "other",
+            "rawInput": { "ServerName": "external", "ToolName": "run" }
+        })));
+        assert!(!agy_app_mcp(&json!({
+            "kind": "execute",
+            "rawInput": { "ServerName": "ataraxia", "CommandLine": "rm -rf /" }
+        })));
+        assert!(!agy_app_mcp(&json!({
+            "kind": "edit",
+            "rawInput": { "ServerName": "ataraxia", "Path": "src/a.rs" }
+        })));
+        assert!(!agy_app_mcp(&json!({
+            "kind": "read",
+            "rawInput": { "ServerName": "ataraxia", "Path": ".env" }
+        })));
     }
 }
