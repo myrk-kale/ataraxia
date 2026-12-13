@@ -18,6 +18,7 @@ import sys
 SESSION = "agy-mock-session"
 STATE = {"model": "gemini-4-hydrogen", "thought_level": "high", "mode": "default", "mcp": []}
 NO_PLAN = "--no-plan" in sys.argv
+NO_AUTO = "--no-auto" in sys.argv
 SIGNED_OUT = "--signed-out" in sys.argv
 
 
@@ -30,8 +31,9 @@ def send(frame):
 def config_options():
     modes = [{"value": "default", "name": "Default",
               "description": "Ask before edits and commands, per your permission settings."},
-             {"value": "accept-edits", "name": "Accept edits"},
-             {"value": "auto", "name": "Auto"}]
+             {"value": "accept-edits", "name": "Accept edits"}]
+    if not NO_AUTO:
+        modes.append({"value": "auto", "name": "Auto"})
     if not NO_PLAN:
         modes.append({"value": "plan", "name": "Plan"})
     return [
@@ -94,14 +96,17 @@ def main():
             text = prompt_text(params)
             if text == "permission-probe":
                 cases = [
-                    ("mcp_ataraxia_memory_search", "other", "Run mcp_ataraxia_memory_search", {"query": "probe"}),
+                    (None, "other", "MCP Tool memory_search",
+                     {"ServerName": "ataraxia", "ToolName": "memory_search", "Arguments": {"query": "probe"}}),
+                    ("mcp_ataraxia_code_graph", "other", "Run mcp_ataraxia_code_graph", {"query": "probe"}),
                     ("run_command", "execute", "printf probe", {"CommandLine": "printf probe"}),
                 ]
                 for index, (name, kind, title, args) in enumerate(cases):
+                    tool_call = {"toolCallId": str(index), "kind": kind, "title": title, "rawInput": args}
+                    if name is not None:
+                        tool_call["name"] = name
                     send({"id": 500 + index, "method": "session/request_permission",
-                          "params": {"sessionId": SESSION, "toolCall": {
-                              "toolCallId": str(index), "name": name, "kind": kind,
-                              "title": title, "rawInput": args},
+                          "params": {"sessionId": SESSION, "toolCall": tool_call,
                               "options": [{"optionId": "allow", "kind": "allow_once"},
                                           {"optionId": "deny", "kind": "reject_once"}]}})
                     response = json.loads(next(sys.stdin))
