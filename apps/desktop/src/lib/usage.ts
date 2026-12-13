@@ -18,6 +18,8 @@ export type ProviderUsage = {
   profile: string | null;
   plan: string | null;
   windows: UsageWindow[];
+  groups?: { name: string; windows: UsageWindow[] }[];
+  warning?: string;
   /** When it was reported, in Unix seconds. */
   updatedAt: number;
 };

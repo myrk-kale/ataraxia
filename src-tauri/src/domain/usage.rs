@@ -67,8 +67,18 @@ pub struct ProviderUsage {
     pub plan: Option<String>,
     /// At most one window of each kind, the short one first.
     pub windows: Vec<UsageWindow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<UsageGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
     /// When this was last reported, in Unix seconds.
     pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageGroup {
+    pub name: String,
+    pub windows: Vec<UsageWindow>,
 }
 
 impl ProviderUsage {
@@ -98,6 +108,8 @@ impl ProviderUsage {
             profile,
             plan: plan.or_else(|| previous.and_then(|old| old.plan.clone())),
             windows: all,
+            groups: Vec::new(),
+            warning: None,
             updated_at: now,
         }
     }

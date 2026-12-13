@@ -47,6 +47,30 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "chat" },
   },
   {
+    id: "antigravity-review",
+    eyebrow: "Antigravity",
+    title: "Automatic permission review in Antigravity",
+    problem: "Routine operations such as searching workspace memory could stop the chat for approval.",
+    points: [
+      "Routine workspace operations run immediately",
+      "Other requests are reviewed using the current chat, and refusals go back to the agent",
+      "Choose a profile, model and reasoning effort in the composer",
+    ],
+    visual: { scene: "antigravity-review" },
+  },
+  {
+    id: "antigravity-quotas",
+    eyebrow: "Antigravity",
+    title: "Antigravity usage limits in the chat header",
+    problem: "You had to open the Antigravity CLI to see how much quota was left.",
+    points: [
+      "Open the usage indicator to see five-hour and weekly limits by model group",
+      "The figures follow the chat's account profile",
+      "Antigravity CLI 1.5.22 or later is required",
+    ],
+    visual: { scene: "antigravity-quotas" },
+  },
+  {
     id: "multitask",
     eyebrow: "Multitask",
     title: "Many agents, one request",
