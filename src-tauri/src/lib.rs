@@ -10,6 +10,7 @@ pub mod adapters;
 pub mod api;
 pub mod app;
 pub mod domain;
+pub mod evaluator;
 pub mod files;
 pub mod ports;
 

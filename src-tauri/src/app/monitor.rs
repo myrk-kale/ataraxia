@@ -338,7 +338,7 @@ impl Engine {
             due
         };
         for notice in due {
-            if let Err(error) = self.enqueue(notice.session_id, &notice.message, Vec::new()) {
+            if let Err(error) = self.enqueue_notice(notice.session_id, &notice.message) {
                 eprintln!("ataraxia: could not send what a monitor found: {error}");
                 // It is still owed.
                 let _held = self.monitors.lock.lock();

@@ -82,9 +82,29 @@ impl AgentBackend for AntigravityBackend {
     }
 
     fn start(&self, ctx: BackendContext) -> Result<Arc<dyn BackendSession>> {
-        let (program, args) = self
+        let (program, mut args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
+        if ctx.reviewer.is_some() && !ctx.read_only && matches!(self.launcher, Launcher::Resolve) {
+            if args.iter().any(|arg| {
+                arg.trim_start_matches('-').split('=').next()
+                    == Some("dangerously-skip-permissions")
+            }) {
+                return Err(Error::new(
+                    ErrorCode::Unsupported,
+                    "Antigravity cannot forward approvals with permission bypass enabled.",
+                ));
+            }
+            let acp = args.len() - 1;
+            args.splice(
+                acp..acp,
+                [
+                    "--settings".to_owned(),
+                    r#"{"toolPermission":"strict"}"#.to_owned(),
+                ],
+            );
+            args.push("--sandbox".into());
+        }
         let mut env = vec![(NO_UPDATE_ENV.to_string(), "true".to_string())];
         env.extend(compose_env(
             api_env(ctx.session_id, ctx.api.as_ref()),
@@ -185,6 +205,7 @@ mod tests {
         agent: Option<&'a str>,
         resume: Option<&'a str>,
         servers: Option<serde_json::Value>,
+        reviewer: Option<Arc<dyn crate::ports::PermissionReviewer>>,
     }
 
     impl<'a> Setup<'a> {
@@ -197,15 +218,20 @@ mod tests {
                 agent: None,
                 resume: None,
                 servers: None,
+                reviewer: None,
             }
         }
 
         fn start(self) -> Result<Harness> {
             let (sender, events) = mpsc::channel();
             let sender = Mutex::new(sender);
+            let api = self.reviewer.as_ref().map(|_| crate::ports::ApiAccess {
+                url: "http://127.0.0.1:1".into(),
+                token: "mock".into(),
+            });
             let session = self.backend.start(BackendContext {
                 launch: None,
-                reviewer: None,
+                reviewer: self.reviewer,
                 read_only: self.read_only,
                 session_id: SessionId::new(),
                 cwd: std::env::temp_dir(),
@@ -214,7 +240,7 @@ mod tests {
                 effort: self.effort.map(str::to_string),
                 agent: self.agent.map(str::to_string),
                 resume: self.resume.map(str::to_string),
-                api: None,
+                api,
                 config: super::super::config::AgentConfiguration {
                     mcp_servers: self
                         .servers
@@ -228,6 +254,60 @@ mod tests {
             })?;
             Ok(Harness { session, events })
         }
+    }
+
+    #[test]
+    fn managed_agy_forwards_app_calls_and_returns_denials_without_a_modal() {
+        #[derive(Default)]
+        struct Reviewer(Mutex<Vec<crate::evaluator::action::Action>>);
+        impl crate::ports::PermissionReviewer for Reviewer {
+            fn review(&self, _: SessionId, _: &str) -> bool {
+                panic!("Antigravity must use the contextual reviewer");
+            }
+            fn review_action(
+                &self,
+                _: SessionId,
+                action: &crate::evaluator::action::Action,
+                _: Option<&std::path::Path>,
+            ) -> std::result::Result<(), String> {
+                self.0.lock().push(action.clone());
+                Err("Probe denied".into())
+            }
+        }
+        let reviewer = Arc::new(Reviewer::default());
+        let mut setup = Setup::new(mock(None));
+        setup.reviewer = Some(reviewer.clone());
+        setup.agent = Some("plan");
+        let harness = setup.start().expect("start");
+        assert!(harness.session.options().agents.is_empty());
+        assert!(harness.say("state").contains("mode=default"));
+        assert!(
+            harness
+                .session
+                .apply_settings(None, Some("low"), Some("auto"))
+        );
+        assert!(harness.say("state").contains("thinking=low mode=default"));
+        harness
+            .session
+            .prompt(TurnId::new(), "permission-probe")
+            .unwrap();
+        let events = harness.until_done(Duration::from_secs(10));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, BackendEvent::Permission { .. }))
+        );
+        let replies: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                BackendEvent::Delta { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(replies, ["allow\n", "deny\n"]);
+        let calls = reviewer.0.lock();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].command.as_deref(), Some("printf probe"));
     }
 
     #[test]

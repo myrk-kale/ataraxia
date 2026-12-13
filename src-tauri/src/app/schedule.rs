@@ -229,7 +229,7 @@ impl Engine {
             if self.queue_holds(session_id, &schedule.message()) {
                 continue;
             }
-            if let Err(error) = self.enqueue(session_id, &schedule.message(), Vec::new()) {
+            if let Err(error) = self.enqueue_notice(session_id, &schedule.message()) {
                 eprintln!("ataraxia: could not send a scheduled message: {error}");
             }
         }

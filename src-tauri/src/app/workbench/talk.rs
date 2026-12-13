@@ -219,7 +219,7 @@ impl Engine {
             woken.insert(session_id, newest);
         }
         let text = wake_text(&board, me, &waiting);
-        if let Err(error) = self.enqueue(session_id, &text, Vec::new()) {
+        if let Err(error) = self.enqueue_notice(session_id, &text) {
             eprintln!("ataraxia: could not wake {}: {error}", me.label);
             self.workbench.woken.lock().remove(&session_id);
         }
@@ -277,7 +277,7 @@ impl Engine {
             }
             nudged.insert(worker, marker);
         }
-        if let Err(error) = self.enqueue(worker, NUDGE, Vec::new()) {
+        if let Err(error) = self.enqueue_notice(worker, NUDGE) {
             eprintln!("ataraxia: could not ask a worker where it stands: {error}");
         }
     }
