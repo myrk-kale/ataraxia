@@ -138,10 +138,10 @@ describe("the signaling server", () => {
     expect(body.iceServers[0]!.urls).toContain("stun:");
 
     const allowed = await fetch(`${server.url}/turn?room=${room}`, {
-      headers: { Origin: "https://remote.useataraxia.com" },
+      headers: { Origin: "tauri://localhost" },
     });
     expect(allowed.status).toBe(200);
-    expect(allowed.headers.get("access-control-allow-origin")).toBe("https://remote.useataraxia.com");
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
     expect(allowed.headers.get("vary")).toBe("Origin");
 
     const denied = await fetch(`${server.url}/turn?room=${room}`, {
