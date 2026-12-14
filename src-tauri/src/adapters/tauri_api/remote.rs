@@ -423,3 +423,105 @@ pub fn remote_create_session(
     }
     Ok(id)
 }
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PageAction {
+    Click,
+    Fill,
+    Up,
+    Down,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct PageInput {
+    url: String,
+    action: PageAction,
+    x: f64,
+    y: f64,
+    text: String,
+}
+
+#[tauri::command(async)]
+pub fn remote_page_input(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    id: crate::domain::browser::TabId,
+    input: PageInput,
+) -> std::result::Result<String, String> {
+    require_remote_window(&window)?;
+    if !(0.0..1.0).contains(&input.x)
+        || !(0.0..1.0).contains(&input.y)
+        || input.text.len() > 65536
+        || !state
+            .browser
+            .tabs()
+            .iter()
+            .any(|tab| tab.id == id && !tab.loading && tab.url == input.url)
+    {
+        return Err("Invalid input or the page has changed.".into());
+    }
+    let script = format!("({})({})", include_str!("remote_page.js"), json!(input));
+    let reply = state.browser.eval_text(id, &script).map_err(map_error)?;
+    match reply.as_str() {
+        "" | "field" | "password" => Ok(reply),
+        _ => Err(reply),
+    }
+}
+
+#[tauri::command(async)]
+pub fn remote_view_open(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    remote_view: String,
+    target_view: String,
+    session_id: Option<SessionId>,
+    workspace_id: Option<crate::domain::ids::WorkspaceId>,
+) -> std::result::Result<(), String> {
+    require_remote_window(&window)?;
+    let target = format!("remote-{target_view}");
+    super::with_workspace(&state, &target, |ws| ws.clear_view())?;
+    super::with_workspace(&state, &format!("remote-{remote_view}"), |ws| {
+        ws.copy_view_to(&target)
+    })?;
+    super::with_workspace(&state, &target, |ws| {
+        if let Some(id) = session_id {
+            ws.open_session(id)?;
+        } else if let Some(id) = workspace_id {
+            ws.select_workspace(id)?;
+        }
+        Ok(())
+    })
+}
+
+#[tauri::command(async)]
+pub fn remote_folders(
+    window: tauri::Window,
+    app: AppHandle,
+    path: Option<String>,
+) -> std::result::Result<Value, String> {
+    require_remote_window(&window)?;
+    let path = match path {
+        Some(value) => std::path::PathBuf::from(value),
+        None => app.path().home_dir().map_err(|e| e.to_string())?,
+    };
+    if !path.is_absolute() {
+        return Err("Enter an absolute folder path.".into());
+    }
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(&path)
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            folders.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    folders.sort_by_cached_key(|name| name.to_lowercase());
+    Ok(json!({
+        "path": path,
+        "parent": path.parent(),
+        "separator": std::path::MAIN_SEPARATOR_STR,
+        "folders": folders,
+    }))
+}

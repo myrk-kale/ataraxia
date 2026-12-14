@@ -7,6 +7,7 @@
  * command the app already has is one `invoke` away.
  */
 
+import { desktopRequest } from "./desktopAccess";
 import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { HostService, type HostState } from "@ataraxia/remote-core";
@@ -49,7 +50,14 @@ export async function startRemoteHost(): Promise<void> {
     connect: (device) => {
       const connection: Connection = { open: new Set(), synced: new Map() };
       connections.set(device.id, connection);
-      return createHandler({ connection, lastSeq: () => lastSeq });
+      const chat = createHandler({ connection, lastSeq: () => lastSeq });
+      return (method, params) => {
+        if (method === "desktop.available") return service.canUseDesktop(device.id);
+        if (method !== "desktop.invoke") return chat(method, params);
+        if (!service.canUseDesktop(device.id)) throw new Error("Desktop access denied.");
+        const { command, args } = desktopRequest(params, device.id);
+        return invoke(command, args);
+      };
     },
     onDisconnect: (device) => {
       connections.delete(device.id);
@@ -110,6 +118,16 @@ export async function startRemoteHost(): Promise<void> {
     }
   };
 
+  for (const event of [
+    "agent://event", "insight://event", "browser://event", "lsp://diagnostics",
+    "terminal://exit", "terminal://output", "workspace://changed", "worktree://files-changed",
+    "speech://download", "update://progress", "windows://host",
+  ]) {
+    await listen(event, ({ payload }) => {
+      service.broadcast("desktop.event", { event, payload }, device => service.canUseDesktop(device.id));
+    });
+  }
+
   await listen<AgentEvent>("agent://event", ({ payload }) => {
     if (typeof payload.seq === "number") {
       lastSeq = Math.max(lastSeq, payload.seq);
@@ -159,6 +177,9 @@ export async function startRemoteHost(): Promise<void> {
             break;
           case "deny":
             service.denyPairing();
+            break;
+          case "desktop":
+            await service.setDesktop(payload.id, payload.enabled);
             break;
           case "revoke":
             await service.revoke(payload.id);

@@ -53,6 +53,27 @@ fn map_error(error: Error) -> String {
     error.to_string()
 }
 
+/// Desktop windows have a native label. A phone multiplexes its tabs through the hidden
+/// window, whose host supplies a device-specific view key on every workspace command.
+pub struct WorkspaceWindow(String);
+
+impl<'a, R: tauri::Runtime> tauri::ipc::CommandArg<'a, R> for WorkspaceWindow {
+    fn from_command(
+        item: tauri::ipc::CommandItem<'a, R>,
+    ) -> std::result::Result<Self, tauri::ipc::InvokeError> {
+        let webview = item.message.webview();
+        let label = webview.label();
+        if label == remote::REMOTE_WINDOW {
+            if let tauri::ipc::InvokeBody::Json(body) = item.message.payload() {
+                if let Some(view) = body.get("remoteView").and_then(|v| v.as_str()) {
+                    return Ok(Self(format!("remote-{view}")));
+                }
+            }
+        }
+        Ok(Self(label.to_owned()))
+    }
+}
+
 fn with_workspace<T>(
     state: &AppState,
     window: &str,
@@ -82,18 +103,18 @@ pub fn global_search(
 #[tauri::command]
 pub fn workspace_bootstrap(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| workspace.bootstrap())
+    with_workspace(&state, &window.0, |workspace| workspace.bootstrap())
 }
 
 #[tauri::command]
 pub fn workspace_open_repository(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     path: String,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.open_repository(path)
     })
 }
@@ -103,10 +124,10 @@ pub fn workspace_open_repository(
 #[tauri::command(async)]
 pub fn workspace_register_repository(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     path: String,
 ) -> std::result::Result<crate::domain::Repository, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.register_repository(path)
     })
 }
@@ -114,10 +135,10 @@ pub fn workspace_register_repository(
 #[tauri::command]
 pub fn workspace_select_workspace(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     workspace_id: WorkspaceId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.select_workspace(workspace_id)
     })
 }
@@ -125,9 +146,9 @@ pub fn workspace_select_workspace(
 #[tauri::command]
 pub fn workspace_previous_workspace(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.previous_workspace()
     })
 }
@@ -135,11 +156,11 @@ pub fn workspace_previous_workspace(
 #[tauri::command]
 pub fn workspace_create_workspace(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     name: String,
     repository_ids: Vec<RepositoryId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.create_workspace(&name, &repository_ids)
     })
 }
@@ -147,12 +168,12 @@ pub fn workspace_create_workspace(
 #[tauri::command]
 pub fn workspace_update_workspace(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     workspace_id: WorkspaceId,
     name: String,
     repository_ids: Vec<RepositoryId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.update_workspace(workspace_id, &name, &repository_ids)
     })
 }
@@ -160,10 +181,10 @@ pub fn workspace_update_workspace(
 #[tauri::command]
 pub fn workspace_delete_workspace(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     workspace_id: WorkspaceId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.delete_workspace(workspace_id)
     })
 }
@@ -171,10 +192,10 @@ pub fn workspace_delete_workspace(
 #[tauri::command]
 pub fn workspace_select_repository(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     repository_id: RepositoryId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.select_repository(repository_id)
     })
 }
@@ -182,10 +203,10 @@ pub fn workspace_select_repository(
 #[tauri::command]
 pub fn workspace_select_worktree(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.select_worktree(worktree_id)
     })
 }
@@ -194,10 +215,10 @@ pub fn workspace_select_worktree(
 #[tauri::command(async)]
 pub fn workspace_list_branches(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
 ) -> std::result::Result<crate::app::workspace::BranchList, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.list_branches(worktree_id)
     })
 }
@@ -206,11 +227,11 @@ pub fn workspace_list_branches(
 #[tauri::command(async)]
 pub fn workspace_select_branch(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
     name: String,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.select_branch(worktree_id, &name)
     })
 }
@@ -220,12 +241,12 @@ pub fn workspace_select_branch(
 #[tauri::command(async)]
 pub fn workspace_go_to_branch(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
     name: String,
     repository: Option<String>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.go_to_branch(worktree_id, &name, repository.as_deref())
     })
 }
@@ -234,10 +255,10 @@ pub fn workspace_go_to_branch(
 #[tauri::command(async)]
 pub fn workspace_fetch_branches(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
 ) -> std::result::Result<crate::app::workspace::BranchList, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.fetch_branches(worktree_id)
     })
 }
@@ -246,11 +267,11 @@ pub fn workspace_fetch_branches(
 #[tauri::command(async)]
 pub fn workspace_checkout_remote_branch(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
     remote: String,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.checkout_remote_branch(worktree_id, &remote)
     })
 }
@@ -259,12 +280,12 @@ pub fn workspace_checkout_remote_branch(
 #[tauri::command(async)]
 pub fn workspace_create_branch(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     worktree_id: WorktreeId,
     name: String,
     base: String,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.open_branch_worktree(worktree_id, &name, Some(&base))
     })
 }
@@ -272,14 +293,14 @@ pub fn workspace_create_branch(
 #[tauri::command]
 pub fn workspace_create_session(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     repository_id: RepositoryId,
     worktree_id: WorktreeId,
     title: Option<String>,
     provider: Option<ProviderKind>,
     like: Option<SessionId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         let provider = provider.unwrap_or(ProviderKind::Fake);
         // The chat on screen, when it runs the same harness: the new one keeps its model and
         // effort (another harness has other models).
@@ -295,7 +316,7 @@ pub fn workspace_create_session(
 #[tauri::command]
 pub fn workspace_fork_session(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     session_id: SessionId,
     message_id: String,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
@@ -310,7 +331,7 @@ pub fn workspace_fork_session(
     } else {
         live
     };
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.fork_session(session_id, &message_id, &items)
     })
 }
@@ -318,10 +339,10 @@ pub fn workspace_fork_session(
 #[tauri::command]
 pub fn workspace_open_session(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     session_id: SessionId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.open_session(session_id)
     })
 }
@@ -331,11 +352,11 @@ pub fn workspace_open_session(
 #[tauri::command(async)]
 pub fn workspace_delete_session(
     state: tauri::State<'_, AppState>,
-    window: tauri::Window,
+    window: WorkspaceWindow,
     session_id: SessionId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
     state.engine.stop_session_for_delete(session_id);
-    with_workspace(&state, window.label(), |workspace| {
+    with_workspace(&state, &window.0, |workspace| {
         workspace.delete_session(session_id)
     })
 }

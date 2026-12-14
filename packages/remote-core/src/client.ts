@@ -178,6 +178,9 @@ export class RemoteClient {
 
   /** Erases the phone's key from memory (the page went to the background, or the person asked). */
   lock(): void {
+    this.disconnect();
+    this.verifiedAt = 0;
+    if (this.record?.paired) this.setStatus({ kind: "locked" });
     this.vault?.lock();
   }
 
@@ -503,9 +506,16 @@ export class RemoteClient {
           this.link = link;
           this.rpc = rpc;
           this.attempt = 0;
-          this.setStatus({ kind: "connected", transport });
+          const negotiation = rpc.request("session.auth", undefined, 5000).catch(() => null);
+          void negotiation.then(result => {
+            if (!live()) return;
+            author.sessionVerified = result === "verified";
+            this.setStatus({ kind: "connected", transport });
+          });
           this.pinger = setInterval(() => {
-            rpc.request("ping", undefined, 10_000).catch(() => fail("Your computer stopped answering."));
+            rpc.request("ping", undefined, 10_000).then(() => {
+              if (live() && author.sessionVerified) this.verifiedAt = Date.now();
+            }).catch(() => fail("Your computer stopped answering."));
           }, PING_MS);
         },
         onClose: (reason) => fail(reason),

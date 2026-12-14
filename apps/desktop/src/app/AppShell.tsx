@@ -190,7 +190,7 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export function AppShell() {
+export function AppShell({ remote = false }: { remote?: boolean }) {
   const [space, setSpace] = useState<SpaceId>("chat");
 
   // Changing space ticks, whether by the dots, the keyboard or the wheel.
@@ -1116,11 +1116,11 @@ export function AppShell() {
     <div className="relative flex h-full flex-col bg-cg-panel text-cg-ink">
       {/* The empty parts of the header move the window, as a title bar does. Controls stay clickable. */}
       <header
-        className="flex h-[61px] flex-none items-center justify-between gap-4 border-b border-cg-line pr-8.5 pl-8.5"
+        className="flex h-[61px] flex-none items-center justify-between gap-4 border-b border-cg-line px-8.5 max-lg:h-auto max-lg:flex-col max-lg:gap-1 max-lg:px-3 max-lg:py-2"
         data-tauri-drag-region
         style={titlebarInset ? { paddingLeft: TRAFFIC_LIGHTS_INSET } : undefined}
       >
-        <div className="flex min-w-0 items-center gap-2.5 text-ui font-semibold whitespace-nowrap" data-tauri-drag-region>
+        <div className="flex min-w-0 items-center gap-2.5 text-ui font-semibold whitespace-nowrap max-lg:w-full max-lg:gap-1" data-tauri-drag-region>
           {workspace.workspaces.length === 0 ? (
             <button
               className="rounded-cg-sm py-1.5 text-cg-ink hover:text-cg-accent"
@@ -1210,7 +1210,7 @@ export function AppShell() {
           <span>{spaceLabel}</span>
         </div>
 
-        <div className="flex flex-none items-center gap-2" data-tauri-drag-region>
+        <div className="flex flex-none items-center gap-2 max-lg:max-w-full max-lg:overflow-x-auto" data-tauri-drag-region>
           {activity.needsApproval && space !== "chat" ? (
             <Button variant="quiet" onClick={() => setSpace("chat")}>
               <ShieldAlert aria-hidden="true" className="text-cg-amber-text" size={14} />
@@ -1341,8 +1341,8 @@ export function AppShell() {
         {visited.has("browser") ? (
           <div className={space === "browser" ? "h-full" : "hidden"}>
             <ErrorBoundary label="Browser">
-              {hostsBrowser ? (
-                <BrowserSpace workspaceId={workspace.selected_workspace_id} overlayOpen={overlayOpen} visible={space === "browser"} onError={setError} />
+              {hostsBrowser || remote ? (
+                <BrowserSpace remote={remote} workspaceId={workspace.selected_workspace_id} overlayOpen={overlayOpen} visible={space === "browser"} onError={setError} />
               ) : (
                 <div className="grid h-full place-items-center px-6 text-center">
                   <div className="max-w-sm space-y-3">

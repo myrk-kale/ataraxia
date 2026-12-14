@@ -1,3 +1,4 @@
+import { Desktop } from "./Desktop";
 import { useConnection } from "./lib/connection";
 import { useOverview } from "./lib/useOverview";
 import { useRoute } from "./lib/route";
@@ -65,5 +66,5 @@ export function App() {
   if (status.kind === "locked") {
     return <Unlock />;
   }
-  return <WorkspaceShell />;
+  return <Desktop fallback={<WorkspaceShell />} />;
 }

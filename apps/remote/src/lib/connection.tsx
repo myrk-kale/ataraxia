@@ -50,6 +50,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     () =>
       new RemoteClient({
         server: server(),
+        idleMs: 0,
         origin: location.origin,
         authenticator: new BrowserAuthenticator(),
         store: clientStore,
@@ -73,18 +74,8 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       void client.connect();
     });
     const wake = () => client.nudge();
-    // The phone's key is erased from memory a minute after the app leaves the screen.
-    let hiddenTimer: ReturnType<typeof setTimeout> | null = null;
     const visible = () => {
-      if (document.visibilityState === "visible") {
-        if (hiddenTimer) {
-          clearTimeout(hiddenTimer);
-          hiddenTimer = null;
-        }
-        wake();
-      } else {
-        hiddenTimer ??= setTimeout(() => client.lock(), 60_000);
-      }
+      if (document.visibilityState === "visible") wake();
     };
     document.addEventListener("visibilitychange", visible);
     window.addEventListener("online", wake);

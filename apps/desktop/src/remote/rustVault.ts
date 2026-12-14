@@ -31,6 +31,7 @@ type RustStoredDevice = {
   pairedAt: number;
   lastSeenAt: number | null;
   maxLevel: 0 | 1 | 2;
+  desktop?: boolean;
   signCount?: number | null;
 };
 
@@ -52,6 +53,7 @@ function toDeviceRecord(raw: RustStoredDevice): DeviceRecord {
     pairedAt: raw.pairedAt,
     lastSeenAt: raw.lastSeenAt,
     maxLevel: raw.maxLevel,
+    desktop: raw.desktop === true,
     ...(typeof raw.signCount === "number" ? { signCount: raw.signCount } : {}),
   };
 }
@@ -69,6 +71,7 @@ function toRustDevice(device: DeviceRecord): RustStoredDevice {
     pairedAt: device.pairedAt,
     lastSeenAt: device.lastSeenAt,
     maxLevel: device.maxLevel,
+    desktop: device.desktop === true,
     signCount: device.signCount ?? null,
   };
 }

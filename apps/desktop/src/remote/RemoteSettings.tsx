@@ -14,7 +14,7 @@ type Level = 0 | 1 | 2;
 const LEVELS: { value: Level; label: string }[] = [
   { value: 0, label: "Read only" },
   { value: 1, label: "Read and send messages" },
-  { value: 2, label: "Everything" },
+  { value: 2, label: "All chat actions" },
 ];
 
 function Qr({ text }: { text: string }) {
@@ -282,6 +282,13 @@ export function RemoteSettings() {
                             onChange={(level) => void send({ cmd: "setLevel", id: device.id, level })}
                             value={device.maxLevel}
                           />
+                          {device.maxLevel === 2 && (
+                            <Toggle
+                              label="Full desktop including files and shell"
+                              isSelected={device.desktop === true}
+                              onChange={(enabled) => void send({ cmd: "desktop", id: device.id, enabled })}
+                            />
+                          )}
                           {removing === device.id ? (
                             <>
                               <span className="text-small text-cg-muted-strong">Remove this phone?</span>
@@ -314,7 +321,7 @@ export function RemoteSettings() {
             hint={
               state.devices.length === 0
                 ? "No phone is paired yet."
-                : "A removed phone is disconnected at once, and must pair again with a new link. Allowing something an agent asked to run always asks the person's face or fingerprint on the phone."
+                : "A removed phone is disconnected at once, and must pair again with a new link. An unlocked phone can approve requests without another biometric prompt."
             }
             title="Paired phones"
           >

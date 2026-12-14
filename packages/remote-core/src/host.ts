@@ -103,7 +103,7 @@ export type HostConnection = { id: string; name: string; kind: TransportKind; si
 
 export type DeviceView = Pick<
   DeviceRecord,
-  "id" | "name" | "pairedAt" | "lastSeenAt" | "hardwareVault" | "syncedPasskey" | "maxLevel"
+  "id" | "name" | "pairedAt" | "lastSeenAt" | "hardwareVault" | "syncedPasskey" | "maxLevel" | "desktop"
 >;
 
 export type HostState = {
@@ -232,7 +232,7 @@ export class HostService {
       signaling: this.signalingState,
       keyStorage: this.keyStorage,
       devices: this.devicesList.map(
-        ({ id, name, pairedAt, lastSeenAt, hardwareVault, syncedPasskey, maxLevel }): DeviceView => ({
+        ({ id, name, pairedAt, lastSeenAt, hardwareVault, syncedPasskey, maxLevel, desktop }): DeviceView => ({
           id,
           name,
           pairedAt,
@@ -240,6 +240,7 @@ export class HostService {
           hardwareVault,
           syncedPasskey,
           maxLevel,
+          desktop: desktop === true && maxLevel === 2,
         }),
       ),
       connections: [...this.sessions.values()]
@@ -614,6 +615,7 @@ export class HostService {
       () => this.device(device.id),
       this.origins,
       (counter) => this.recordSignCount(device.id, counter),
+      true,
     );
     let handler: RpcHandler | null = null;
     let session!: Session;
@@ -621,7 +623,9 @@ export class HostService {
       transmit: (message) => void session.link.send(message).catch(() => undefined),
       handle: (method, params) => {
         session.lastActivity = Date.now();
+        if (method === "session.auth") return "verified";
         if (method === "ping") {
+          room.verifiedAt = Date.now();
           return "pong";
         }
         return handler ? handler(method, params) : Promise.reject(new Error("not ready"));
@@ -727,9 +731,27 @@ export class HostService {
     const device = this.device(id);
     if (device) {
       device.maxLevel = level;
+      if (level !== 2) {
+        device.desktop = false;
+        this.broadcast("desktop.available", false, peer => peer.id === id);
+      }
       await this.persist();
       this.publish();
     }
+  }
+
+  canUseDesktop(id: string): boolean {
+    const device = this.device(id);
+    return device?.maxLevel === 2 && device.desktop === true;
+  }
+
+  async setDesktop(id: string, enabled: boolean): Promise<void> {
+    const device = this.device(id);
+    if (!device || device.maxLevel !== 2) return;
+    device.desktop = enabled;
+    this.broadcast("desktop.available", enabled, peer => peer.id === id);
+    await this.persist();
+    this.publish();
   }
 
   // -- Pairing -----------------------------------------------------------------------------

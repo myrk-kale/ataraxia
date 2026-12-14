@@ -83,6 +83,8 @@ pub struct StoredDevice {
     pub paired_at: u64,
     pub last_seen_at: Option<u64>,
     pub max_level: u8,
+    #[serde(default)]
+    pub desktop: bool,
     /// Last seen WebAuthn authenticator signCount (for clone/rollback detection).
     #[serde(default)]
     pub sign_count: Option<u32>,
