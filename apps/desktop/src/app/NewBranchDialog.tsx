@@ -174,8 +174,8 @@ export function NewBranchDialog({
           />
         </label>
         <p className="text-small leading-5 text-cg-muted-strong">
-          Starting from a remote branch makes the new one track it. The worktree moves to the new branch; local edits
-          that would be overwritten stop it, and nothing changes.
+          Parhel creates a separate worktree for this branch. Commit or stash local changes first.
+          Your other chats stay on their current branches.
         </p>
         {problem ? (
           <p className="text-small text-cg-red" role="alert">

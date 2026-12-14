@@ -96,9 +96,13 @@ def main():
             text = prompt_text(params)
             if text == "permission-probe":
                 cases = [
-                    (None, "other", "MCP Tool memory_search",
+                    ("call_mcp_tool", "execute", "MCP Tool memory_search",
                      {"ServerName": "ataraxia", "ToolName": "memory_search", "Arguments": {"query": "probe"}}),
                     ("mcp_ataraxia_code_graph", "other", "Run mcp_ataraxia_code_graph", {"query": "probe"}),
+                    (None, "other", "Run mcp_ataraxia_code_graph", {"query": "probe"}),
+                    ("memory_search", "other", "MCP Tool memory_search",
+                     {"serverName": "ataraxia", "toolName": "memory_search", "arguments": {}}),
+                    (None, "other", "MCP Tool memory_search", {"query": "probe"}),
                     ("run_command", "execute", "printf probe", {"CommandLine": "printf probe"}),
                 ]
                 for index, (name, kind, title, args) in enumerate(cases):

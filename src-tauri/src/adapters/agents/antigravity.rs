@@ -460,6 +460,7 @@ mod tests {
         let reviewer = Arc::new(Reviewer);
         let mut setup = Setup::new(mock(None));
         setup.reviewer = Some(reviewer);
+        setup.servers = Some(json!({"ataraxia":{"url":"http://127.0.0.1:1/mcp"}}));
         setup.agent = Some("plan");
         let harness = setup.start().expect("start");
         assert!(harness.session.options().agents.is_empty());
@@ -504,7 +505,12 @@ mod tests {
             }
         }
         assert_eq!(permission_events, 1);
-        assert_eq!(replies, ["allow\n", "allow\n", "deny\n"]);
+        assert_eq!(
+            replies,
+            [
+                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n"
+            ]
+        );
     }
 
     #[test]
