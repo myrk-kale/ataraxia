@@ -73,8 +73,11 @@ pub fn restore(index: &Path) {
 /// what the shared memory is for; `parhel` is the program that answers as `git parhel`, when the
 /// app has one, and adds that worktrees are made with it.
 pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
-    let mut text = base_preamble(index);
-    let mut extra = String::new();
+    let text = base_preamble(index);
+    let mut extra = format!(
+        "- Evaluator refused a command or MCP call? {}\n",
+        crate::evaluator::REFUSAL_GUIDANCE
+    );
     if let Some(shim) = parhel {
         extra.push_str(&format!(
             "- {} If git does not know `parhel`, run `{}` in its place. {} has the rules.\n",
@@ -92,11 +95,8 @@ pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     if memory {
         extra.push_str(MEMORY_PROTOCOL);
     }
-    if !extra.is_empty() {
-        let marker = "The developer's message follows.";
-        text = text.replacen(marker, &format!("{extra}{marker}"), 1);
-    }
-    text
+    let marker = "The developer's message follows.";
+    text.replacen(marker, &format!("{extra}{marker}"), 1)
 }
 
 /// Said apart from the bullets, because a bullet among fifteen was skimmed past: agents saved notes
@@ -369,6 +369,15 @@ mod tests {
         }
         let prompt = preamble(Path::new("/data/guide/README.md"), true, None);
         assert!(prompt.contains("/data/guide/browser.md") && prompt.contains("browser_*"));
+    }
+
+    #[test]
+    fn evaluator_refusals_leave_the_agent_a_way_to_continue() {
+        for memory in [false, true] {
+            let text = preamble(Path::new("/data/guide/README.md"), memory, None);
+            assert!(text.contains("refused a command or MCP call"));
+            assert!(text.contains(crate::evaluator::REFUSAL_GUIDANCE));
+        }
     }
 
     #[test]

@@ -370,6 +370,16 @@ pub trait Git: Send + Sync {
         unsupported("fetch")
     }
 
+    /// Open an existing branch, or create one at start, in a separate checkout.
+    fn branch_worktree(
+        &self,
+        _source: &Path,
+        _name: &str,
+        _start: Option<&str>,
+    ) -> Result<PathBuf> {
+        unsupported("branch_worktree")
+    }
+
     /// Makes a branch `name` that starts at `start` (a branch, remote branch, tag or commit) and
     /// checks it out in `worktree`. Never forced.
     fn create_branch(&self, _worktree: &Path, _name: &str, _start: &str) -> Result<()> {

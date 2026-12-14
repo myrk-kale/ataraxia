@@ -128,6 +128,44 @@ impl Git for GitCli {
         ))
     }
 
+    fn branch_worktree(&self, source: &Path, name: &str, start: Option<&str>) -> Result<PathBuf> {
+        if let Some(base) = start {
+            validate_spec(base)?;
+        }
+        if name.starts_with('-')
+            || git_output(&["check-ref-format", "--branch", name], Some(source))?.trim() != name
+        {
+            return Err(Error::new(ErrorCode::Invalid, "invalid branch name"));
+        }
+        let parent = source
+            .parent()
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "no parent for worktree"))?;
+        let destination = parent.join(format!("ataraxia-chat-{}", uuid::Uuid::new_v4()));
+        let mut command = match super::worktrees::shim_path() {
+            Some(shim) => Command::new(shim),
+            None => {
+                let mut git = Command::new("git");
+                git.arg("parhel");
+                git
+            }
+        };
+        command.current_dir(source).arg("add").arg(&destination);
+        match start {
+            Some(base) => command.args(["--new-branch", name, base]),
+            None => command.args(["--branch", name]),
+        };
+        let output = command
+            .output()
+            .map_err(|e| Error::new(ErrorCode::Io, e.to_string()))?;
+        if !output.status.success() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            ));
+        }
+        Ok(destination.canonicalize().unwrap_or(destination))
+    }
+
     fn create_branch(&self, worktree: &Path, name: &str, start: &str) -> Result<()> {
         validate_spec(start)?;
         // Git's own rules for what a branch may be called (no spaces, `..`, a leading `-`...).

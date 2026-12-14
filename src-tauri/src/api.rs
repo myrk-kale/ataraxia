@@ -812,9 +812,8 @@ impl ApiService {
             .review_action(self.scope, &action, None)
             .map_err(|reason| {
                 ApiError::forbidden(format!(
-                    "Action refused by Ataraxia's evaluator: {reason}. Continue using a safe \
-                     alternative if possible. If this action is strictly required, stop and \
-                     summarize the exact action and its effects so the developer can approve it."
+                    "Action refused by Ataraxia's evaluator: {reason}\n{}",
+                    crate::evaluator::REFUSAL_GUIDANCE,
                 ))
             })
     }
@@ -4458,11 +4457,18 @@ mod tests {
             .as_str()
             .unwrap_or_default();
         assert!(refused_text.contains("outside the approved scope"));
-        assert!(refused_text.contains("safe alternative"));
+        assert!(refused_text.contains(crate::evaluator::REFUSAL_GUIDANCE));
+        assert!(!refused_text.contains("stop and"));
         let response = req("POST", "/v1/mcp/call", Some(&token))
             .with(args.clone())
             .go(&server);
         assert_eq!(response.status, 403);
+        assert!(
+            response
+                .body
+                .to_string()
+                .contains(crate::evaluator::REFUSAL_GUIDANCE)
+        );
         assert!(hub.calls.lock().is_empty());
         let calls = reviewer.0.lock();
         assert_eq!(calls.len(), 2);
