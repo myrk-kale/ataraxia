@@ -9,6 +9,18 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "chat-branches",
+    eyebrow: "New in 0.44",
+    title: "One checkout for each chat",
+    problem: "Two chats on the same checkout switch each other's branch under their feet.",
+    points: [
+      "Pick a branch in the chat's selector: Ataraxia opens its worktree, or creates one with Parhel when none exists",
+      "A branch another chat is using is never switched; that chat keeps its files",
+      "The + button still starts a chat on the selected checkout when you want to share it",
+    ],
+    visual: { scene: "chat-branches" },
+  },
+  {
     id: "remote",
     eyebrow: "New in 0.43",
     title: "Your chats, from your phone",
