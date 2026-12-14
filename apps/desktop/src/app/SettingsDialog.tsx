@@ -8,6 +8,7 @@ import { play, useSound } from "./sound/sound";
 import { AppearanceSettings, SettingRow } from "./appearance/AppearanceSettings";
 import { ProfileSettings } from "./ProfileSettings";
 import { PetSettings } from "../pet/PetSettings";
+import { RemoteSettings } from "../remote/RemoteSettings";
 import { AutocompletePanel } from "./AutocompleteSettings";
 import { VoicePanel } from "./VoiceSettings";
 import { WakePanel } from "./WakeSettings";
@@ -31,6 +32,7 @@ const TABS = [
   { id: "autocomplete", label: "Autocomplete" },
   { id: "voice", label: "Voice" },
   { id: "sound", label: "Sound" },
+  { id: "remote", label: "Remote" },
   { id: "power", label: "Power" },
   { id: "usage", label: "Usage limit" },
   { id: "privacy", label: "Privacy" },
@@ -199,6 +201,8 @@ export function SettingsDialog({
                 </SettingRow>
               </>
             ) : null}
+
+            {tab === "remote" ? <RemoteSettings /> : null}
 
             {tab === "power" ? <WakePanel /> : null}
 
