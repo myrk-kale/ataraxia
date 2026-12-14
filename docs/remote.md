@@ -1,0 +1,102 @@
+# Remote mode
+
+Remote mode lets a phone follow and steer the chats of the computer that runs Ataraxia: read what the
+agents do, answer their questions, allow or deny what they ask to run, stop them, and start new chats.
+There is no account. The computer is the only thing that decides who is let in.
+
+```
+phone (PWA)  <--- direct, end to end encrypted --->  computer (Ataraxia)
+       \                                                  /
+        '------ remote.useataraxia.com (introduces) ------'
+```
+
+`remote.useataraxia.com` is one Cloudflare Worker (`apps/remote`). It serves the phone's app, puts a
+phone and a computer in touch (a Durable Object per room), and hands out STUN servers. It never sees
+what they say, and it does not decide who is allowed: the computer checks everything.
+
+## Pairing
+
+1. Settings > Remote > Pair a phone shows a QR code and a link, `https://remote.useataraxia.com/#v=1&s=…&h=…`.
+   `s` is a 256-bit secret and `h` the fingerprint of the computer's public keys. They are in the
+   fragment, which no server receives, and the phone's page removes them from the address at once.
+2. The phone makes a key pair (below), and sends its public keys with a MAC under a key derived from
+   `s`. Only someone who read the link can write that. The computer answers the same way, with its own
+   public keys; the phone checks they hash to `h`.
+3. Both sides derive six digits from the key agreement. The person confirms they match on the
+   computer, and chooses what the phone may do (read, read and send messages, everything).
+4. The link works once and for two minutes. Three wrong messages burn it.
+
+## What a phone holds
+
+A phone has two keys, and every proof needs both:
+
+- A **passkey** (WebAuthn, ES256) in the phone's secure hardware, which signs only after the person's
+  face or fingerprint.
+- An **ML-DSA-65** key (FIPS 204), whose 32-byte seed rests in the browser's storage encrypted with a
+  secret that only the passkey can produce (the WebAuthn PRF extension). The seed is in memory only
+  while the app is unlocked, and is erased after ten idle minutes or a minute in the background.
+
+The reason for two: no browser can hold a post-quantum key in hardware yet, and no platform
+authenticator signs with a post-quantum scheme. Together they hold while either family is unbroken.
+A phone whose authenticator has no PRF seals the seed with a non-extractable browser key instead; the
+computer is told, and Settings shows it.
+
+The computer has an ECDSA P-256 identity (non-extractable in the webview's storage) and an ML-DSA-65
+key, whose seed is sealed the same way. Phones pin both.
+
+## A session
+
+Every time a phone connects it runs a handshake over the introduction server:
+
+- **Key agreement**: X25519 and ML-KEM-768 (FIPS 203), combined through HKDF over the whole
+  transcript. A recording made today stays closed to a quantum computer of the future.
+- **The computer signs** the transcript with ECDSA and ML-DSA-65; the phone checks both against the
+  keys it pinned.
+- **The phone proves its person** with a WebAuthn assertion over its own hello, which only it knows
+  the ephemeral secrets of, and signs the whole transcript (assertion included) with ML-DSA-65.
+  The computer asks for the assertion unless it saw the person on that phone in the last ten minutes;
+  a phone without one answers `confirm` and waits for a tap, because a browser only allows a
+  passkey prompt right after something the person did.
+
+Then the phone and the computer try a WebRTC data channel (STUN only), and fall back to the
+introduction server relaying the same sealed frames when none opens in eight seconds. Frames are
+AES-256-GCM with a counter nonce, so a replayed or reordered frame is refused.
+
+## What each request needs
+
+| Level | Requests | Proof |
+| --- | --- | --- |
+| 0 | list chats, read a chat, read an attachment | the session |
+| 1 | send a message, queue one, stop an agent, change the model | an ML-DSA-65 signature over this request, this session and a number that only grows |
+| 2 | allow what an agent asks to run, start a chat | the same, and a WebAuthn assertion made for exactly this request: the phone asks for the person's face or fingerprint again |
+
+Each phone also has a ceiling the person set on the computer, which can be lowered at any time and
+takes effect on the next request. An unknown request is level 2.
+
+## What it does not protect
+
+- **The app's code comes from the server.** Whoever controls the deploy of `remote.useataraxia.com`
+  can serve a phone code that reads the chats or signs for the person while the key is unlocked. A
+  service worker cannot fix that, because the worker also comes from the server. Keep the deploy
+  token and the main branch protected, and deploy a release you have read; a native phone app would
+  remove this.
+- The post-quantum code is `@noble/post-quantum` and `@noble/curves`, which at the time of writing
+  state that they have not been independently audited. They are tested here against round trips and
+  tampering, not against the NIST vectors.
+- A synced passkey (iCloud Keychain, Google Password Manager) is not "this phone only". The ML-DSA
+  seed is, because the encrypted copy lives only in that phone's storage.
+- The computer's keys live in the app's webview storage, not in the Keychain.
+- There is no TURN server: behind a network that blocks every direct path the sealed frames go
+  through the Worker, which can only see their size and timing.
+- An iPhone keeps a home-screen app's storage apart from Safari's. Pair from the app on the home
+  screen; a browser tab's storage may be erased after a week without use.
+
+## Running it
+
+```sh
+pnpm --filter @ataraxia/remote-core test   # the protocol, with a software passkey
+pnpm --filter @ataraxia/remote test        # the phone's app
+pnpm test:remote-e2e                       # pairing, signed requests and revocation over `wrangler dev`
+E2E_SERVER=https://remote.useataraxia.com pnpm test:remote-e2e   # the same against the deployed Worker
+pnpm --filter @ataraxia/remote deploy      # build and `wrangler deploy`
+```

@@ -1,4 +1,4 @@
-import { BookOpen, Bell, Bot, Check, CircleAlert, Clock, Eye, User, FileSpreadsheet, FileText, GitFork, GripVertical, LoaderCircle, Pause, Play, Presentation, ShieldAlert, X, Maximize2, Zap } from "lucide-react";
+import { BookOpen, Bell, Bot, Check, CircleAlert, Clock, Eye, User, FileSpreadsheet, FileText, GitFork, GripVertical, LoaderCircle, Pause, Play, Presentation, ShieldAlert, Smartphone, X, Maximize2, Zap } from "lucide-react";
 import { interpolate, useCurrentFrame } from "remotion";
 import { mantlePath } from "../../pet/Manta";
 import { Appear, Pointer, Pop, Scene, Typed, Window, progress } from "./kit";
@@ -617,6 +617,42 @@ export function SubagentsScene() {
             </div>
           </Pop>
         ) : null}
+      </div>
+    </Scene>
+  );
+}
+
+/** A phone paired with the computer: the agent asks for permission, the phone answers, the work goes on. */
+export function RemoteScene() {
+  const frame = useCurrentFrame();
+  const allowed = frame >= 100;
+  return (
+    <Scene label="A phone shows an agent waiting for permission to run a command; allowing it on the phone lets the work go on on the computer">
+      <div className="flex items-center gap-6">
+        <Window title="Studio Mac · chat" className="w-[300px]">
+          <div className="flex min-h-[170px] flex-col gap-3 p-4">
+            <Appear at={4} className="text-[13px] text-cg-ink">Running the tests before I commit.</Appear>
+            <Appear at={20} className="flex items-center gap-2 rounded-[10px] border border-cg-line px-3 py-2 text-[13px]">
+              {allowed ? <Check aria-hidden="true" className="text-cg-green" size={14} /> : <Spin size={14} />}
+              <span className="font-mono text-cg-muted-strong">pnpm test</span>
+              <span className="ml-auto text-cg-muted-strong">{allowed ? "allowed" : "waiting"}</span>
+            </Appear>
+          </div>
+        </Window>
+        <Pop at={34}>
+          <div className="w-[190px] rounded-[26px] border-2 border-cg-line-strong bg-cg-panel p-3 shadow-cg-float">
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-cg-muted-strong">
+              <Smartphone aria-hidden="true" size={13} /> Ataraxia
+              <span className="ml-auto flex items-center gap-1 font-normal"><span className="size-1.5 rounded-full bg-cg-green" /> Direct</span>
+            </div>
+            <p className="mt-3 text-[13px] font-medium text-cg-ink">Allow Bash?</p>
+            <p className="mt-1 rounded-[8px] bg-cg-tint px-2 py-1.5 font-mono text-[11.5px] text-cg-ink">pnpm test</p>
+            <div className="mt-3 flex gap-2">
+              <span className="flex-1 rounded-[8px] bg-cg-primary py-2 text-center text-[12.5px] font-semibold text-cg-on-primary" style={{ opacity: allowed ? 0.55 : 1 }}>Allow</span>
+              <span className="flex-1 rounded-[8px] border border-cg-line-strong py-2 text-center text-[12.5px] text-cg-red">Deny</span>
+            </div>
+          </div>
+        </Pop>
       </div>
     </Scene>
   );

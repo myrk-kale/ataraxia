@@ -1,0 +1,25 @@
+{
+  "name": "@ataraxia/remote-core",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Ataraxia remote mode: pairing, end-to-end encrypted sessions and the transport (WebRTC, with a relay fallback) shared by the desktop host and the phone's PWA",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "~7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@noble/post-quantum": "^0.8.0"
+  }
+}

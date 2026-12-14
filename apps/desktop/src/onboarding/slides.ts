@@ -204,6 +204,18 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "mcp" },
   },
   {
+    id: "remote",
+    eyebrow: "Remote",
+    title: "Your chats, from your phone",
+    problem: "An agent that stops to ask for permission waits until you are back at the computer.",
+    points: [
+      "Settings > Remote shows a QR code and a link: scan it, add the page to the home screen, and confirm six digits on the computer",
+      "Follow every chat, answer questions, stop an agent, or start a chat; allowing what an agent asks to run asks for your face or fingerprint",
+      "No account: the connection goes straight to the computer, encrypted end to end with keys built to resist quantum computers",
+    ],
+    visual: { scene: "remote" },
+  },
+  {
     id: "yours",
     eyebrow: "Make it yours",
     title: "Quick to move, easy on the eyes",

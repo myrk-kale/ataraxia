@@ -1,0 +1,180 @@
+/**
+ * The page of the hidden window (`index.html?remote`): it keeps this computer reachable by the
+ * phones that were paired, and answers them. It draws nothing.
+ *
+ * Why a page and not Rust: a webview ships a complete WebRTC stack and WebCrypto, the same
+ * implementations a phone's browser has, so the two ends are known to interoperate, and every
+ * command the app already has is one `invoke` away.
+ */
+
+import { emit, listen } from "@tauri-apps/api/event";
+import { invoke } from "@tauri-apps/api/core";
+import { HostService, type HostState } from "@ataraxia/remote-core";
+import { createHandler, type Connection } from "./handlers";
+import { hostStore } from "./idbStore";
+import { COMMAND_EVENT, SERVER, SERVER_WS, STATE_EVENT, type RemoteCommand } from "./shared";
+
+type AgentEvent = { seq?: number; type: string; sessionId?: string; [key: string]: unknown };
+
+/** Events that change what the list of chats shows. */
+const LIST_EVENTS = new Set(["status", "turnDone", "error", "permission"]);
+/** A streamed word per message would be hundreds of messages a second: they go out in batches. */
+const BATCH_MS = 60;
+
+async function iceServers(room: string): Promise<RTCIceServer[]> {
+  const response = await fetch(`${SERVER}/turn?room=${encodeURIComponent(room)}`, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error("no ice servers");
+  }
+  return ((await response.json()) as { iceServers: RTCIceServer[] }).iceServers;
+}
+
+export async function startRemoteHost(): Promise<void> {
+  const connections = new Map<string, Connection>();
+  let lastSeq = 0;
+  let hostName = "This computer";
+  let service!: HostService;
+
+  const publish = (state: HostState) => void emit(STATE_EVENT, state);
+
+  service = new HostService({
+    server: SERVER_WS,
+    origin: SERVER,
+    store: hostStore,
+    hostName: () => hostName,
+    iceServers,
+    onState: publish,
+    connect: (device) => {
+      const connection: Connection = { open: new Set(), synced: new Map() };
+      connections.set(device.id, connection);
+      return createHandler({ connection, lastSeq: () => lastSeq });
+    },
+    onDisconnect: (device) => {
+      connections.delete(device.id);
+      pending.delete(device.id);
+    },
+  });
+
+  // Streamed text is gathered for a moment and sent as one message; anything else goes after it.
+  const pending = new Map<string, { event: AgentEvent; timer: ReturnType<typeof setTimeout> | null }[]>();
+  const flush = (fp: string) => {
+    const queue = pending.get(fp);
+    if (!queue) {
+      return;
+    }
+    pending.delete(fp);
+    for (const entry of queue) {
+      if (entry.timer) {
+        clearTimeout(entry.timer);
+      }
+      service.broadcast("agent", entry.event, (device) => device.id === fp);
+    }
+  };
+  const send = (fp: string, event: AgentEvent) => {
+    const queue = pending.get(fp) ?? [];
+    const last = queue[queue.length - 1];
+    const joinable =
+      event.type === "delta" &&
+      last?.event.type === "delta" &&
+      last.event.sessionId === event.sessionId &&
+      last.event.turnId === event.turnId &&
+      last.event.role === event.role &&
+      !event.images;
+    if (joinable && last) {
+      last.event = { ...last.event, text: String(last.event.text) + String(event.text), seq: event.seq };
+      return;
+    }
+    if (event.type !== "delta") {
+      // Order matters: what came before goes first.
+      queue.push({ event, timer: null });
+      pending.set(fp, queue);
+      flush(fp);
+      return;
+    }
+    queue.push({ event, timer: null });
+    pending.set(fp, queue);
+    if (queue.length === 1) {
+      queue[0]!.timer = setTimeout(() => flush(fp), BATCH_MS);
+    }
+  };
+
+  let listTimer: ReturnType<typeof setTimeout> | null = null;
+  const listChanged = () => {
+    if (!listTimer) {
+      listTimer = setTimeout(() => {
+        listTimer = null;
+        service.broadcast("overview", null);
+      }, 500);
+    }
+  };
+
+  await listen<AgentEvent>("agent://event", ({ payload }) => {
+    if (typeof payload.seq === "number") {
+      lastSeq = Math.max(lastSeq, payload.seq);
+    }
+    if (payload.type === "usage") {
+      return;
+    }
+    const sessionId = payload.sessionId;
+    if (sessionId) {
+      for (const [fp, connection] of connections) {
+        const synced = connection.synced.get(sessionId) ?? 0;
+        if (connection.open.has(sessionId) && (payload.seq ?? Number.POSITIVE_INFINITY) > synced) {
+          send(fp, payload);
+        }
+      }
+    }
+    if (LIST_EVENTS.has(payload.type)) {
+      listChanged();
+    }
+  });
+  await listen<string>("insight://event", ({ payload }) => {
+    // A chat was made, renamed or removed somewhere.
+    if (typeof payload === "object" && payload !== null && ["sessions", "sessionTitle"].includes((payload as { type?: string }).type ?? "")) {
+      listChanged();
+    }
+  });
+
+  await listen<RemoteCommand>(COMMAND_EVENT, ({ payload }) => {
+    void (async () => {
+      try {
+        switch (payload.cmd) {
+          case "startPairing":
+            await service.startPairing();
+            break;
+          case "cancelPairing":
+            service.cancelPairing();
+            break;
+          case "approve":
+            await service.approvePairing(payload.level);
+            break;
+          case "deny":
+            service.denyPairing();
+            break;
+          case "revoke":
+            await service.revoke(payload.id);
+            break;
+          case "rename":
+            await service.rename(payload.id, payload.name);
+            break;
+          case "setLevel":
+            await service.setLevel(payload.id, payload.level);
+            break;
+          case "state":
+            break;
+        }
+      } finally {
+        publish(service.state());
+      }
+    })();
+  });
+
+  try {
+    const overview = await invoke<{ host: { name: string } }>("remote_overview");
+    hostName = overview.host.name;
+  } catch {
+    // The default name stands.
+  }
+  await service.start();
+  publish(service.state());
+}

@@ -6,13 +6,14 @@
   "packageManager": "pnpm@11.1.2",
   "scripts": {
     "dev": "pnpm --filter @ataraxia/desktop dev",
-    "build": "pnpm --filter @ataraxia/desktop build",
+    "build": "pnpm --filter @ataraxia/remote build && pnpm --filter @ataraxia/desktop build",
     "lint": "pnpm --filter @ataraxia/desktop lint",
-    "typecheck": "pnpm --filter @ataraxia/desktop typecheck",
+    "typecheck": "pnpm --filter @ataraxia/remote-core typecheck && pnpm --filter @ataraxia/remote typecheck && pnpm --filter @ataraxia/desktop typecheck",
     "tauri": "node scripts/tauri.mjs",
     "tauri:dev": "pnpm tauri dev",
     "tauri:build": "pnpm tauri build",
-    "test": "pnpm --filter @ataraxia/desktop test"
+    "test": "pnpm --filter @ataraxia/remote-core test && pnpm --filter @ataraxia/remote test && pnpm --filter @ataraxia/desktop test",
+    "test:remote-e2e": "pnpm --filter @ataraxia/remote test:e2e"
   },
   "engines": {
     "node": ">=22"

@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invoke = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
+
+import { createHandler, type Connection } from "./handlers";
+
+const CHAT = "11111111-1111-4111-8111-111111111111";
+const OTHER = "22222222-2222-4222-8222-222222222222";
+
+function setup() {
+  const connection: Connection = { open: new Set(), synced: new Map() };
+  const handle = createHandler({ connection, lastSeq: () => 42 });
+  return { connection, handle };
+}
+
+const session = (kind = "chat") => ({
+  id: CHAT,
+  kind,
+  title: "Chat",
+  provider: "claude",
+  model: null,
+  agent: null,
+  repository_id: "r",
+  worktree_id: "w",
+  updated_at: "now",
+  last_opened_at: null,
+});
+
+beforeEach(() => invoke.mockReset());
+
+describe("what a phone may ask", () => {
+  it("refuses a request it does not know", async () => {
+    await expect(setup().handle("shell.run", { command: "rm -rf /" })).rejects.toThrow(/Unknown request/);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses to act on a chat the phone has not opened", async () => {
+    const { handle } = setup();
+    for (const method of ["chat.prompt", "chat.cancel", "chat.permission", "chat.queue", "chat.attachment", "chat.configure"]) {
+      await expect(handle(method, { sessionId: CHAT, text: "x", requestId: OTHER, id: "a" })).rejects.toThrow(/Open the chat first/);
+    }
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses an identifier that is not one", async () => {
+    await expect(setup().handle("chat.open", { sessionId: "../../etc/passwd" })).rejects.toThrow(/not valid/);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("does not open a hidden chat (a BTW, a decision's discussion)", async () => {
+    invoke.mockResolvedValueOnce(session("btw"));
+    const { connection, handle } = setup();
+    await expect(handle("chat.open", { sessionId: CHAT })).rejects.toThrow(/not one of your chats/);
+    expect(connection.open.size).toBe(0);
+  });
+
+  it("opens a chat, remembers where the stream stood, and then lets the phone act on it", async () => {
+    invoke.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "session_get":
+          return session();
+        case "agent_get_snapshot":
+          return { items: [], status: "ready", pendingPermission: null, contextUsage: null };
+        case "agent_queue":
+          return { items: [] };
+        case "agent_get_options":
+          return { models: [{ id: "m", label: "M" }], efforts: [] };
+        default:
+          return null;
+      }
+    });
+    const { connection, handle } = setup();
+    const view = (await handle("chat.open", { sessionId: CHAT })) as { chat: { id: string } };
+    expect(view.chat.id).toBe(CHAT);
+    expect(connection.open.has(CHAT)).toBe(true);
+    expect(connection.synced.get(CHAT)).toBe(42);
+
+    await handle("chat.prompt", { sessionId: CHAT, text: "hello" });
+    expect(invoke).toHaveBeenLastCalledWith("agent_prompt", { sessionId: CHAT, text: "hello", images: [] });
+    await handle("chat.close", { sessionId: CHAT });
+    await expect(handle("chat.prompt", { sessionId: CHAT, text: "again" })).rejects.toThrow(/Open the chat first/);
+  });
+
+  it("cuts a long tool output and a long conversation", async () => {
+    const items = Array.from({ length: 250 }, (_, index) => ({
+      kind: "tool",
+      callId: `c${index}`,
+      turnId: "t",
+      name: "Bash",
+      input: "{}",
+      output: "x".repeat(10_000),
+      status: "done",
+    }));
+    invoke.mockImplementation(async (command: string) =>
+      command === "session_get"
+        ? session()
+        : command === "agent_get_snapshot"
+          ? { items, status: "ready", pendingPermission: null, contextUsage: null }
+          : command === "agent_queue"
+            ? { items: [] }
+            : null,
+    );
+    const view = (await setup().handle("chat.open", { sessionId: CHAT })) as {
+      items: { output: string }[];
+      hiddenEarlier: number;
+    };
+    expect(view.items).toHaveLength(200);
+    expect(view.hiddenEarlier).toBe(50);
+    expect(view.items[0]!.output.length).toBeLessThan(4_100);
+  });
+
+  it("refuses an agent it does not know and a picture that is not one", async () => {
+    const { handle, connection } = setup();
+    await expect(
+      handle("chat.create", { repositoryId: CHAT, worktreeId: OTHER, provider: "fake" }),
+    ).rejects.toThrow(/not available/);
+    connection.open.add(CHAT);
+    await expect(
+      handle("chat.prompt", { sessionId: CHAT, text: "x", images: [{ name: "a", mime: "text/html", data: "PHA+" }] }),
+    ).rejects.toThrow(/cannot be sent/);
+  });
+});
