@@ -299,10 +299,10 @@ mod store_impl {
 mod store_impl {
     use super::*;
     use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };
-    use windows_sys::Win32::System::Memory::LocalFree;
 
     fn dpapi_protect(plain: &[u8]) -> Result<Vec<u8>> {
         let input = CRYPT_INTEGER_BLOB {
