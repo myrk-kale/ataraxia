@@ -92,7 +92,7 @@ export function TourDialog({
 
   return (
     <Dialog dim className="w-[min(940px,94vw)] max-w-none gap-0 overflow-hidden p-0" dismissable={false} isOpen={isOpen} label={label} size="lg" onClose={onClose}>
-      <div className="flex max-h-[92vh] flex-col md:h-[min(560px,90vh)] md:flex-row">
+      <div className="flex max-h-[92vh] min-w-0 max-w-full flex-col md:h-[min(560px,90vh)] md:flex-row">
         <div className="relative h-[220px] flex-none overflow-hidden border-b border-cg-line bg-cg-tint md:h-auto md:w-[56%] md:border-r md:border-b-0">
           <Visual key={slide.id} slide={slide} />
         </div>
@@ -130,7 +130,7 @@ export function TourDialog({
               </div>
             ) : null}
           </div>
-          <footer className="flex flex-none items-center justify-between gap-3 border-t border-cg-line px-6 py-3.5">
+          <footer className="flex flex-none flex-wrap items-center justify-between gap-3 border-t border-cg-line px-6 py-3.5">
             <div aria-label={`${noun} ${index + 1} of ${slides.length}`} className="flex items-center gap-1.5" role="group">
               {slides.map((item, at) => (
                 <button

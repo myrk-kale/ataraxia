@@ -27,7 +27,7 @@ export const PAGES: readonly Slide[] = [
     problem: "An agent that stops to ask for permission waits until you are back at the computer.",
     points: [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
-      "Follow every chat, answer a question, stop an agent or start a chat; allowing a command asks for face or fingerprint",
+      "Follow every chat, answer a question, stop an agent or start a chat. Unlock once per connection",
       "No account. Host keys live in your OS keychain, with end-to-end post-quantum encryption straight to the computer",
     ],
     visual: { scene: "remote" },
