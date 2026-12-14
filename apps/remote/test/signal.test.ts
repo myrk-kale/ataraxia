@@ -133,9 +133,21 @@ describe("the signaling server", () => {
     await until(() => host.messages.length >= 1);
     const response = await fetch(`${server.url}/turn?room=${room}`);
     expect(response.status).toBe(200);
-    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
     const body = (await response.json()) as { iceServers: { urls: string }[] };
     expect(body.iceServers[0]!.urls).toContain("stun:");
+
+    const allowed = await fetch(`${server.url}/turn?room=${room}`, {
+      headers: { Origin: "tauri://localhost" },
+    });
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
+    expect(allowed.headers.get("vary")).toBe("Origin");
+
+    const denied = await fetch(`${server.url}/turn?room=${room}`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(denied.status).toBe(403);
     host.ws.close();
   });
 });

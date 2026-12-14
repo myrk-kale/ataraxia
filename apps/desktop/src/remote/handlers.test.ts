@@ -119,5 +119,20 @@ describe("what a phone may ask", () => {
     await expect(
       handle("chat.prompt", { sessionId: CHAT, text: "x", images: [{ name: "a", mime: "text/html", data: "PHA+" }] }),
     ).rejects.toThrow(/cannot be sent/);
+    await expect(
+      handle("chat.prompt", { sessionId: CHAT, text: "x", images: [{ name: "x.svg", mime: "image/svg+xml", data: "PHN2Zz4=" }] }),
+    ).rejects.toThrow(/cannot be sent/);
+    await expect(
+      handle("chat.attachment", { sessionId: CHAT, id: "../../etc/passwd" }),
+    ).rejects.toThrow(/not valid/);
+    await handle("chat.permission", { sessionId: CHAT, requestId: OTHER, allow: false, instruction: "Use pnpm instead" });
+    expect(invoke).toHaveBeenLastCalledWith("agent_resolve_permission", {
+      sessionId: CHAT,
+      requestId: OTHER,
+      allow: false,
+      answers: null,
+      remember: false,
+      instruction: "Use pnpm instead",
+    });
   });
 });

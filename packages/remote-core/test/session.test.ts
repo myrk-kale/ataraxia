@@ -184,4 +184,31 @@ describe("a session", () => {
     expect(await answerHello({ ...message, x: "AAAA" }, host, () => device, [ORIGIN], false)).toEqual({ k: "no", reason: "malformed" });
     expect(await answerHello({ ...message, v: 9 }, host, () => device, [ORIGIN], false)).toEqual({ k: "no", reason: "malformed" });
   });
+
+  it("refuses a replayed hello challenge before signing", async () => {
+    const { host, device, vault } = await setup();
+    const { message } = await hello(host, device, vault as never);
+    const seen = new Set<string>();
+    const first = await answerHello(message, host, () => device, [ORIGIN], true, (id) => seen.has(id));
+    expect("pending" in first).toBe(true);
+    if ("pending" in first) {
+      seen.add(first.pending.challengeId);
+    }
+    const replay = await answerHello(message, host, () => device, [ORIGIN], true, (id) => seen.has(id));
+    expect(replay).toEqual({ k: "no", reason: "bad-signature" });
+  });
+
+  it("refuses a passkey assertion whose signCount moved backwards", async () => {
+    const { host, device, vault, authenticator } = await setup();
+    const first = await hello(host, device, vault as never);
+    const a1 = await answerHello(first.message, host, () => device, [ORIGIN], true);
+    expect("pending" in a1).toBe(true);
+    if ("pending" in a1) {
+      device.signCount = a1.pending.signCount;
+    }
+    // Roll back the software authenticator counter to simulate a cloned token.
+    authenticator.counter = 0;
+    const second = await hello(host, device, vault as never);
+    expect(await answerHello(second.message, host, () => device, [ORIGIN], true)).toEqual({ k: "no", reason: "bad-signature" });
+  });
 });

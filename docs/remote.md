@@ -41,8 +41,9 @@ authenticator signs with a post-quantum scheme. Together they hold while either 
 A phone whose authenticator has no PRF seals the seed with a non-extractable browser key instead; the
 computer is told, and Settings shows it.
 
-The computer has an ECDSA P-256 identity (non-extractable in the webview's storage) and an ML-DSA-65
-key, whose seed is sealed the same way. Phones pin both.
+The computer has an ECDSA P-256 identity and an ML-DSA-65 key managed exclusively in Rust and
+stored in the OS credential store (macOS Keychain, Windows DPAPI, or a `0600` file on Linux).
+Private keys never enter the webview; phones pin both public keys.
 
 ## A session
 
@@ -85,7 +86,9 @@ takes effect on the next request. An unknown request is level 2.
   tampering, not against the NIST vectors.
 - A synced passkey (iCloud Keychain, Google Password Manager) is not "this phone only". The ML-DSA
   seed is, because the encrypted copy lives only in that phone's storage.
-- The computer's keys live in the app's webview storage, not in the Keychain.
+- The computer's host keys are managed in Rust (macOS Keychain, Windows DPAPI, or a `0600` file on
+  Linux), and the signaling/WebRTC transport runs in a non-throttled hidden webview with macOS App
+  Nap inhibited so phones can connect even when no chat is running.
 - There is no TURN server: behind a network that blocks every direct path the sealed frames go
   through the Worker, which can only see their size and timing.
 - An iPhone keeps a home-screen app's storage apart from Safari's. Pair from the app on the home

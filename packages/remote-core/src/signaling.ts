@@ -44,6 +44,7 @@ export type SignalingOptions = {
 } & SignalingEvents;
 
 const HEARTBEAT_MS = 20_000;
+const PONG_GRACE_MS = 10_000;
 const BACKOFF_MS = [500, 1_000, 2_000, 5_000, 10_000, 20_000];
 /** Close codes the server uses to mean "do not come back with this". */
 const REFUSED = new Map<number, string>([
@@ -60,7 +61,7 @@ export class Signaling {
   private closed = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private beat: ReturnType<typeof setInterval> | null = null;
-  private lastPong = 0;
+  private pingSentAt: number | null = null;
   state: SignalingState = "closed";
 
   constructor(private readonly options: SignalingOptions) {}
@@ -68,6 +69,28 @@ export class Signaling {
   connect(): void {
     this.closed = false;
     this.open();
+  }
+
+  /**
+   * Called after wake-from-sleep, network changes, or Rust keepalives: immediately reconnects a
+   * stalled socket or sends a ping if the connection is open.
+   */
+  poke(): void {
+    if (this.closed) {
+      return;
+    }
+    if (!this.socket) {
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      this.attempt = 0;
+      this.open();
+      return;
+    }
+    if (this.socket.readyState === 1) {
+      this.heartbeat(this.socket);
+    }
   }
 
   private setState(state: SignalingState) {
@@ -88,7 +111,7 @@ export class Signaling {
     this.socket = socket;
     socket.onopen = () => {
       this.attempt = 0;
-      this.lastPong = Date.now();
+      this.pingSentAt = null;
       const join: Record<string, unknown> = { t: "join", role: this.options.role };
       if (this.options.token) {
         join.token = this.options.token;
@@ -100,7 +123,7 @@ export class Signaling {
       if (typeof event.data !== "string") {
         return;
       }
-      this.lastPong = Date.now();
+      this.pingSentAt = null;
       if (event.data === "pong") {
         return;
       }
@@ -111,13 +134,16 @@ export class Signaling {
   }
 
   private heartbeat(socket: WebSocket) {
-    if (Date.now() - this.lastPong > HEARTBEAT_MS * 2.5) {
-      // Nothing back for too long: the connection is dead without having said so.
+    const now = Date.now();
+    // Only declare the socket dead when an actual ping went unanswered past the grace period;
+    // a single delayed timer after OS sleep/throttling probes first instead of killing a live link.
+    if (this.pingSentAt !== null && now - this.pingSentAt > Math.max(HEARTBEAT_MS, PONG_GRACE_MS)) {
       socket.close();
       this.dropped(socket, 4000);
       return;
     }
     if (socket.readyState === 1) {
+      this.pingSentAt ??= now;
       socket.send("ping");
     }
   }

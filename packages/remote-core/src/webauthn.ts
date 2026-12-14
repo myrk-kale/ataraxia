@@ -32,7 +32,102 @@ export type AuthData = {
   counter: number;
   /** Only when the data comes from creating a credential. */
   credentialId: Bytes | null;
+  /** Raw CBOR-encoded COSE public key from attestedCredentialData, if present. */
+  credentialPublicKey: Bytes | null;
 };
+
+/** DER SubjectPublicKeyInfo prefix for an uncompressed NIST P-256 public key (65 bytes). */
+const P256_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+  0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+]);
+
+/** Minimal CBOR decoder for COSE ES256 public keys in WebAuthn attestedCredentialData. */
+function coseEs256ToSpki(cbor: Uint8Array): Bytes {
+  let at = 0;
+  const readHead = (): { major: number; val: number } => {
+    if (at >= cbor.length) {
+      throw new Error("truncated CBOR");
+    }
+    const initial = cbor[at++]!;
+    const major = initial >> 5;
+    const info = initial & 0x1f;
+    let val: number;
+    if (info < 24) {
+      val = info;
+    } else if (info === 24) {
+      if (at >= cbor.length) throw new Error("truncated CBOR");
+      val = cbor[at++]!;
+    } else if (info === 25) {
+      if (at + 2 > cbor.length) throw new Error("truncated CBOR");
+      val = (cbor[at++]! << 8) | cbor[at++]!;
+    } else if (info === 26) {
+      if (at + 4 > cbor.length) throw new Error("truncated CBOR");
+      val = ((cbor[at++]! << 24) | (cbor[at++]! << 16) | (cbor[at++]! << 8) | cbor[at++]!) >>> 0;
+    } else {
+      throw new Error("unsupported CBOR integer");
+    }
+    return { major, val };
+  };
+  const readItem = (depth = 0): unknown => {
+    if (depth > 4) throw new Error("CBOR too deep");
+    const { major, val } = readHead();
+    switch (major) {
+      case 0:
+        return val;
+      case 1:
+        return -1 - val;
+      case 2: {
+        if (at + val > cbor.length) throw new Error("truncated CBOR bytes");
+        const bytes = cbor.slice(at, at + val) as Bytes;
+        at += val;
+        return bytes;
+      }
+      case 3: {
+        if (at + val > cbor.length) throw new Error("truncated CBOR text");
+        const str = text(cbor.subarray(at, at + val));
+        at += val;
+        return str;
+      }
+      case 4: {
+        const arr: unknown[] = [];
+        for (let i = 0; i < val; i++) arr.push(readItem(depth + 1));
+        return arr;
+      }
+      case 5: {
+        const map = new Map<unknown, unknown>();
+        for (let i = 0; i < val; i++) {
+          const k = readItem(depth + 1);
+          map.set(k, readItem(depth + 1));
+        }
+        return map;
+      }
+      default:
+        throw new Error("unsupported CBOR type");
+    }
+  };
+  const parsed = readItem();
+  if (!(parsed instanceof Map)) {
+    throw new Error("COSE key is not a map");
+  }
+  const kty = parsed.get(1);
+  const alg = parsed.get(3);
+  const crv = parsed.get(-1);
+  const x = parsed.get(-2);
+  const y = parsed.get(-3);
+  if (
+    kty !== 2 ||
+    alg !== -7 ||
+    crv !== 1 ||
+    !(x instanceof Uint8Array) ||
+    x.length !== 32 ||
+    !(y instanceof Uint8Array) ||
+    y.length !== 32
+  ) {
+    throw new Error("The credential public key is not an ES256 P-256 key.");
+  }
+  return concat(P256_SPKI_PREFIX, new Uint8Array([0x04]), x, y);
+}
 
 export function parseAuthData(data: Uint8Array): AuthData {
   if (data.length < 37) {
@@ -41,6 +136,7 @@ export function parseAuthData(data: Uint8Array): AuthData {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const flags = data[32]!;
   let credentialId: Bytes | null = null;
+  let credentialPublicKey: Bytes | null = null;
   if (flags & FLAG.at) {
     if (data.length < 55) {
       throw new Error("The authenticator data is too short.");
@@ -50,8 +146,12 @@ export function parseAuthData(data: Uint8Array): AuthData {
       throw new Error("The credential id is not valid.");
     }
     credentialId = data.slice(55, 55 + length) as Bytes;
+    const keyStart = 55 + length;
+    if (keyStart < data.length) {
+      credentialPublicKey = data.slice(keyStart) as Bytes;
+    }
   }
-  return { rpIdHash: data.slice(0, 32) as Bytes, flags, counter: view.getUint32(33), credentialId };
+  return { rpIdHash: data.slice(0, 32) as Bytes, flags, counter: view.getUint32(33), credentialId, credentialPublicKey };
 }
 
 type ClientData = { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
@@ -81,7 +181,7 @@ async function checkCommon(
   if (client.type !== kind) {
     throw new Error("The credential was used for something else.");
   }
-  if (client.crossOrigin === true) {
+  if (client.crossOrigin !== undefined && client.crossOrigin !== false) {
     throw new Error("The credential was used from another page.");
   }
   if (typeof client.origin !== "string" || !origins.includes(client.origin)) {
@@ -108,11 +208,21 @@ export async function checkRegistration(input: {
   authData: Uint8Array;
   clientData: Uint8Array;
   credentialId: Uint8Array;
+  spki?: Uint8Array;
   origins: readonly string[];
 }): Promise<Registration> {
   const { parsed, origin } = await checkCommon("webauthn.create", input.authData, input.clientData, input.origins);
   if (!(parsed.flags & FLAG.at) || !parsed.credentialId || !equal(parsed.credentialId, input.credentialId)) {
     throw new Error("The credential does not match the one announced.");
+  }
+  if (input.spki) {
+    if (!parsed.credentialPublicKey) {
+      throw new Error("The credential public key is missing from authenticator data.");
+    }
+    const derived = coseEs256ToSpki(parsed.credentialPublicKey);
+    if (!equal(derived, input.spki)) {
+      throw new Error("The credential public key does not match authenticator data.");
+    }
   }
   return { origin, backupEligible: Boolean(parsed.flags & FLAG.be) };
 }
@@ -125,9 +235,14 @@ export async function verifyAssertion(input: {
   challenge: Uint8Array;
   assertion: Assertion;
   origins: readonly string[];
-}): Promise<{ origin: string }> {
+  /** Previous authenticator signCount, when non-zero; rejects rollback/cloning. */
+  minCounter?: number;
+}): Promise<{ origin: string; counter: number }> {
   const { authData, clientData, signature } = input.assertion;
-  const { origin } = await checkCommon("webauthn.get", authData, clientData, input.origins);
+  const { parsed, origin } = await checkCommon("webauthn.get", authData, clientData, input.origins);
+  if (input.minCounter && input.minCounter > 0 && parsed.counter > 0 && parsed.counter <= input.minCounter) {
+    throw new Error("The phone's authenticator counter did not advance.");
+  }
   const client = parseClientData(clientData);
   if (typeof client.challenge !== "string" || client.challenge !== b64u(input.challenge)) {
     throw new Error("The phone answered another challenge.");
@@ -141,7 +256,7 @@ export async function verifyAssertion(input: {
   if (!(await verify(input.spki, concat(authData, await sha256(clientData)), raw))) {
     throw new Error("The signature is not valid.");
   }
-  return { origin };
+  return { origin, counter: parsed.counter };
 }
 
 // -- The phone's side -----------------------------------------------------------------------
