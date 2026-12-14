@@ -22,6 +22,9 @@ export type Context = {
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ATTACHMENT_ID = /^[A-Za-z0-9._-]{1,128}$/;
+const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 const PROVIDERS: RemoteProvider[] = ["claude", "codex", "opencode", "cursor", "antigravity"];
 /** A long conversation is cut to its end: a phone shows the part that matters now. */
 const MAX_ITEMS = 200;
@@ -217,9 +220,14 @@ export function createHandler(context: Context) {
           typeof params.answers === "object" && params.answers !== null
             ? Object.fromEntries(
                 Object.entries(params.answers as Record<string, unknown>)
-                  .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-                  .slice(0, 20),
+                  .filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[0].length <= 500)
+                  .slice(0, 20)
+                  .map(([k, v]) => [k, v.slice(0, 4_000)]),
               )
+            : null;
+        const instruction =
+          typeof params.instruction === "string" && params.instruction.trim().length > 0
+            ? params.instruction.trim().slice(0, 4_000)
             : null;
         await invoke("agent_resolve_permission", {
           sessionId,
@@ -227,7 +235,7 @@ export function createHandler(context: Context) {
           allow: params.allow === true,
           answers,
           remember: params.remember === true,
-          instruction: null,
+          instruction,
         });
         return null;
       }
@@ -238,8 +246,8 @@ export function createHandler(context: Context) {
         const session = await chatOf(sessionId);
         await invoke("agent_configure_session", {
           sessionId,
-          model: typeof params.model === "string" ? params.model : null,
-          effort: typeof params.effort === "string" ? params.effort : null,
+          model: typeof params.model === "string" ? params.model.slice(0, 128) : null,
+          effort: typeof params.effort === "string" ? params.effort.slice(0, 128) : null,
           agent: session.agent,
         });
         return null;
@@ -248,7 +256,7 @@ export function createHandler(context: Context) {
       case "chat.attachment": {
         const params = record(raw);
         const sessionId = opened(context, params);
-        if (typeof params.id !== "string" || params.id.length > 128) {
+        if (typeof params.id !== "string" || !ATTACHMENT_ID.test(params.id)) {
           throw new Error("That picture is not valid.");
         }
         return invoke<string>("agent_attachment", { sessionId, id: params.id });
@@ -266,10 +274,12 @@ function checkedImage(value: unknown): { name: string; mime: string; data: strin
     typeof image.name !== "string" ||
     typeof image.mime !== "string" ||
     typeof image.data !== "string" ||
-    !image.mime.startsWith("image/") ||
-    image.data.length > MAX_IMAGE_BYTES * 1.4
+    !SAFE_IMAGE_MIMES.has(image.mime.toLowerCase()) ||
+    image.data.length === 0 ||
+    image.data.length > Math.ceil((MAX_IMAGE_BYTES * 4) / 3) + 4 ||
+    !BASE64_RE.test(image.data)
   ) {
     throw new Error("That picture cannot be sent.");
   }
-  return { name: image.name.slice(0, 120), mime: image.mime, data: image.data };
+  return { name: image.name.slice(0, 120), mime: image.mime.toLowerCase(), data: image.data };
 }

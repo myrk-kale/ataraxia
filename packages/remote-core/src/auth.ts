@@ -106,7 +106,7 @@ export class RequestAuthor {
   }
 }
 
-export type DeviceKeys = { es: Uint8Array; pq: Uint8Array; maxLevel: Level };
+export type DeviceKeys = { es: Uint8Array; pq: Uint8Array; maxLevel: Level; signCount?: number };
 
 /** The computer's side of one session: checks each request before anything runs. */
 export class RequestChecker {
@@ -118,6 +118,7 @@ export class RequestChecker {
     private readonly sessionId: string,
     private readonly device: () => DeviceKeys | null,
     private readonly origins: readonly string[],
+    private readonly onSignCount?: (counter: number) => void,
   ) {}
 
   /** Resolves when the request may run; rejects with a message that can be shown to the phone. */
@@ -162,12 +163,16 @@ export class RequestChecker {
         throw new Error("This needs the person's face or fingerprint on the phone.");
       }
       try {
-        await verifyAssertion({
+        const verified = await verifyAssertion({
           spki: device.es,
           challenge: await sha256(message),
           assertion: { authData: fromB64u(auth.ad), clientData: fromB64u(auth.cd), signature: fromB64u(auth.se) },
           origins: this.origins,
+          minCounter: device.signCount,
         });
+        if (verified.counter > 0) {
+          this.onSignCount?.(verified.counter);
+        }
       } catch (error) {
         throw new Error(error instanceof Error ? error.message : "The confirmation on the phone is not valid.");
       }

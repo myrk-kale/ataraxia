@@ -151,4 +151,13 @@ describe("pairing", () => {
     const responder = new PairingResponder(keys, host, "Mac", [ORIGIN]);
     await expect(responder.receive(message)).rejects.toThrow(/not verified/);
   });
+
+  it("refuses a pairing whose announced ES256 key does not match the COSE key inside authData", async () => {
+    const { host, link, keys, hello } = await begin();
+    const rogue = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const rogueSpki = new Uint8Array(await crypto.subtle.exportKey("spki", rogue.publicKey)) as Uint8Array<ArrayBuffer>;
+    const { message } = await PairingInitiator.begin(link, { ...hello, es: rogueSpki });
+    const responder = new PairingResponder(keys, host, "Mac", [ORIGIN]);
+    await expect(responder.receive(message)).rejects.toThrow(/does not match authenticator data/);
+  });
 });

@@ -1,20 +1,21 @@
 //! Remote mode, the computer's side.
 //!
-//! Remote mode lets a paired phone follow and steer the chats of this computer. The connection
-//! itself (pairing, the encrypted session, WebRTC) is made by a web page, because a webview
-//! already has a complete WebRTC stack and the same WebCrypto the phone has: it is the app's own
-//! page opened with `?remote`, in a window of its own that is never shown (see
-//! `apps/desktop/src/remote`). This module owns what a page cannot: whether remote mode is on,
-//! that window, and the two reads that are not a window's own view of the workspace.
-//!
-//! The window is made when remote mode is turned on, and again at start-up when it was left on;
-//! it is closed when it is turned off, or when the last window of the app goes (so that it never
-//! keeps the app alive).
+//! Remote mode lets a paired phone follow and steer the chats of this computer. The long-term
+//! identity keys (ECDSA P-256, ML-DSA-65, and the signaling room HMAC secret) and the paired
+//! device registry live exclusively in Rust (`adapters::remote_keys`, backed by the OS credential
+//! store). The transport (signaling WebSocket + WebRTC data channel) runs in a dedicated hidden
+//! webview (`index.html?remote`) with background throttling disabled and macOS App Nap inhibited,
+//! so phones can connect and interact even when no chat is running on the desktop.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
-use super::{AppState, map_error};
+use super::{AppState, map_error, windows};
+use crate::adapters::remote_keys::{DeviceRegistry, HandshakeSignatures, HostPublicKeys};
 use crate::app::WorkspaceService;
 use crate::domain::agent::ProviderKind;
 use crate::domain::ids::{RepositoryId, SessionId, WorktreeId};
@@ -23,10 +24,122 @@ use crate::domain::{Error, ErrorCode, InsightEvent, Result, SessionKind, Session
 /// The label of the window that keeps the connection.
 pub const REMOTE_WINDOW: &str = "remote";
 
+/// Periodic wakeup sent to the hidden remote window so WebSocket heartbeats and reconnects run
+/// reliably even when the computer is idle and no chat is active.
+pub const KEEPALIVE_EVENT: &str = "remote://keepalive";
+
 const PREF_ENABLED: &str = "remote_enabled";
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Monotonic generation for the Rust keepalive thread; bumping it stops any previous loop.
+static KEEPALIVE_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn io(error: impl ToString) -> Error {
     Error::new(ErrorCode::Io, error.to_string())
+}
+
+fn forbidden(msg: &str) -> String {
+    Error::new(ErrorCode::Invalid, msg).to_string()
+}
+
+fn require_remote_window(window: &tauri::Window) -> std::result::Result<(), String> {
+    if window.label() == REMOTE_WINDOW {
+        Ok(())
+    } else {
+        Err(forbidden("only the remote host may call this command"))
+    }
+}
+
+fn require_app_window(window: &tauri::Window) -> std::result::Result<(), String> {
+    if windows::is_app_window(window.label()) {
+        Ok(())
+    } else {
+        Err(forbidden("only an app window may call this command"))
+    }
+}
+
+fn require_remote_or_app_window(window: &tauri::Window) -> std::result::Result<(), String> {
+    if window.label() == REMOTE_WINDOW || windows::is_app_window(window.label()) {
+        Ok(())
+    } else {
+        Err(forbidden("this window may not access remote mode"))
+    }
+}
+
+/// Prevents macOS App Nap from throttling or suspending the app and its hidden WKWebView
+/// `WebContent` process when no chat is running or the app is in the background.
+#[cfg(target_os = "macos")]
+mod app_nap {
+    use objc2::rc::Retained;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use objc2_foundation::NSString;
+    use parking_lot::Mutex;
+
+    /// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`.
+    const ACTIVITY_OPTIONS: u64 = 0x00FF_FFFF | 0xFF_0000_0000;
+
+    struct Token(Retained<AnyObject>);
+    // SAFETY: The opaque NSProcessInfo activity token is only held and passed back to
+    // `endActivity:` under the mutex.
+    unsafe impl Send for Token {}
+
+    static HELD: Mutex<Option<Token>> = Mutex::new(None);
+
+    pub fn hold() {
+        let mut guard = HELD.lock();
+        if guard.is_some() {
+            return;
+        }
+        let reason = NSString::from_str("Ataraxia remote access is waiting for paired phones");
+        // SAFETY: `NSProcessInfo.processInfo` and `beginActivityWithOptions:reason:` are standard
+        // Foundation APIs returning a retained opaque activity token.
+        let token: Option<Retained<AnyObject>> = unsafe {
+            let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+            msg_send![info, beginActivityWithOptions: ACTIVITY_OPTIONS, reason: &*reason]
+        };
+        if let Some(token) = token {
+            *guard = Some(Token(token));
+        }
+    }
+
+    pub fn release() {
+        let token = HELD.lock().take();
+        if let Some(Token(obj)) = token {
+            // SAFETY: `obj` came from `beginActivityWithOptions:reason:` and is ended once.
+            unsafe {
+                let info: *mut AnyObject = msg_send![class!(NSProcessInfo), processInfo];
+                let _: () = msg_send![info, endActivity: &*obj];
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod app_nap {
+    pub fn hold() {}
+    pub fn release() {}
+}
+
+fn start_keepalive(app: &AppHandle) {
+    let generation = KEEPALIVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(KEEPALIVE_INTERVAL);
+            if KEEPALIVE_GEN.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if handle.get_webview_window(REMOTE_WINDOW).is_none() {
+                return;
+            }
+            let _ = handle.emit_to(REMOTE_WINDOW, KEEPALIVE_EVENT, ());
+        }
+    });
+}
+
+fn stop_keepalive() {
+    KEEPALIVE_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
 pub fn enabled(state: &AppState) -> bool {
@@ -38,7 +151,9 @@ pub fn enabled(state: &AppState) -> bool {
         .is_some_and(|value| value == "1")
 }
 
-fn open(app: &AppHandle) -> Result<()> {
+fn open(app: &AppHandle, state: &AppState) -> Result<()> {
+    app_nap::hold();
+    state.sleep_guard.set_remote_standby(true);
     if app.get_webview_window(REMOTE_WINDOW).is_some() {
         return Ok(());
     }
@@ -53,12 +168,23 @@ fn open(app: &AppHandle) -> Result<()> {
     .focused(false)
     .skip_taskbar(true)
     .decorations(false)
+    // Critical: a hidden WebView is permanently occluded; without this, WKWebView on macOS and
+    // WebView2 on Windows throttle timers/WebSockets and suspend the WebContent process whenever
+    // no desktop chat is emitting events to wake it.
+    .background_throttling(BackgroundThrottlingPolicy::Disabled)
     .build()
     .map(|_| ())
-    .map_err(io)
+    .map_err(io)?;
+    start_keepalive(app);
+    Ok(())
 }
 
-fn close(app: &AppHandle) {
+fn close(app: &AppHandle, state: Option<&AppState>) {
+    stop_keepalive();
+    app_nap::release();
+    if let Some(state) = state {
+        state.sleep_guard.set_remote_standby(false);
+    }
     if let Some(window) = app.get_webview_window(REMOTE_WINDOW) {
         let _ = window.destroy();
     }
@@ -67,7 +193,7 @@ fn close(app: &AppHandle) {
 /// Brings the connection up at start-up, when remote mode was left on.
 pub fn start(app: &AppHandle, state: &AppState) {
     if enabled(state) {
-        if let Err(error) = open(app) {
+        if let Err(error) = open(app, state) {
             eprintln!("ataraxia: could not start remote mode: {error}");
         }
     }
@@ -75,11 +201,12 @@ pub fn start(app: &AppHandle, state: &AppState) {
 
 /// The last window of the app is closing: the hidden one goes too, or it would keep the app running.
 pub fn close_when_alone(app: &AppHandle, closing: &str) {
-    let others = super::windows::labels(app)
+    let others = windows::labels(app)
         .into_iter()
         .any(|label| label != closing);
     if !others {
-        close(app);
+        let state = app.try_state::<AppState>();
+        close(app, state.as_deref());
     }
 }
 
@@ -91,19 +218,72 @@ pub fn remote_enabled(state: tauri::State<'_, AppState>) -> bool {
 #[tauri::command(async)]
 pub fn remote_set_enabled(
     app: AppHandle,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     on: bool,
 ) -> std::result::Result<(), String> {
+    require_app_window(&window)?;
     state
         .store
         .set_preference(PREF_ENABLED, if on { "1" } else { "0" })
         .map_err(map_error)?;
     if on {
-        open(&app).map_err(map_error)
+        open(&app, &state).map_err(map_error)
     } else {
-        close(&app);
+        close(&app, Some(&state));
         Ok(())
     }
+}
+
+#[tauri::command(async)]
+pub fn remote_host_public(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<HostPublicKeys, String> {
+    require_remote_or_app_window(&window)?;
+    state.remote_keys.public_keys().map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn remote_host_sign_handshake(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    transcript_hash: String,
+) -> std::result::Result<HandshakeSignatures, String> {
+    require_remote_window(&window)?;
+    state
+        .remote_keys
+        .sign_handshake(&transcript_hash)
+        .map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn remote_room_token(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    room: String,
+) -> std::result::Result<String, String> {
+    require_remote_window(&window)?;
+    state.remote_keys.room_token(&room).map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn remote_registry_load(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<DeviceRegistry, String> {
+    require_remote_window(&window)?;
+    state.remote_keys.load_registry().map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn remote_registry_save(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    registry: DeviceRegistry,
+) -> std::result::Result<(), String> {
+    require_remote_window(&window)?;
+    state.remote_keys.save_registry(registry).map_err(map_error)
 }
 
 fn status_name(status: SessionStatus) -> &'static str {
@@ -114,7 +294,11 @@ fn status_name(status: SessionStatus) -> &'static str {
 /// status as it is now. A chat nobody is running reads as ready, whatever it was when the app
 /// last closed.
 #[tauri::command(async)]
-pub fn remote_overview(state: tauri::State<'_, AppState>) -> std::result::Result<Value, String> {
+pub fn remote_overview(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<Value, String> {
+    require_remote_or_app_window(&window)?;
     let store = &state.store;
     let repositories = store.list_repositories().map_err(map_error)?;
     let workspaces = store.list_workspaces().map_err(map_error)?;
@@ -197,12 +381,23 @@ pub fn remote_overview(state: tauri::State<'_, AppState>) -> std::result::Result
 #[tauri::command(async)]
 pub fn remote_create_session(
     app: AppHandle,
+    window: tauri::Window,
     state: tauri::State<'_, AppState>,
     repository_id: RepositoryId,
     worktree_id: WorktreeId,
     provider: ProviderKind,
     title: Option<String>,
 ) -> std::result::Result<SessionId, String> {
+    require_remote_window(&window)?;
+    // Verify the worktree belongs to the requested repository.
+    let worktree = state
+        .store
+        .get_worktree(worktree_id)
+        .map_err(map_error)?
+        .ok_or_else(|| forbidden("worktree not found"))?;
+    if worktree.repository_id != repository_id {
+        return Err(forbidden("worktree does not belong to that repository"));
+    }
     let service = WorkspaceService {
         window: Some(REMOTE_WINDOW),
         git: state.git.as_ref(),

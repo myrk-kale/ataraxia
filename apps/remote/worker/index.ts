@@ -43,12 +43,28 @@ async function withinLimit(request: Request, env: Env): Promise<boolean> {
 }
 const STUN = { urls: "stun:stun.cloudflare.com:3478" };
 
-const CORS = {
-  // The computer's page runs on its own origin (tauri://localhost) and asks for ICE servers.
-  "access-control-allow-origin": "*",
-  "access-control-allow-methods": "GET, OPTIONS",
-  "cache-control": "no-store",
-};
+function corsHeaders(request: Request): Record<string, string> {
+  const origin = request.headers.get("origin");
+  const headers: Record<string, string> = {
+    "access-control-allow-methods": "GET, OPTIONS",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    vary: "Origin",
+  };
+  if (origin !== null && allowedOrigin(request)) {
+    headers["access-control-allow-origin"] = origin;
+  }
+  return headers;
+}
+
+function decodeRoom(raw: string): string | null {
+  try {
+    const room = decodeURIComponent(raw);
+    return ROOM_NAME.test(room) ? room : null;
+  } catch {
+    return null;
+  }
+}
 
 async function iceServers(env: Env): Promise<unknown[]> {
   if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
@@ -79,42 +95,49 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return new Response("ok", { headers: { "cache-control": "no-store" } });
+      return new Response("ok", { headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
     }
 
     if (url.pathname.startsWith("/signal/")) {
       if (!allowedOrigin(request)) {
-        return new Response("Not allowed.", { status: 403 });
+        return new Response("Not allowed.", { status: 403, headers: { "x-content-type-options": "nosniff" } });
       }
       if (!(await withinLimit(request, env))) {
-        return new Response("Slow down.", { status: 429 });
+        return new Response("Slow down.", { status: 429, headers: { "x-content-type-options": "nosniff" } });
       }
-      const room = decodeURIComponent(url.pathname.slice("/signal/".length));
-      if (!ROOM_NAME.test(room)) {
-        return new Response("Bad room.", { status: 400 });
+      const room = decodeRoom(url.pathname.slice("/signal/".length));
+      if (!room) {
+        return new Response("Bad room.", { status: 400, headers: { "x-content-type-options": "nosniff" } });
       }
       const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
       return stub.fetch(request);
     }
 
     if (url.pathname === "/turn") {
+      const headers = corsHeaders(request);
+      if (!allowedOrigin(request)) {
+        return new Response("Not allowed.", { status: 403, headers });
+      }
       if (request.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: CORS });
+        return new Response(null, { status: 204, headers });
+      }
+      if (request.method !== "GET") {
+        return new Response("Method not allowed.", { status: 405, headers });
       }
       const room = url.searchParams.get("room") ?? "";
       if (!ROOM_NAME.test(room)) {
-        return new Response("Bad room.", { status: 400, headers: CORS });
+        return new Response("Bad room.", { status: 400, headers });
       }
       if (!(await withinLimit(request, env))) {
-        return new Response("Slow down.", { status: 429, headers: CORS });
+        return new Response("Slow down.", { status: 429, headers });
       }
       // Credentials cost money: only a room that a computer has claimed gets them.
       const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
       const claimed = (await (await stub.fetch("https://room/exists")).json()) as { claimed: boolean };
       if (!claimed.claimed) {
-        return new Response("Unknown room.", { status: 404, headers: CORS });
+        return new Response("Unknown room.", { status: 404, headers });
       }
-      return Response.json({ iceServers: await iceServers(env) }, { headers: CORS });
+      return Response.json({ iceServers: await iceServers(env) }, { headers });
     }
 
     return new Response("Not found.", { status: 404 });

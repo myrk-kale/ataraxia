@@ -29,6 +29,8 @@ import {
   type DeviceRecord,
   type Finish,
   type Hello,
+  type HostPublic,
+  type HostSigner,
   type Pair1,
   type PairingRequest,
   type PendingSession,
@@ -78,6 +80,25 @@ export type HostStore = {
   save(record: HostRecord): Promise<void>;
 };
 
+export type KeyStorage = "keychain" | "dpapi" | "file" | "browser";
+
+export type DeviceRegistryState = {
+  devices: DeviceRecord[];
+  revoked: { room: string; deviceId: string; at: number }[];
+};
+
+/**
+ * Native key vault (Rust/Keychain on the desktop): private keys and the room secret never enter
+ * TypeScript or browser storage.
+ */
+export type HostVault = {
+  publicKeys(): Promise<HostPublic & { storage: KeyStorage }>;
+  signHandshake(transcriptHash: Uint8Array<ArrayBuffer>): Promise<{ se: Uint8Array<ArrayBuffer>; sp: Uint8Array<ArrayBuffer> }>;
+  roomToken(room: string): Promise<string>;
+  loadRegistry(): Promise<DeviceRegistryState>;
+  saveRegistry(registry: DeviceRegistryState): Promise<void>;
+};
+
 export type HostConnection = { id: string; name: string; kind: TransportKind; since: number };
 
 export type DeviceView = Pick<
@@ -88,6 +109,8 @@ export type DeviceView = Pick<
 export type HostState = {
   running: boolean;
   signaling: SignalingState;
+  /** Where the computer's remote keys are kept (`keychain`, `dpapi`, `file`, or `browser`). */
+  keyStorage?: KeyStorage;
   devices: DeviceView[];
   connections: HostConnection[];
   pairing: {
@@ -106,7 +129,10 @@ export type HostOptions = {
   origin?: string;
   /** More origins to trust, for development. */
   extraOrigins?: string[];
-  store: HostStore;
+  /** Native Rust/OS key vault (preferred on desktop). */
+  vault?: HostVault;
+  /** Fallback JS store (used by tests). */
+  store?: HostStore;
   /** The name the computer gives itself on the phone. */
   hostName: () => string;
   /** What a connected device may ask. Called once per session. */
@@ -134,6 +160,7 @@ export const ASSERT_WINDOW_MS = 10 * 60_000;
 const SECRET_AAD = "ataraxia/remote/host/v2";
 const REVOKED_KEEP_MS = 30 * 24 * 3600_000;
 const MAX_REVOKED = 8;
+const MAX_SEEN_HELLOS = 256;
 
 type Session = {
   key: string;
@@ -161,9 +188,11 @@ type Room = {
   deviceId: string;
   signaling: Signaling;
   handshakes: Map<string, { pending: PendingSession; timer: ReturnType<typeof setTimeout> }>;
+  /** Bounded set of accepted hello challenge digests, preventing s1 replay. */
+  seenHellos: Set<string>;
   failures: number;
   coolUntil: number;
-  /** When this phone's person was last verified: while pairing, and by every hello that carried a passkey assertion. */
+  /** When this phone's person was last verified: while pairing, and by a session that carried a passkey assertion AND proved key possession. */
   verifiedAt: number;
 };
 
@@ -173,7 +202,12 @@ function handshakeFrame(message: object): Uint8Array {
 
 export class HostService {
   private record: HostRecord | null = null;
-  /** The secrets, open, while the computer runs. */
+  /** Native Rust vault public keys & registry when running on desktop. */
+  private hostPublic: HostPublic | null = null;
+  private keyStorage: KeyStorage = "browser";
+  private devicesList: DeviceRecord[] = [];
+  private revokedList: { room: string; deviceId: string; at: number }[] = [];
+  /** The secrets, open, while running with the legacy JS store (tests only). */
   private secrets: { pqSecret: Uint8Array; pq: Uint8Array<ArrayBuffer>; roomSecret: Uint8Array } | null = null;
   private rooms = new Map<string, Room>();
   private sessions = new Map<string, Session>();
@@ -185,6 +219,9 @@ export class HostService {
   private readonly origins: string[];
 
   constructor(private readonly o: HostOptions) {
+    if (!o.vault && !o.store) {
+      throw new Error("HostService requires a vault or a store.");
+    }
     this.origin = (o.origin ?? DEFAULT_ORIGIN).replace(/\/$/, "");
     this.origins = [this.origin, ...(o.extraOrigins ?? [])];
   }
@@ -193,7 +230,8 @@ export class HostService {
     return {
       running: this.running,
       signaling: this.signalingState,
-      devices: (this.record?.devices ?? []).map(
+      keyStorage: this.keyStorage,
+      devices: this.devicesList.map(
         ({ id, name, pairedAt, lastSeenAt, hardwareVault, syncedPasskey, maxLevel }): DeviceView => ({
           id,
           name,
@@ -229,7 +267,13 @@ export class HostService {
   }
 
   private async persist() {
-    if (this.record) {
+    if (this.o.vault) {
+      await this.o.vault.saveRegistry({ devices: this.devicesList, revoked: this.revokedList });
+      return;
+    }
+    if (this.record && this.o.store) {
+      this.record.devices = this.devicesList;
+      this.record.revoked = this.revokedList;
       await this.o.store.save(this.record);
     }
   }
@@ -254,45 +298,87 @@ export class HostService {
 
   /** The keys phones pin: shown nowhere, but part of every pairing link. */
   async fingerprint(): Promise<Uint8Array<ArrayBuffer>> {
-    if (!this.record) {
+    if (!this.hostPublic) {
       throw new Error("Remote access is off.");
     }
-    return hostFingerprint({ ec: this.record.identity.spki, pq: this.record.pq });
+    return hostFingerprint(this.hostPublic);
   }
 
   private async token(room: string): Promise<string> {
+    if (this.o.vault) {
+      return this.o.vault.roomToken(room);
+    }
     return b64u(await hmac(this.secrets!.roomSecret, utf8(`ataraxia/remote/room/${room}`)));
+  }
+
+  private hostSigner(): HostSigner | null {
+    if (!this.hostPublic) {
+      return null;
+    }
+    if (this.o.vault) {
+      const vault = this.o.vault;
+      return {
+        ec: this.hostPublic.ec,
+        pq: this.hostPublic.pq,
+        sign: (t1) => vault.signHandshake(t1),
+      };
+    }
+    return null;
   }
 
   async start(): Promise<void> {
     if (this.running) {
       return;
     }
-    let record = await this.o.store.load();
-    if (!current(record)) {
-      record = null;
-    }
-    if (!record) {
-      const made = await this.makeRecord();
-      record = made.record;
-      await this.o.store.save(record);
-      this.secrets = made.secrets;
-    } else {
-      this.secrets = await this.openSecrets(record);
-    }
-    this.record = record;
-    this.running = true;
     const now = Date.now();
-    record.revoked = (record.revoked ?? []).filter((entry) => now - entry.at < REVOKED_KEEP_MS);
-    for (const device of record.devices) {
+    if (this.o.vault) {
+      const pub = await this.o.vault.publicKeys();
+      const reg = await this.o.vault.loadRegistry();
+      this.hostPublic = { ec: pub.ec, pq: pub.pq };
+      this.keyStorage = pub.storage;
+      this.devicesList = [...reg.devices];
+      this.revokedList = reg.revoked.filter((entry) => now - entry.at < REVOKED_KEEP_MS);
+    } else if (this.o.store) {
+      let record = await this.o.store.load();
+      if (!current(record)) {
+        record = null;
+      }
+      if (!record) {
+        const made = await this.makeRecord();
+        record = made.record;
+        await this.o.store.save(record);
+        this.secrets = made.secrets;
+      } else {
+        this.secrets = await this.openSecrets(record);
+      }
+      this.record = record;
+      this.hostPublic = { ec: record.identity.spki, pq: record.pq };
+      this.keyStorage = "browser";
+      this.devicesList = record.devices;
+      this.revokedList = (record.revoked ?? []).filter((entry) => now - entry.at < REVOKED_KEEP_MS);
+      record.revoked = this.revokedList;
+    }
+    this.running = true;
+    for (const device of this.devicesList) {
       void this.listen({ id: device.id, room: device.room, pairedAt: device.pairedAt });
     }
-    for (const entry of record.revoked) {
+    for (const entry of this.revokedList) {
       void this.listen({ id: entry.deviceId, room: entry.room, pairedAt: 0 });
     }
     this.sweep = setInterval(() => this.reap(), 15_000);
     this.updateSignaling();
     this.publish();
+  }
+
+  /** Probes or reconnects every signaling socket (after wake from sleep, network change, or Rust keepalive). */
+  poke(): void {
+    if (!this.running) {
+      return;
+    }
+    for (const room of this.rooms.values()) {
+      room.signaling.poke();
+    }
+    this.pairing?.signaling.poke();
   }
 
   stop(): void {
@@ -343,13 +429,14 @@ export class HostService {
 
   /** Opens a paired phone's room and waits in it. */
   private async listen(device: { id: string; room: string; pairedAt: number }): Promise<void> {
-    if (this.rooms.has(device.id) || !this.secrets) {
+    if (this.rooms.has(device.id) || (!this.o.vault && !this.secrets)) {
       return;
     }
     const token = await this.token(device.room);
     const room: Room = {
       deviceId: device.id,
       handshakes: new Map(),
+      seenHellos: new Set(),
       failures: 0,
       coolUntil: 0,
       verifiedAt: device.pairedAt,
@@ -379,7 +466,28 @@ export class HostService {
   }
 
   private device(id: string): DeviceRecord | null {
-    return this.record?.devices.find((device) => device.id === id) ?? null;
+    return this.devicesList.find((device) => device.id === id) ?? null;
+  }
+
+  private rememberHello(room: Room, challengeId: string) {
+    room.seenHellos.add(challengeId);
+    if (room.seenHellos.size > MAX_SEEN_HELLOS) {
+      const oldest = room.seenHellos.values().next().value;
+      if (oldest !== undefined) {
+        room.seenHellos.delete(oldest);
+      }
+    }
+  }
+
+  private recordSignCount(deviceId: string, counter: number) {
+    if (counter <= 0) {
+      return;
+    }
+    const device = this.device(deviceId);
+    if (device && counter > (device.signCount ?? 0)) {
+      device.signCount = counter;
+      void this.persist();
+    }
   }
 
   private async onFrame(room: Room, frame: Uint8Array, peer: string): Promise<void> {
@@ -395,9 +503,13 @@ export class HostService {
   }
 
   private async onHandshake(room: Room, frame: Uint8Array, peer: string): Promise<void> {
-    const record = this.record;
-    const secrets = this.secrets;
-    if (!record || !secrets) {
+    const signer = this.hostSigner();
+    const legacy =
+      !signer && this.record && this.secrets
+        ? { ec: this.record.identity.spki, pq: this.secrets.pq, identity: this.record.identity, pqSecret: this.secrets.pqSecret }
+        : null;
+    const hostAuth = signer ?? legacy;
+    if (!hostAuth) {
       return;
     }
     let message: { k?: unknown };
@@ -426,10 +538,11 @@ export class HostService {
       }
       const answer = await answerHello(
         hello,
-        { ec: record.identity.spki, pq: secrets.pq, identity: record.identity, pqSecret: secrets.pqSecret },
+        hostAuth,
         (id) => (id === room.deviceId ? this.device(id) : null),
         this.origins,
         Date.now() - room.verifiedAt > ASSERT_WINDOW_MS,
+        (challengeId) => room.seenHellos.has(challengeId),
       );
       if ("k" in answer) {
         // Asking the phone to confirm is not a mistake of its own.
@@ -466,14 +579,24 @@ export class HostService {
         return;
       }
       room.failures = 0;
-      if (waiting.pending.asserted) {
-        room.verifiedAt = Date.now();
+      this.rememberHello(room, waiting.pending.challengeId);
+      if (waiting.pending.signCount > 0) {
+        this.recordSignCount(room.deviceId, waiting.pending.signCount);
       }
-      this.open(room, peer, done.keys, done.confirm);
+      // Security: `room.verifiedAt` is NOT bumped here yet; it is only bumped once the peer
+      // decrypts/sends a valid authenticated frame proving possession of the ephemeral keys bound
+      // to `s1`'s WebAuthn assertion (see `open()` -> `onAuthenticatedFrame`).
+      this.open(room, peer, done.keys, done.confirm, waiting.pending.asserted);
     }
   }
 
-  private open(room: Room, peer: string, keys: Awaited<ReturnType<PendingSession["finish"]>>["keys"], confirm: object) {
+  private open(
+    room: Room,
+    peer: string,
+    keys: Awaited<ReturnType<PendingSession["finish"]>>["keys"],
+    confirm: object,
+    asserted: boolean,
+  ) {
     const device = this.device(room.deviceId);
     if (!device) {
       return;
@@ -486,7 +609,12 @@ export class HostService {
       }
     }
     const info = { id: device.id, name: device.name };
-    const checker = new RequestChecker(keys.id, () => this.device(device.id), this.origins);
+    const checker = new RequestChecker(
+      keys.id,
+      () => this.device(device.id),
+      this.origins,
+      (counter) => this.recordSignCount(device.id, counter),
+    );
     let handler: RpcHandler | null = null;
     let session!: Session;
     const rpc = new Rpc({
@@ -508,6 +636,11 @@ export class HostService {
       iceServers: () => (this.o.iceServers ? this.o.iceServers(device.room) : Promise.resolve(DEFAULT_ICE)),
       RTCPeerConnection: this.o.RTCPeerConnection as never,
       p2pTimeoutMs: this.o.p2pTimeoutMs,
+      onAuthenticatedFrame: () => {
+        if (asserted) {
+          room.verifiedAt = Date.now();
+        }
+      },
       onMessage: (message) => {
         session.lastActivity = Date.now();
         void rpc.receive(message);
@@ -554,15 +687,15 @@ export class HostService {
   }
 
   async revoke(id: string): Promise<void> {
-    if (!this.record) {
+    if (!this.hostPublic) {
       return;
     }
     const gone = this.device(id);
     if (!gone) {
       return;
     }
-    this.record.devices = this.record.devices.filter((device) => device.id !== id);
-    this.record.revoked = [...(this.record.revoked ?? []), { room: gone.room, deviceId: id, at: Date.now() }].slice(-MAX_REVOKED);
+    this.devicesList = this.devicesList.filter((device) => device.id !== id);
+    this.revokedList = [...this.revokedList, { room: gone.room, deviceId: id, at: Date.now() }].slice(-MAX_REVOKED);
     await this.persist();
     for (const [key, session] of this.sessions) {
       if (session.deviceId === id) {
@@ -603,7 +736,7 @@ export class HostService {
 
   /** Makes a link and listens for the phone that opens it. Replaces a link still waiting. */
   async startPairing(): Promise<void> {
-    if (!this.record || !this.running) {
+    if (!this.hostPublic || !this.running) {
       throw new Error("Remote access is off.");
     }
     this.cancelPairing();
@@ -611,7 +744,7 @@ export class HostService {
     const keys = await pairingKeys(link.secret);
     const responder = new PairingResponder(
       keys,
-      { ec: this.record.identity.spki, pq: this.record.pq },
+      this.hostPublic,
       this.o.hostName(),
       this.origins,
     );
@@ -676,6 +809,12 @@ export class HostService {
       return;
     }
     if (!request) {
+      // The phone that already has the answer may repeat itself; any other is told, instead of left
+      // to wait for a reply that will not come.
+      if (pairing.peer !== peer) {
+        const why = pairing.responder.spent ? "used" : "invalid";
+        pairing.signaling.send(handshakeFrame({ k: "pair3", ok: false, why }), peer);
+      }
       if (pairing.responder.failures >= MAX_PAIRING_FAILURES) {
         this.cancelPairing();
       }
@@ -690,7 +829,7 @@ export class HostService {
   /** The person confirmed the six digits match: the phone is let in. */
   async approvePairing(maxLevel: 0 | 1 | 2 = 2): Promise<void> {
     const pairing = this.pairing;
-    if (!pairing?.request || !pairing.peer || !this.record) {
+    if (!pairing?.request || !pairing.peer || !this.hostPublic) {
       return;
     }
     const { request, peer, signaling } = pairing;
@@ -706,8 +845,9 @@ export class HostService {
       pairedAt: Date.now(),
       lastSeenAt: null,
       maxLevel,
+      signCount: 0,
     };
-    this.record.devices.push(device);
+    this.devicesList.push(device);
     await this.persist();
     await this.listen(device);
     signaling.send(handshakeFrame(await request.approve(device.id, device.room)), peer);

@@ -6,6 +6,39 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.43.1] - 2026-12-14
+
+### Fixed
+
+- Remote mode now stays reachable and responsive even when no chat is running on the desktop: disabled
+  background throttling on the hidden remote webview, inhibited macOS App Nap while Remote mode is enabled,
+  kept system sleep in standby (while allowing the display to sleep), added a Rust-side 20s keepalive, and
+  fixed `Signaling.heartbeat()` dropping live WebSockets after delayed timers.
+- Opening `remote.useataraxia.com` directly without a paired device or valid pairing link now shows a
+  `401 · Access denied` / `Authentication required` error instead of the device-name pairing form.
+
+### Changed
+
+- Moved desktop Remote mode key management and paired-device registry from the webview/IndexedDB into Rust
+  (`adapters/remote_keys`), storing the ECDSA P-256 key, pure-Rust FIPS 204 ML-DSA-65 seed, and signaling
+  room secret in the macOS Keychain, Windows DPAPI, or a `0600` file on Linux. The webview never sees
+  private keys. Devices paired on `0.43.0` need to be paired once more with the new Rust host identity.
+- Redesigned `remote.useataraxia.com` to closely match Ataraxia's desktop UI: desktop color tokens and
+  light/dark/system themes, official provider marks, responsive desktop sidebar for sessions, desktop-style
+  tool cards, numbered permission prompts, and the `.cg-field` chat composer.
+
+### Security
+
+- Prevented WebAuthn authentication bypass via `s1` challenge replay by adding a bounded per-room hello
+  replay cache and updating `verifiedAt` only after the first valid authenticated AES-GCM frame decrypts.
+- Bound the registered WebAuthn COSE ES256 public key in `authData` to `Pair1.es`, enforced strict
+  `crossOrigin` checks, persisted `signCount` to reject authenticator counter rollbacks, zeroized ephemeral
+  X25519/ML-KEM secrets after key agreement, and guarded `readU64` against integer overflow.
+- Hardened the signaling Worker (`/turn` origin validation and restricted CORS, `nosniff`, safe URI
+  decoding, constant-time token comparison, `MAX_SOCKETS` per room, closing pre-join `msg` frames), desktop
+  remote IPC (`window.label()` guards, `worktree.repository_id` verification, raster-only image/attachment
+  MIME and ID validation, payload bounds), and PWA Markdown/attachment URL sanitization.
+
 ## [0.43.0] - 2026-12-14
 
 ### Added

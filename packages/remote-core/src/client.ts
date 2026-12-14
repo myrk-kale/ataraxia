@@ -94,6 +94,13 @@ const APPROVAL_MS = 120_000;
  */
 const ASSERT_WINDOW_MS = 8 * 60_000;
 
+const NO_REPLY = "The computer saw the link but did not answer. Make a new pairing link on it and try again.";
+/** What the computer says when it turns a phone away before the person is asked. */
+const REFUSALS: Record<string, string> = {
+  used: "This link was already used by an earlier attempt. Make a new pairing link on the computer and try again.",
+  invalid: "The computer could not read this phone's message. Make a new pairing link on it and try again.",
+};
+
 function hs(message: object): Uint8Array {
   return concat(new Uint8Array([CHANNEL.handshake]), utf8(JSON.stringify(message)));
 }
@@ -233,6 +240,11 @@ export class RemoteClient {
         clearTimeout(timer);
         timer = setTimeout(() => finish(new Error(why)), ms);
       };
+      const offer = () => {
+        signaling.send(hs(message));
+        step = "reply";
+        restart(15_000, NO_REPLY);
+      };
       const signaling = new Signaling({
         server: this.o.server,
         room: keys.room,
@@ -241,16 +253,14 @@ export class RemoteClient {
         onRefused: (code) => finish(new Error(code === "room-full" ? "Someone else is using this link." : "The server refused this link.")),
         onJoined: ({ host }) => {
           if (host) {
-            signaling.send(hs(message));
-            step = "reply";
-            restart(15_000, "The computer did not accept this link.");
+            offer();
           }
         },
+        // The computer came back (or arrived): a message sent before that may have gone nowhere, so
+        // say it again. The computer ignores the repeat of one it already answered.
         onHost: (online) => {
-          if (online && step === "find") {
-            signaling.send(hs(message));
-            step = "reply";
-            restart(15_000, "The computer did not accept this link.");
+          if (online && (step === "find" || step === "reply")) {
+            offer();
           }
         },
         onMessage: (frame) => {
@@ -259,7 +269,7 @@ export class RemoteClient {
               if (step === "reply") {
                 const reply = parseHandshake<Pair2 | Pair3>(frame);
                 if (reply?.k === "pair3" && !reply.ok) {
-                  finish(new Error("The computer did not accept this phone."));
+                  finish(new Error(REFUSALS[reply.why ?? ""] ?? "The computer did not accept this phone."));
                   return;
                 }
                 if (reply?.k !== "pair2") {

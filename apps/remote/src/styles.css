@@ -2,10 +2,17 @@
 @source not "../.wrangler";
 @source not "../dist";
 
-/* The desktop app's palette (apps/desktop/src/styles/index.css), light and dark, by the phone's own setting. */
-:root {
+/*
+ * Exact Ataraxia desktop design tokens (apps/desktop/src/styles/index.css):
+ * warm near-white canvas, pure white panel, quiet sidebar tint, hairline borders,
+ * muted violet accent reserved for active/selected/links, near-black primary action.
+ */
+:root,
+:root.light {
+  color-scheme: light;
   --cg-canvas: #fafaf9;
   --cg-panel: #ffffff;
+  --cg-sidebar: #fbfbfa;
   --cg-line: #eae9e6;
   --cg-line-strong: #dbdad5;
   --cg-ink: #232522;
@@ -21,16 +28,58 @@
   --cg-amber: #b57712;
   --cg-amber-text: #8a5a12;
   --cg-primary: #252724;
+  --cg-primary-hover: #464844;
   --cg-on-primary: #ffffff;
   --cg-add-bg: #ebf5ef;
+  --cg-add-fg: #276549;
   --cg-del-bg: #f9eeee;
-  color-scheme: light;
+  --cg-del-fg: #8a3d44;
+  --cg-mark-demo-bg: #ecece8;
+  --cg-mark-demo-fg: #50534e;
+  --cg-shadow: 0 22px 75px rgba(21, 24, 22, 0.12);
+  --cg-shadow-pop: 0 18px 50px rgba(27, 30, 26, 0.12);
+  --cg-shadow-lift: 0 3px 15px rgba(38, 41, 37, 0.06);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --cg-canvas: #111211;
+  --cg-panel: #161715;
+  --cg-sidebar: #1a1b19;
+  --cg-line: #272926;
+  --cg-line-strong: #363833;
+  --cg-ink: #e8e9e6;
+  --cg-muted: #8b8e89;
+  --cg-muted-strong: #a9aca6;
+  --cg-control: #6f726c;
+  --cg-tint: #1f211e;
+  --cg-bubble: #222420;
+  --cg-accent: #a99cd8;
+  --cg-accent-bg: #2a2740;
+  --cg-green: #6eae8e;
+  --cg-red: #d98a90;
+  --cg-amber: #e4ad67;
+  --cg-amber-text: #e4ad67;
+  --cg-primary: #e8e9e6;
+  --cg-primary-hover: #ffffff;
+  --cg-on-primary: #151614;
+  --cg-add-bg: rgba(110, 174, 142, 0.14);
+  --cg-add-fg: #86c3a4;
+  --cg-del-bg: rgba(217, 138, 144, 0.14);
+  --cg-del-fg: #e2a0a5;
+  --cg-mark-demo-bg: #2a2c28;
+  --cg-mark-demo-fg: #b5b8b1;
+  --cg-shadow: 0 22px 75px rgba(0, 0, 0, 0.5);
+  --cg-shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --cg-shadow-lift: 0 3px 15px rgba(0, 0, 0, 0.4);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not(.light):not(.dark) {
+    color-scheme: dark;
     --cg-canvas: #111211;
     --cg-panel: #161715;
+    --cg-sidebar: #1a1b19;
     --cg-line: #272926;
     --cg-line-strong: #363833;
     --cg-ink: #e8e9e6;
@@ -46,16 +95,24 @@
     --cg-amber: #e4ad67;
     --cg-amber-text: #e4ad67;
     --cg-primary: #e8e9e6;
+    --cg-primary-hover: #ffffff;
     --cg-on-primary: #151614;
-    --cg-add-bg: #1c2a23;
-    --cg-del-bg: #2c1e20;
-    color-scheme: dark;
+    --cg-add-bg: rgba(110, 174, 142, 0.14);
+    --cg-add-fg: #86c3a4;
+    --cg-del-bg: rgba(217, 138, 144, 0.14);
+    --cg-del-fg: #e2a0a5;
+    --cg-mark-demo-bg: #2a2c28;
+    --cg-mark-demo-fg: #b5b8b1;
+    --cg-shadow: 0 22px 75px rgba(0, 0, 0, 0.5);
+    --cg-shadow-pop: 0 18px 50px rgba(0, 0, 0, 0.55);
+    --cg-shadow-lift: 0 3px 15px rgba(0, 0, 0, 0.4);
   }
 }
 
 @theme inline {
   --color-canvas: var(--cg-canvas);
   --color-panel: var(--cg-panel);
+  --color-sidebar: var(--cg-sidebar);
   --color-line: var(--cg-line);
   --color-line-strong: var(--cg-line-strong);
   --color-ink: var(--cg-ink);
@@ -71,14 +128,29 @@
   --color-amber: var(--cg-amber);
   --color-amber-text: var(--cg-amber-text);
   --color-primary: var(--cg-primary);
+  --color-primary-hover: var(--cg-primary-hover);
   --color-on-primary: var(--cg-on-primary);
   --color-add: var(--cg-add-bg);
+  --color-add-fg: var(--cg-add-fg);
   --color-del: var(--cg-del-bg);
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --color-del-fg: var(--cg-del-fg);
+  --color-mark-demo-bg: var(--cg-mark-demo-bg);
+  --color-mark-demo-fg: var(--cg-mark-demo-fg);
+
+  --font-sans:
+    "Geist Variable", Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", ui-sans-serif,
+    system-ui, sans-serif;
+  --font-mono:
+    "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo,
+    Monaco, Consolas, monospace;
+
   --radius-sm: 6px;
   --radius-md: 9px;
   --radius-lg: 14px;
+
+  --shadow-float: var(--cg-shadow);
+  --shadow-pop: var(--cg-shadow-pop);
+  --shadow-lift: var(--cg-shadow-lift);
 }
 
 html,
@@ -89,37 +161,77 @@ body,
 
 body {
   margin: 0;
-  background: var(--cg-canvas);
+  background: var(--cg-panel);
   color: var(--cg-ink);
   font-family: var(--font-sans);
-  font-size: 16px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
   overscroll-behavior: none;
 }
 
-/* A control is one native element with a visible focus ring. */
-:where(button, a, input, textarea, select, summary):focus-visible {
-  outline: 2px solid var(--cg-accent);
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cg-line-strong) transparent;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--cg-accent) 28%, transparent);
+}
+
+/* Desktop Ataraxia focus grammar: crisp ink ring for keyboard navigation, hairline border for inputs. */
+:focus {
+  outline: none;
+}
+
+:where(button, a, summary, [role="button"], [role="tab"]):focus-visible {
+  outline: 1.5px solid var(--cg-ink);
   outline-offset: 2px;
 }
 
-button {
+:where(input, textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--cg-ink);
+}
+
+/* Composer & prompt surface (matches desktop `.cg-field`). */
+.cg-field {
+  transition: box-shadow 120ms ease;
+}
+
+.cg-field:focus-within {
+  box-shadow: inset 0 0 0 1px var(--cg-control);
+}
+
+.cg-field input:focus-visible,
+.cg-field textarea:focus-visible {
+  outline: none;
+}
+
+button,
+summary,
+select,
+a[href],
+label[for] {
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
 
-button:disabled {
+button:disabled,
+select:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
 }
 
-/* Fields are at least 16px, or iOS zooms the page when one is focused. */
-input,
-textarea {
-  font-size: 16px;
+/* Keep form controls >= 16px on touch devices to prevent iOS Safari focus zoom. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 .safe-top {
@@ -129,35 +241,65 @@ textarea {
   padding-bottom: env(safe-area-inset-bottom);
 }
 
-@keyframes dots {
+/*
+ * Desktop Ataraxia 3-dot wave loader (apps/desktop/src/styles/index.css).
+ */
+.cg-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+}
+.cg-loader > span {
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  will-change: transform, opacity;
+  animation: cg-loader-wave 0.8s cubic-bezier(0.36, 0, 0.22, 1) infinite;
+}
+.cg-loader > span:nth-child(2) {
+  animation-delay: -0.66s;
+}
+.cg-loader > span:nth-child(3) {
+  animation-delay: -0.52s;
+}
+@keyframes cg-loader-wave {
   0%,
-  80%,
   100% {
-    opacity: 0.25;
+    transform: translateY(3px) scale(0.78);
+    opacity: 0.46;
   }
   40% {
+    transform: translateY(-8px) scale(1.05);
     opacity: 1;
   }
-}
-
-.typing-dot {
-  animation: dots 1.2s infinite both;
-}
-.typing-dot:nth-child(2) {
-  animation-delay: 0.16s;
-}
-.typing-dot:nth-child(3) {
-  animation-delay: 0.32s;
+  62% {
+    transform: translateY(1px) scale(0.9);
+    opacity: 0.7;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .typing-dot {
+  .cg-loader > span {
     animation: none;
+    opacity: 0.8;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
-/* The assistant's markdown. */
+/* Assistant markdown typography — mirrors desktop ChatPanel prose rhythm. */
 .prose-chat {
+  font-size: 15px;
+  line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .prose-chat > :first-child {
@@ -172,11 +314,11 @@ textarea {
 .prose-chat pre,
 .prose-chat blockquote,
 .prose-chat table {
-  margin: 0.55em 0;
+  margin: 0.65em 0;
 }
 .prose-chat ul,
 .prose-chat ol {
-  padding-left: 1.3em;
+  padding-left: 1.35em;
 }
 .prose-chat ul {
   list-style: disc;
@@ -185,21 +327,22 @@ textarea {
   list-style: decimal;
 }
 .prose-chat li {
-  margin: 0.15em 0;
+  margin: 0.2em 0;
 }
 .prose-chat h1,
 .prose-chat h2,
 .prose-chat h3,
 .prose-chat h4 {
-  margin: 0.9em 0 0.35em;
+  margin: 1.05em 0 0.4em;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
 }
 .prose-chat h1 {
-  font-size: 1.2em;
+  font-size: 1.3em;
 }
 .prose-chat h2 {
-  font-size: 1.1em;
+  font-size: 1.12em;
 }
 .prose-chat h3,
 .prose-chat h4 {
@@ -212,18 +355,19 @@ textarea {
 }
 .prose-chat code {
   font-family: var(--font-mono);
-  font-size: 0.88em;
+  font-size: 0.86em;
   background: var(--cg-tint);
   border-radius: 5px;
-  padding: 0.1em 0.35em;
+  padding: 0.12em 0.36em;
 }
 .prose-chat pre {
   background: var(--cg-tint);
   border: 1px solid var(--cg-line);
   border-radius: var(--radius-md);
-  padding: 0.7em 0.85em;
+  padding: 0.8em 0.95em;
   overflow-x: auto;
-  font-size: 0.85em;
+  font-size: 0.84em;
+  line-height: 1.55;
 }
 .prose-chat pre code {
   background: none;
@@ -231,24 +375,28 @@ textarea {
   font-size: 1em;
 }
 .prose-chat blockquote {
-  border-left: 3px solid var(--cg-line-strong);
-  padding-left: 0.8em;
+  border-left: 2px solid var(--cg-line-strong);
+  padding-left: 0.85em;
   color: var(--cg-muted-strong);
 }
 .prose-chat table {
   display: block;
   overflow-x: auto;
   border-collapse: collapse;
-  font-size: 0.92em;
+  font-size: 0.88em;
 }
 .prose-chat th,
 .prose-chat td {
   border: 1px solid var(--cg-line);
-  padding: 0.3em 0.6em;
+  padding: 0.35em 0.65em;
   text-align: left;
+}
+.prose-chat th {
+  background: var(--cg-sidebar);
+  font-weight: 600;
 }
 .prose-chat hr {
   border: 0;
   border-top: 1px solid var(--cg-line);
-  margin: 1em 0;
+  margin: 1.1em 0;
 }

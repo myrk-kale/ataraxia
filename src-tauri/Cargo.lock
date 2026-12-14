@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "ataraxia-ide"
-version = "0.43.0"
+version = "0.43.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -275,8 +275,10 @@ dependencies = [
  "pretty_assertions",
  "quick-xml 0.38.4",
  "regex",
+ "ring",
  "rusqlite",
  "rustix",
+ "security-framework",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -303,6 +305,7 @@ dependencies = [
  "uuid",
  "whisper-rs",
  "windows-sys 0.61.2",
+ "zeroize",
  "zip 4.6.1",
 ]
 

@@ -84,7 +84,11 @@ export function useChat(sessionId: string) {
   const cancel = useCallback(() => call("chat.cancel", { sessionId }), [call, sessionId]);
 
   const answer = useCallback(
-    async (requestId: string, allow: boolean, options: { remember?: boolean; answers?: Record<string, string> } = {}) => {
+    async (
+      requestId: string,
+      allow: boolean,
+      options: { remember?: boolean; answers?: Record<string, string>; instruction?: string } = {},
+    ) => {
       await call("chat.permission", { sessionId, requestId, allow, ...options });
       dispatch({ type: "resolved", requestId });
     },
