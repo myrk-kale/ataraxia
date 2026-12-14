@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-14
+
 ### Added
 
 - Remote mode: follow and steer your chats from a phone. Settings > Remote shows a QR code and a link; the phone
