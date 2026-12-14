@@ -13,6 +13,7 @@ export const STATE_EVENT = "remote://state";
 export const COMMAND_EVENT = "remote://command";
 
 export type RemoteCommand =
+  | { cmd: "desktop"; id: string; enabled: boolean }
   | { cmd: "state" }
   | { cmd: "startPairing" }
   | { cmd: "cancelPairing" }

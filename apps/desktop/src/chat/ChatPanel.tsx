@@ -1463,8 +1463,8 @@ export function ChatPanel({
             onPaste={onPaste}
           />
           </div>
-          <div className="mt-1 flex min-h-[29px] items-center justify-between text-small text-cg-muted">
-            <div className="flex min-w-0 items-center gap-4">
+          <div className="mt-1 flex min-h-[29px] items-center justify-between max-md:flex-col max-md:items-stretch max-md:gap-3 text-small text-cg-muted">
+            <div className="flex min-w-0 items-center gap-4 max-md:flex-wrap max-md:gap-2">
               {bare ? null : (
                 <div className="flex min-w-0 items-center gap-2.5">
                   <ProfileMark profileId={session.profile} provider={session.provider} size={24} />
@@ -1507,7 +1507,7 @@ export function ChatPanel({
                 ← Back to {MAIN_AGENT} (Esc)
               </button>
             ) : (
-            <div className="flex flex-none items-center gap-3">
+            <div className="flex flex-none items-center gap-3 max-md:flex-wrap max-md:justify-end">
               <ModeSelect
                 busy={switchingMode || endRun.asking || !state.loaded}
                 lock={multitask.state?.role === "worker" ? { kind: "worker" } : onOpenWorkbench ? undefined : { kind: "unavailable" }}

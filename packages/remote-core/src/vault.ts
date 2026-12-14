@@ -141,6 +141,7 @@ export class Vault {
     if (this.idle) {
       clearTimeout(this.idle);
     }
+    if (this.o.idleMs === 0) return;
     this.idle = setTimeout(() => this.lock(), this.o.idleMs ?? 10 * 60_000);
   }
 

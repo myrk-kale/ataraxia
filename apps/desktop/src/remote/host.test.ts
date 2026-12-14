@@ -69,6 +69,12 @@ const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => 
     case "remote_registry_save":
       mockRegistry = args?.registry as { devices: unknown[]; revoked: unknown[] };
       return null;
+    case "remote_folders":
+      return { path: "/work", parent: "/", separator: "/", folders: ["project"] };
+    case "remote_view_open":
+      return null;
+    case "workspace_bootstrap":
+      return { sessions: [], selected_session_id: null };
     case "remote_overview":
       return {
         host: { name: "Test Mac", version: "0.0.0" },
@@ -170,6 +176,9 @@ describe.skipIf(!enabled)("the window that keeps remote mode's connection", () =
     await phone.connect();
     await until(() => status.kind === "connected", "the session", 15_000);
 
+    dispatch(COMMAND_EVENT, { cmd: "desktop", id: state!.devices[0]!.id, enabled: true });
+    expect(await phone.request("desktop.available")).toBe(false);
+    await expect(phone.request("desktop.invoke", { command: "terminal_write", args: {} })).rejects.toThrow(/denied/);
     const overview = (await phone.request("overview")) as { host: { name: string }; providers: { name: string }[] };
     expect(overview.host.name).toBe("Test Mac");
     expect(overview.providers).toEqual([{ kind: "claude", name: "Claude Code", available: true }]);
@@ -201,7 +210,28 @@ describe.skipIf(!enabled)("the window that keeps remote mode's connection", () =
     dispatch("agent://event", { seq: 99, type: "turnDone", sessionId: chat });
     await until(() => events.some((entry) => (entry as [string, { type?: string }])[0] === "agent"), "the app's event on the phone");
 
-    dispatch(COMMAND_EVENT, { cmd: "revoke", id: state!.devices[0]!.id });
+    const id = state!.devices[0]!.id;
+    dispatch(COMMAND_EVENT, { cmd: "setLevel", id, level: 2 });
+    await until(() => state!.devices[0]!.maxLevel === 2, "full chat permissions");
+    expect(await watcher.request("desktop.available")).toBe(false);
+    dispatch(COMMAND_EVENT, { cmd: "desktop", id, enabled: true });
+    expect(await watcher.request("desktop.available")).toBe(true);
+    const count = authenticator.counter;
+    await watcher.request("desktop.invoke", { command: "remote_view_open", args: { remoteView: 0, targetView: 1, sessionId: chat } });
+    expect(invoke).toHaveBeenCalledWith("remote_view_open", { remoteView: `${id}-0`, targetView: `${id}-1`, sessionId: chat });
+    await watcher.request("desktop.invoke", { command: "workspace_bootstrap", args: { remoteView: 1 } });
+    expect(invoke).toHaveBeenCalledWith("workspace_bootstrap", { remoteView: `${id}-1` });
+    expect(await watcher.request("desktop.invoke", { command: "remote_folders", args: { path: null } }))
+      .toMatchObject({ folders: ["project"] });
+    expect(authenticator.counter).toBe(count);
+    const providers = { command: "agent_list_providers", args: {} };
+    expect(await watcher.request("desktop.invoke", providers)).toMatchObject([{ kind: "claude" }]);
+    await expect(watcher.request("desktop.invoke", { command: "remote_registry_load", args: {} })).rejects.toThrow(/denied/);
+    dispatch("terminal://output", { data: "test" });
+    await until(() => events.some(entry => (entry as [string])[0] === "desktop.event"), "desktop event");
+    dispatch(COMMAND_EVENT, { cmd: "desktop", id, enabled: false });
+    await expect(watcher.request("desktop.invoke", providers)).rejects.toThrow(/denied/);
+    dispatch(COMMAND_EVENT, { cmd: "revoke", id });
     await until(() => status.kind === "unpaired", "the phone to learn it was removed", 20_000);
     expect(state!.devices).toEqual([]);
     watcher.disconnect();

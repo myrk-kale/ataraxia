@@ -89,6 +89,8 @@ export type RemoteAgentEvent = { type: string; sessionId: string; [key: string]:
 
 /** The requests a phone can make. Anything else is refused by the computer. */
 export type Methods = {
+  "desktop.available": { params: undefined; result: boolean };
+  "desktop.invoke": { params: { command: string; args: Record<string, unknown> }; result: unknown };
   overview: { params: undefined; result: Overview };
   "chat.open": { params: { sessionId: string }; result: ChatView };
   "chat.close": { params: { sessionId: string }; result: null };
