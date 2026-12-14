@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from "react";
-import { Button, Notice } from "./primitives";
+import { AtaraxiaMark, Button, Notice } from "./primitives";
 
 /** A screen that fails to draw must not leave the phone with a white page: say so, and offer to start over. */
 export class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -18,14 +18,20 @@ export class Boundary extends Component<{ children: ReactNode }, { failed: boole
       return this.props.children;
     }
     return (
-      <main className="flex h-full items-center justify-center bg-canvas px-6 safe-top safe-bottom">
-        <div className="w-full max-w-[420px]">
+      <main className="cg-ambient-glow flex h-full items-center justify-center bg-canvas px-4 safe-top safe-bottom">
+        <div className="w-full max-w-[420px] space-y-5 rounded-[28px] border border-line bg-panel p-6 shadow-float">
+          <div className="flex items-center gap-3">
+            <AtaraxiaMark size={28} />
+            <span className="text-[15px] font-semibold text-ink">Ataraxia</span>
+          </div>
           <Notice
             tone="error"
             title="Something went wrong"
             action={
               <Button
+                variant="primary"
                 size="sm"
+                className="w-full"
                 onClick={() => {
                   location.hash = "/";
                   location.reload();

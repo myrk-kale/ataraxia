@@ -16,7 +16,7 @@ import { useMenuSource } from "./ui/menu";
 import { SessionsList } from "./ui/SessionsList";
 import { useSnackbar } from "./ui/snackbar";
 import { TabBar } from "./ui/TabBar";
-import { Loader } from "./ui/primitives";
+import { AtaraxiaMark, Loader } from "./ui/primitives";
 
 /** How much of the bottom edge the bars take, so a notice never sits on top of them. */
 function useBottomOffset(px: number) {
@@ -40,7 +40,7 @@ function WorkspaceShell() {
     : overview.data?.workspaces[0]?.id ?? null;
   const waiting = overview.data?.chats.filter((chat) => chat.status === "waiting-permission").length ?? 0;
   const tabs = !wide && route.name !== "chat" && !selecting;
-  useBottomOffset(tabs ? 49 : selecting ? 64 : route.name === "chat" ? 104 : 0);
+  useBottomOffset(tabs ? 68 : selecting ? 72 : route.name === "chat" ? 112 : 0);
 
   function selectWorkspace(id: string) {
     setWorkspaceId(id);
@@ -112,7 +112,10 @@ export function App() {
 
   if (!loaded) {
     return (
-      <main className="flex h-full items-center justify-center bg-panel">
+      <main className="cg-ambient-glow flex h-full flex-col items-center justify-center gap-5 bg-canvas px-6 safe-top safe-bottom">
+        <div className="grid size-16 place-items-center rounded-[20px] border border-line bg-panel shadow-pop">
+          <AtaraxiaMark size={36} />
+        </div>
         <Loader label="Opening Ataraxia" />
       </main>
     );

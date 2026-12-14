@@ -3,7 +3,7 @@ import { Plus } from "lucide-react";
 import { go } from "../lib/route";
 import { useWide } from "../lib/useWide";
 import { SessionsList } from "../ui/SessionsList";
-import { Button, Screen } from "../ui/primitives";
+import { AtaraxiaMark, Button, Screen } from "../ui/primitives";
 
 /**
  * On a phone, Home is the Sessions list. On a tablet or computer the sidebar already shows it, so the
@@ -46,11 +46,16 @@ export function Home({
   }
   return (
     <Screen>
-      <div className="flex h-full flex-col items-center justify-center bg-panel px-8 text-center">
-        <div className="max-w-[520px]">
+      <div className="cg-ambient-glow flex h-full flex-col items-center justify-center bg-panel px-8 text-center">
+        <div className="max-w-[440px]">
+          <div className="mx-auto mb-6 grid size-16 place-items-center rounded-[20px] border border-line bg-canvas shadow-pop">
+            <AtaraxiaMark size={34} />
+          </div>
           <h2 className="text-[30px] font-semibold tracking-[-0.025em] text-ink">What shall we build?</h2>
-          <p className="mt-2.5 text-[14px] text-muted">Select a session from the sidebar, or start a new chat.</p>
-          <div className="mt-6 flex justify-center">
+          <p className="mt-3 text-[15px] leading-relaxed text-muted-strong">
+            Select a session from the sidebar, or start a new chat.
+          </p>
+          <div className="mt-8 flex justify-center">
             <Button variant="primary" disabled={!data} onClick={() => go("/new")}>
               <Plus aria-hidden="true" className="size-4" /> New chat
             </Button>
