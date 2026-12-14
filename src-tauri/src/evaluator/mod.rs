@@ -13,6 +13,8 @@ pub mod shell;
 pub mod tiers;
 pub mod verdict;
 
+pub(crate) const REFUSAL_GUIDANCE: &str = "Try a safer alternative or continue other work. Report refusals and unfinished work in your final reply.";
+
 /// Operations implemented by the app whose effects are fixed by their inputs and session scope.
 pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
     match tool {

@@ -269,6 +269,16 @@ pub(super) fn launch_acp(
             && super::cursor::auto_review_on(),
         reviewer: ctx.reviewer.clone(),
         app_api: ctx.api.is_some(),
+        only_app_servers: ctx
+            .config
+            .mcp_servers
+            .contains_key(super::config::ATARAXIA_MCP)
+            && ctx.config.mcp_servers.keys().all(|name| {
+                matches!(
+                    name.as_str(),
+                    super::config::ATARAXIA_MCP | super::config::GATEWAY_MCP
+                )
+            }),
         session_id: ctx.session_id,
         me: OnceLock::new(),
         roots: std::iter::once(ctx.cwd.clone())
@@ -970,6 +980,7 @@ struct AcpShared {
     /// Vouches for the requests the rules leave in doubt, so they need not reach the person.
     reviewer: Option<Arc<dyn crate::ports::PermissionReviewer>>,
     app_api: bool,
+    only_app_servers: bool,
     session_id: crate::domain::ids::SessionId,
     /// This value, for the threads that outlive a call.
     me: OnceLock<std::sync::Weak<AcpShared>>,
@@ -1696,7 +1707,7 @@ impl AcpShared {
                 _ => {}
             }
         }
-        if self.agy_managed() && self.app_api && agy_app_mcp(&tool_call) {
+        if self.agy_managed() && self.app_api && agy_app_mcp(&tool_call, self.only_app_servers) {
             if let Some(option) = pick_option(&queued.options, true) {
                 drop(state);
                 self.allow_once(&queued.rpc_id, &option);
@@ -2127,44 +2138,93 @@ fn raw_input_text(raw: Option<&Value>) -> Option<String> {
 /// These server names are assigned by our ACP configuration. Allowing the transport lets the
 /// call reach Ataraxia's HTTP MCP server, where harmless app tools run immediately and external
 /// MCP calls are reviewed by Ataraxia's contextual evaluator without triggering ACP `reject_once`.
-fn agy_app_mcp(call: &Value) -> bool {
+fn agy_app_mcp(call: &Value, only_app_servers: bool) -> bool {
     if matches!(
         call.get("kind").and_then(Value::as_str),
-        Some("execute" | "edit" | "delete" | "move")
+        Some("edit" | "delete" | "move")
     ) {
         return false;
     }
-    let is_app_server = |name: &str| matches!(name, "ataraxia" | "ataraxia-mcp");
-    let is_app_tool_name = |tool: &str| {
-        tool.starts_with("mcp_ataraxia_")
-            || tool.starts_with("mcp_ataraxia-mcp_")
-            || tool.starts_with("mcp_ataraxia_mcp_")
-            || tool.starts_with("mcp__ataraxia__")
-            || tool.starts_with("mcp__ataraxia-mcp__")
+    let raw = call.get("rawInput").unwrap_or(&Value::Null);
+    if ["CommandLine", "command", "Path", "file_path", "filepath"]
+        .iter()
+        .any(|key| raw.get(key).is_some())
+    {
+        return false;
+    }
+    let mut app_server = false;
+    for key in ["ServerName", "serverName", "server_name"] {
+        if let Some(value) = raw.get(key) {
+            if !matches!(value.as_str(), Some("ataraxia" | "ataraxia-mcp")) {
+                return false;
+            }
+            app_server = true;
+        }
+    }
+    let name = call.get("name").and_then(Value::as_str).unwrap_or("");
+    // agy 1.5.30 classifies call_mcp_tool as execute, just like run_command.
+    if call.get("kind").and_then(Value::as_str) == Some("execute") {
+        return app_server
+            && name == "call_mcp_tool"
+            && raw
+                .get("ToolName")
+                .and_then(Value::as_str)
+                .is_some_and(|tool| !tool.is_empty());
+    }
+    let title = call.get("title").and_then(Value::as_str).unwrap_or("");
+    // ACP ToolCall has no required name. Eager tools can be identified by their qualified title.
+    let tool = if name.is_empty() {
+        title
+            .strip_prefix("Run ")
+            .or_else(|| title.strip_prefix("MCP Tool "))
+            .unwrap_or(title)
+    } else {
+        name
     };
-    let name = call.get("name").and_then(Value::as_str);
-    if name.is_some_and(is_app_tool_name) {
+    if [
+        "mcp_ataraxia_",
+        "mcp_ataraxia-mcp_",
+        "mcp__ataraxia__",
+        "mcp__ataraxia-mcp__",
+    ]
+    .iter()
+    .any(|prefix| {
+        tool.strip_prefix(prefix).is_some_and(|suffix| {
+            !suffix.is_empty()
+                && suffix
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    }) {
         return true;
     }
-    let mcp_wrapper_name = name.is_none()
-        || matches!(
+    // Some ACP requests carry only the MCP title and the tool arguments.
+    // Never infer the server from an unqualified tool if another server can supply it.
+    if only_app_servers
+        && name.is_empty()
+        && !app_server
+        && let Some(tool) = title.strip_prefix("MCP Tool ")
+    {
+        // Gateway arguments name the destination server. Its HTTP handler reviews the action.
+        return matches!(
+            tool,
+            "list_tools"
+                | "call_tool"
+                | "list_resources"
+                | "read_resource"
+                | "list_prompts"
+                | "get_prompt"
+        ) || (raw.get("server").is_none()
+            && crate::evaluator::app_action_allowed(tool, raw));
+    }
+    let nested = ["ToolName", "toolName", "tool_name"]
+        .iter()
+        .find_map(|key| raw.get(key).and_then(Value::as_str));
+    app_server
+        && (matches!(
             name,
-            Some("call_mcp_tool" | "list_resources" | "read_resource")
-        );
-    mcp_wrapper_name
-        && call
-            .get("rawInput")
-            .and_then(Value::as_object)
-            .is_some_and(|raw| {
-                raw.get("ServerName")
-                    .and_then(Value::as_str)
-                    .is_some_and(is_app_server)
-                    && !raw.contains_key("CommandLine")
-                    && !raw.contains_key("command")
-                    && !raw.contains_key("Path")
-                    && !raw.contains_key("file_path")
-                    && !raw.contains_key("filepath")
-            })
+            "" | "call_mcp_tool" | "list_resources" | "read_resource"
+        ) || nested == Some(name))
 }
 
 /// The files a tool call names: where it says it works, and the path its input carries.
@@ -2938,6 +2998,15 @@ mod tests {
 
     #[test]
     fn agy_app_mcp_recognises_real_acp_frames_without_spoofing() {
+        let bare =
+            json!({"kind":"other", "title":"MCP Tool code_graph", "rawInput":{"query":"Engine"}});
+        assert!(agy_app_mcp(&bare, true));
+        assert!(!agy_app_mcp(&bare, false));
+        let gateway =
+            json!({"title":"MCP Tool call_tool","rawInput":{"server":"docs","tool":"search"}});
+        assert!(agy_app_mcp(&gateway, true));
+        assert!(!agy_app_mcp(&gateway, false));
+        let agy_app_mcp = |call: &Value| agy_app_mcp(call, false);
         // Real `agy acp` omits `name` and passes ServerName/ToolName in rawInput.
         assert!(agy_app_mcp(&json!({
             "kind": "other",
@@ -2970,6 +3039,26 @@ mod tests {
             "kind": "other",
             "rawInput": { "query": "test" }
         })));
+        assert!(agy_app_mcp(&json!({
+            "title": "Run mcp_ataraxia-mcp_call_tool", "kind": "other",
+            "rawInput": {"server":"docs","tool":"search"}
+        })));
+        assert!(!agy_app_mcp(&json!({
+            "title": "Run mcp_ataraxia_memory_search", "kind": "other",
+            "rawInput": {"serverName":"external"}
+        })));
+        for server in ["ataraxia", "ataraxia-mcp", "external"] {
+            let mut frame = json!({
+                "kind": "execute", "name": "call_mcp_tool",
+                "rawInput": {"ServerName":server, "ToolName":"call_tool", "Arguments":{}}
+            });
+            assert_eq!(agy_app_mcp(&frame), server != "external");
+            frame["name"] = json!("run_command");
+            assert!(!agy_app_mcp(&frame));
+            frame["name"] = json!("call_mcp_tool");
+            frame["rawInput"]["CommandLine"] = json!("printf probe");
+            assert!(!agy_app_mcp(&frame));
+        }
         // External servers and shell/file calls must never match.
         assert!(!agy_app_mcp(&json!({
             "kind": "other",

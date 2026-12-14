@@ -265,7 +265,7 @@ pub fn workspace_create_branch(
     base: String,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
     with_workspace(&state, window.label(), |workspace| {
-        workspace.create_branch(worktree_id, &name, &base)
+        workspace.open_branch_worktree(worktree_id, &name, Some(&base))
     })
 }
 

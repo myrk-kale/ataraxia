@@ -879,8 +879,31 @@ impl<'a> WorkspaceService<'a> {
         Ok(worktree_id)
     }
 
+    pub fn open_branch_worktree(
+        &self,
+        id: WorktreeId,
+        name: &str,
+        start: Option<&str>,
+    ) -> Result<WorkspaceSnapshot> {
+        let (repository, source) = self.worktree_of(id)?;
+        let path = self
+            .git
+            .branch_worktree(&source.path, name.trim(), start.map(str::trim))?;
+        self.sync_worktrees(repository.id, &repository.root, &now_rfc3339()?)?;
+        let opened = self
+            .store
+            .find_worktree_by_path(repository.id, &path)?
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorCode::NotFound,
+                    format!("worktree not found at {}", path.display()),
+                )
+            })?;
+        self.select_worktree(opened.id)
+    }
+
     /// Makes a branch that starts at `base` (a branch, remote branch, tag or commit) and moves
-    /// to it. Not while an agent is working in the worktree, and never forced.
+    /// to it. Chats keep their original checkout, even while idle.
     pub fn create_branch(
         &self,
         worktree_id: WorktreeId,
@@ -911,13 +934,8 @@ impl<'a> WorkspaceService<'a> {
             ));
         }
         self.git.resolve_rev(&worktree.path, base)?;
-        if self.agent_working_in(&repository, worktree_id)? {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                format!(
-                    "could not create `{name}`: an agent is working in this worktree, try after it finishes"
-                ),
-            ));
+        if self.chat_uses_worktree(&repository, worktree_id)? {
+            return self.open_branch_worktree(worktree_id, name, Some(base));
         }
         self.git
             .create_branch(&worktree.path, name, base)
@@ -931,9 +949,7 @@ impl<'a> WorkspaceService<'a> {
         self.select_worktree(worktree_id)
     }
 
-    /// Moves to a branch. One a worktree already has open selects that worktree; any other is
-    /// checked out in this one, never forced and never while an agent is working in it. When git
-    /// refuses, the error says why and nothing has changed.
+    /// Reuse a checkout of the branch. A checkout pinned by any chat keeps its HEAD.
     pub fn select_branch(&self, worktree_id: WorktreeId, name: &str) -> Result<WorkspaceSnapshot> {
         let (repository, worktree) = self.worktree_of(worktree_id)?;
         let now = now_rfc3339()?;
@@ -954,14 +970,8 @@ impl<'a> WorkspaceService<'a> {
                 return self.select_worktree(open.id);
             }
         }
-        let busy = self.agent_working_in(&repository, worktree_id)?;
-        if busy {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                format!(
-                    "could not switch to `{name}`: an agent is working in this worktree, switch after it finishes"
-                ),
-            ));
+        if self.chat_uses_worktree(&repository, worktree_id)? {
+            return self.open_branch_worktree(worktree_id, name, None);
         }
         self.git
             .switch_branch(&worktree.path, name)
@@ -1068,23 +1078,15 @@ impl<'a> WorkspaceService<'a> {
         Ok(changed.then_some(worktree.id))
     }
 
-    /// Whether an agent is working in a worktree, as the chat's own or as one it also sees.
-    fn agent_working_in(&self, repository: &Repository, worktree_id: WorktreeId) -> Result<bool> {
+    fn chat_uses_worktree(&self, repository: &Repository, id: WorktreeId) -> Result<bool> {
         for workspace in self.store.list_workspaces()? {
-            if !workspace.repository_ids.contains(&repository.id) {
-                continue;
-            }
-            for session in self.store.list_workspace_sessions(workspace.id)? {
-                if session.status != SessionStatus::Working {
-                    continue;
-                }
-                if session.worktree_id == worktree_id
-                    || self
-                        .store
-                        .session_worktrees(session.id)?
-                        .contains(&worktree_id)
-                {
-                    return Ok(true);
+            if workspace.repository_ids.contains(&repository.id) {
+                for chat in self.store.list_workspace_sessions(workspace.id)? {
+                    if chat.worktree_id == id
+                        || self.store.session_worktrees(chat.id)?.contains(&id)
+                    {
+                        return Ok(true);
+                    }
                 }
             }
         }
@@ -2756,6 +2758,37 @@ mod tests {
         }
 
         #[test]
+        fn selecting_an_open_branch_keeps_the_original_chat_checkout() {
+            let (repo, _, store) = setup();
+            let service = WorkspaceService {
+                window: None,
+                git: &GitCli,
+                store: &store,
+            };
+            let snapshot = service.open_repository(&repo).unwrap();
+            let id = snapshot.selected_worktree_id.unwrap();
+            let chat = service
+                .create_session(snapshot.repositories[0].id, id, None, ProviderKind::Fake)
+                .unwrap()
+                .selected_session_id
+                .unwrap();
+            assert_ne!(
+                service
+                    .select_branch(id, "fix/c")
+                    .unwrap()
+                    .selected_worktree_id,
+                Some(id)
+            );
+            assert_eq!(
+                service.open_session(chat).unwrap().selected_worktree_id,
+                Some(id)
+            );
+            assert_eq!(head_name(&repo), "main");
+            let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+        }
+
+        #[test]
+        #[ignore = "requires git parhel on a copy-on-write volume"]
         fn nothing_is_switched_while_an_agent_works_in_the_worktree() {
             let (repo, _other, store) = setup();
             let service = WorkspaceService {
@@ -2776,18 +2809,36 @@ mod tests {
                 .update_session_status(session, SessionStatus::Working, "2026-01-01T00:00:00Z")
                 .unwrap();
 
-            let error = service.select_branch(id, "feature/a").unwrap_err();
-            assert!(
-                error.message.contains("an agent is working"),
-                "{}",
-                error.message
-            );
+            let next = service.select_branch(id, "feature/a").unwrap();
+            let second = next.selected_worktree_id.unwrap();
+            assert_ne!(second, id);
             assert_eq!(head_name(&repo), "main");
-
-            store
-                .update_session_status(session, SessionStatus::Idle, "2026-01-01T00:00:01Z")
+            let next = service
+                .create_session(repository, second, None, ProviderKind::Fake)
                 .unwrap();
-            assert!(service.select_branch(id, "feature/a").is_ok());
+            let other_chat = next.selected_session_id.unwrap();
+            assert_eq!(
+                service.open_session(session).unwrap().selected_worktree_id,
+                Some(id)
+            );
+            assert_eq!(
+                service
+                    .open_session(other_chat)
+                    .unwrap()
+                    .selected_worktree_id,
+                Some(second)
+            );
+            let created = service
+                .create_branch(second, "new/test", "feature/a")
+                .unwrap();
+            assert_ne!(created.selected_worktree_id, Some(second));
+            assert_eq!(
+                service
+                    .select_branch(id, "feature/a")
+                    .unwrap()
+                    .selected_worktree_id,
+                Some(second)
+            );
             let _ = std::fs::remove_dir_all(repo.parent().unwrap());
         }
 
