@@ -25,6 +25,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tauri_api::PendingUpdate::default())
         .setup(|app| {
+            adapters::webkit_guard::install();
             let state = tauri_api::build_app_state(app.handle())
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             app.manage(state);
@@ -33,39 +34,6 @@ pub fn run() {
             tauri_api::follow_git(app.handle());
             tauri_api::windows::forget_saved(&app.state::<tauri_api::AppState>());
             tauri_api::remote::start(app.handle(), &app.state::<tauri_api::AppState>());
-            // REPRO-TEMP
-            if std::env::var_os("REPRO_REMOTE").is_some() {
-                let _ = tauri::WebviewWindowBuilder::new(app, "remote", tauri::WebviewUrl::App("index.html?remote".into()))
-                    .visible(false)
-                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-                    .build();
-            }
-            if let Some(secs) = std::env::var("REPRO_EXIT_SECS").ok().and_then(|s| s.parse::<u64>().ok()) {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(secs));
-                    if std::env::var_os("REPRO_CHILD").is_some() {
-                        let h = handle.clone();
-                        let _ = handle.run_on_main_thread(move || {
-                            use tauri::Manager;
-                            let w = h.get_window("main").unwrap();
-                            for i in 0..2 {
-                                let b = tauri::webview::WebviewBuilder::new(format!("browser-{i}"), tauri::WebviewUrl::External("about:blank".parse().unwrap()));
-                                eprintln!("REPRO child {:?}", w.add_child(b, tauri::LogicalPosition::new(-20000.0 * i as f64, 0.0), tauri::LogicalSize::new(400.0, 400.0)).is_ok());
-                            }
-                        });
-                        std::thread::sleep(std::time::Duration::from_secs(3));
-                    }
-                    if std::env::var_os("REPRO_CLOSE").is_some() {
-                        use tauri::Manager;
-                        eprintln!("REPRO closing main");
-                        let _ = handle.get_window("main").unwrap().close();
-                        std::thread::sleep(std::time::Duration::from_secs(5));
-                    }
-                    tauri_api::windows::quitting();
-                    handle.exit(0);
-                });
-            }
             Ok(())
         })
         .on_menu_event(tauri_api::menu::on_menu_event)
