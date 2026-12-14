@@ -6,9 +6,12 @@ import { useConnection } from "../lib/connection";
 import { PROVIDER_LABELS } from "../lib/format";
 import { back, go } from "../lib/route";
 import { ProviderMark } from "../ui/ProviderMark";
-import { Button, Notice, Screen } from "../ui/primitives";
+import { LargeTitleScreen } from "../ui/LargeTitle";
+import { Button, Notice } from "../ui/primitives";
+import { QuietSelect } from "../ui/Select";
+import { useWide } from "../lib/useWide";
 
-export function NewChat({ data, error }: { data: Overview | null; error: string | null }) {
+export function NewChat({ data, error, workspaceId }: { data: Overview | null; error: string | null; workspaceId: string | null }) {
   const { call } = useConnection();
   const [worktreeId, setWorktreeId] = useState("");
   const [provider, setProvider] = useState<RemoteProvider | "">("");
@@ -17,22 +20,24 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
   const [failure, setFailure] = useState<string | null>(null);
 
   const available = data?.providers.filter((item) => item.available && item.kind !== "fake") ?? [];
+  const workspace = data?.workspaces.find((item) => item.id === workspaceId);
+  const worktrees = data?.worktrees.filter((item) => workspace?.repositoryIds.includes(item.repositoryId)) ?? [];
   useEffect(() => {
     if (!data) {
       return;
     }
-    if (!worktreeId && data.worktrees[0]) {
-      const recent = [...data.chats].sort((a, b) => (b.lastOpenedAt ?? b.updatedAt).localeCompare(a.lastOpenedAt ?? a.updatedAt))[0];
-      setWorktreeId(recent?.worktreeId ?? data.worktrees[0].id);
+    if (!worktreeId && worktrees[0]) {
+      const recent = data.chats.filter((chat) => chat.workspaceId === workspaceId && worktrees.some((tree) => tree.id === chat.worktreeId)).sort((a, b) => (b.lastOpenedAt ?? b.updatedAt).localeCompare(a.lastOpenedAt ?? a.updatedAt))[0];
+      setWorktreeId(recent?.worktreeId ?? worktrees[0].id);
     }
     if (!provider && available[0]) {
       setProvider(available[0].kind);
     }
-  }, [data, worktreeId, provider, available]);
+  }, [data, worktreeId, provider, available, workspaceId, worktrees]);
 
   async function create() {
-    const worktree = data?.worktrees.find((item) => item.id === worktreeId);
-    if (!worktree || !provider) {
+    const worktree = worktrees.find((item) => item.id === worktreeId);
+    if (!worktree || !provider || !workspaceId) {
       return;
     }
     setBusy(true);
@@ -43,6 +48,7 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
         worktreeId: worktree.id,
         provider,
         title: title.trim() || undefined,
+        workspaceId,
       });
       location.replace(`#/chat/${sessionId}`);
     } catch (reason) {
@@ -51,21 +57,13 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
     }
   }
 
+  const wide = useWide();
   return (
-    <Screen className="bg-panel">
-      <header className="safe-top flex min-h-14 flex-none items-center gap-2 border-b border-line px-3 sm:px-6">
-        <button
-          type="button"
-          aria-label="Back"
-          onClick={back}
-          className="grid size-10 place-items-center rounded-md text-muted-strong transition-colors hover:bg-tint hover:text-ink active:bg-line"
-        >
-          <ArrowLeft aria-hidden="true" className="size-4" />
-        </button>
-        <h1 className="text-[14.5px] font-semibold tracking-[-0.01em] text-ink">New session</h1>
-      </header>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+    <LargeTitleScreen
+      title="New session"
+      leading={wide ? <button type="button" aria-label="Back" onClick={back} className="cg-bar-button"><ArrowLeft aria-hidden="true" className="size-5" /></button> : undefined}
+    >
+      <div className="px-4 pb-8 pt-2">
         <div className="mx-auto w-full max-w-[540px]">
           {error && !data ? (
             <Notice tone="error" title="Could not read your projects">
@@ -75,9 +73,9 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
             <p role="status" className="text-[13.5px] text-muted">
               Loading projects…
             </p>
-          ) : data.worktrees.length === 0 ? (
+          ) : worktrees.length === 0 ? (
             <Notice title="No repository open" action={<Button size="sm" onClick={() => go("/")}>Back</Button>}>
-              Open a repository in Ataraxia on your computer first.
+              Add a repository to this workspace in Ataraxia on your computer first.
             </Notice>
           ) : (
             <form
@@ -87,24 +85,20 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
                 void create();
               }}
             >
-              <label className="block">
+              <div>
                 <span className="text-[13px] font-semibold text-muted-strong">Repository & branch</span>
-                <select
+                <QuietSelect
+                  aria-label="Repository & branch"
                   value={worktreeId}
-                  onChange={(event) => setWorktreeId(event.target.value)}
-                  className="mt-1.5 block min-h-11 w-full rounded-md border border-line-strong bg-panel px-3 text-[14px] text-ink"
-                >
-                  {data.worktrees.map((worktree) => {
+                  onChange={setWorktreeId}
+                  options={worktrees.map((worktree) => {
                     const repository = data.repositories.find((item) => item.id === worktree.repositoryId);
-                    return (
-                      <option key={worktree.id} value={worktree.id}>
-                        {repository?.name ?? "Project"}
-                        {worktree.branch ? ` · ${worktree.branch}` : ""}
-                      </option>
-                    );
+                    return { value: worktree.id, label: `${repository?.name ?? "Project"}${worktree.branch ? ` · ${worktree.branch}` : ""}` };
                   })}
-                </select>
-              </label>
+                  variant="chip"
+                  className="mt-1.5 min-h-11 w-full px-3 text-[14px] text-cg-ink"
+                />
+              </div>
 
               <fieldset>
                 <legend className="text-[13px] font-semibold text-muted-strong">Agent</legend>
@@ -156,7 +150,7 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
               ) : null}
 
               <div className="pt-1">
-                <Button type="submit" variant="primary" className="w-full" disabled={busy || !provider}>
+                <Button type="submit" variant="primary" className="w-full" disabled={busy || !provider || !worktreeId || !workspaceId}>
                   {busy ? "Starting…" : "Start session"}
                 </Button>
               </div>
@@ -164,6 +158,6 @@ export function NewChat({ data, error }: { data: Overview | null; error: string 
           )}
         </div>
       </div>
-    </Screen>
+    </LargeTitleScreen>
   );
 }

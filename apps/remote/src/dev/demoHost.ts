@@ -66,6 +66,9 @@ export async function startDemo(): Promise<void> {
     connect: (_device, emit) => async (method, params) => {
       const p = (params ?? {}) as Record<string, unknown>;
       switch (method) {
+        case "desktop.available":
+          // The demo has no desktop to mirror: show the phone's own interface.
+          return false;
         case "overview":
           return overview;
         case "chat.open": {

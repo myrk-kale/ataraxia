@@ -1123,6 +1123,25 @@ impl<'a> WorkspaceService<'a> {
         provider: ProviderKind,
         settings: Option<(Option<String>, Option<String>)>,
     ) -> Result<WorkspaceSnapshot> {
+        self.create_session_in_workspace(
+            repository_id,
+            worktree_id,
+            title,
+            provider,
+            settings,
+            None,
+        )
+    }
+
+    pub fn create_session_in_workspace(
+        &self,
+        repository_id: RepositoryId,
+        worktree_id: WorktreeId,
+        title: Option<String>,
+        provider: ProviderKind,
+        settings: Option<(Option<String>, Option<String>)>,
+        workspace_id: Option<WorkspaceId>,
+    ) -> Result<WorkspaceSnapshot> {
         let repository = self
             .store
             .get_repository(repository_id)?
@@ -1137,9 +1156,24 @@ impl<'a> WorkspaceService<'a> {
                 "worktree does not belong to repository",
             ));
         }
-        let workspace = self
-            .workspace_for(repository.id)?
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "that repository is in no workspace"))?;
+        let workspace = match workspace_id {
+            Some(id) => {
+                let workspace = self
+                    .store
+                    .get_workspace(id)?
+                    .ok_or_else(|| Error::new(ErrorCode::NotFound, "workspace not found"))?;
+                if !workspace.repository_ids.contains(&repository.id) {
+                    return Err(Error::new(
+                        ErrorCode::Invalid,
+                        "repository does not belong to workspace",
+                    ));
+                }
+                workspace
+            }
+            None => self.workspace_for(repository.id)?.ok_or_else(|| {
+                Error::new(ErrorCode::NotFound, "that repository is in no workspace")
+            })?,
+        };
 
         // The chat sees one worktree of every other member, fixed now: the one selected there,
         // else its main checkout.
@@ -1742,6 +1776,57 @@ mod tests {
             .find(|item| item.id == selected)
             .unwrap();
         assert_eq!(workspace.name, "api");
+    }
+
+    #[test]
+    fn new_chat_uses_explicit_workspace_and_rejects_non_members() {
+        let git = git_with(&["/w/api", "/w/web"]);
+        let store = FakeStore::healthy();
+        let service = WorkspaceService {
+            window: None,
+            git: &git,
+            store: &store,
+        };
+        service.open_repository("/w/api").unwrap();
+        let snapshot = service.open_repository("/w/web").unwrap();
+        let api = repo_named(&snapshot, "api");
+        let web = repo_named(&snapshot, "web");
+        let combined = service.create_workspace("both", &[api, web]).unwrap();
+        let combined_id = combined.selected_workspace_id.unwrap();
+        let api_tree = combined
+            .worktrees
+            .iter()
+            .find(|tree| tree.repository_id == api)
+            .unwrap()
+            .id;
+        let web_workspace = combined
+            .workspaces
+            .iter()
+            .find(|w| w.repository_ids == [web])
+            .unwrap()
+            .id;
+        let result = service.create_session_in_workspace(
+            api,
+            api_tree,
+            None,
+            ProviderKind::Fake,
+            None,
+            Some(web_workspace),
+        );
+        assert_eq!(result.unwrap_err().code, ErrorCode::Invalid);
+        service.select_workspace(web_workspace).unwrap();
+        let result = service
+            .create_session_in_workspace(
+                api,
+                api_tree,
+                None,
+                ProviderKind::Fake,
+                None,
+                Some(combined_id),
+            )
+            .unwrap();
+        assert_eq!(result.selected_workspace_id, Some(combined_id));
+        assert_eq!(result.sessions[0].workspace_id, Some(combined_id));
     }
 
     #[test]

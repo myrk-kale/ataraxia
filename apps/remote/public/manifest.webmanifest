@@ -2,6 +2,7 @@
   "name": "Ataraxia Remote",
   "short_name": "Ataraxia",
   "description": "Follow and steer the agents running on your computer's Ataraxia, from your phone.",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

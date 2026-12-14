@@ -94,6 +94,56 @@ takes effect on the next request. An unknown request is level 2.
 - An iPhone keeps a home-screen app's storage apart from Safari's. Pair from the app on the home
   screen; a browser tab's storage may be erased after a week without use.
 
+## The phone's interface
+
+When the computer is not mirroring its own window, the phone shows its own app, built to feel like
+one installed on the phone (`apps/remote/src`). It is a PWA: it opens offline from a cached shell
+(the sessions themselves still come from the computer, and nothing about them is cached), and its
+bars take the canvas colour: `theme_color` and `background_color` in the manifest, and a
+`theme-color` meta that follows the theme.
+
+**Screens.** Tabs at the foot (Sessions, New chat, Settings; a sidebar on a wide screen). Sessions
+and Settings have a large title that hands over to the bar as it scrolls, and grouped rows. A chat
+is pushed over the tabs and slides in from the right; going back slides it out. The slide only runs
+when the person asked for it (a tap, the Back button of the app), never for the system's own back
+gesture, and never with `prefers-reduced-motion`.
+
+**Menus.** The app's own menu replaces the browser's: right click (or the menu key) opens a menu
+at the pointer, kept inside the window; a finger gets an action sheet from the bottom with
+Cancel. Each kind of item has its own menu: a session (open, pin, copy link, select, hide on this
+phone, stop agent in red), a message (copy), the chat header (share, copy link, stop). Anywhere else
+the general menu opens (sessions, new chat, settings, sync now, lock). Text fields and selected text
+keep the system menu. The menu is a modal `<dialog role="menu">`: the page behind is inert, focus
+stays inside, Escape closes it (and is not heard by anything behind), arrows, Home and End move,
+and focus goes back to where it came from.
+
+**Long press and selection.** A touch held for 450 ms (with a short vibration where the browser
+allows it) on a session starts selecting; sliding more than 10 px cancels it, and the click that
+ends the press does not open the chat. iOS never sends `contextmenu`, so this is our own detector;
+Android's duplicate event is ignored. On text and in fields a long press is left to the system
+(it selects text). While selecting: tap marks, unmarking the last one leaves; a bar on top
+(Cancel, count, All/None) and one below (Pin, Hide, Stop); Escape cancels and Ctrl/⌘+A marks all.
+The Back button leaves the selection, not the screen: one history entry exists while it lasts.
+
+**Undo instead of asking.** Pin, hide and unpin happen at once and show a notice with Undo for six
+seconds. They are kept on the phone only (ids in `localStorage`), never sent to the computer.
+Stopping an agent is immediate too (the person can write to it again). Only what cannot be
+undone asks first: forgetting the computer, in a confirmation sheet.
+
+**Gestures and system.** Pull down at the top of Sessions to sync (not when it is scrolled, a
+dialog is open or a selection is active). "Share conversation" opens the system share sheet with a
+Markdown file on a phone, and downloads it on a computer.
+
+**Colour.** All colours are tokens in `styles.css`, for light and dark. The accent colour is chosen
+in Settings (six, each with a light and a dark variant), applied by setting `--cg-accent` and
+`--cg-accent-bg`. `test/appearance.test.ts` computes WCAG contrast for the text tokens and every
+accent in both themes (AA, 4.5:1).
+
+**Checks.** `test/native.test.tsx` and `test/navigation.test.tsx` cover the gestures, menus,
+selection, Undo and the slide; `test/appearance.test.ts` the contrast. They were checked by breaking each
+defence on purpose and seeing a test fail. Real Chrome (emulated touch, 390 px and 1280 px, light and
+dark, offline) was driven over the DevTools protocol; real iPhones and Android phones were not.
+
 ## Running it
 
 ```sh
