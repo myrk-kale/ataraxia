@@ -1,5 +1,5 @@
 import type { Overview } from "@ataraxia/remote-core";
-import { ArrowDown, ChevronLeft, Copy, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
+import { ArrowDown, ChevronLeft, Clock, Copy, GitBranch, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AsciiMark } from "../../../desktop/src/chat/AsciiMark";
 import { Composer } from "../chat/Composer";
@@ -16,7 +16,7 @@ import { Meters } from "../ui/Meters";
 import { useMenuSource, useMenus, type MenuItem } from "../ui/menu";
 import { useSnackbar } from "../ui/snackbar";
 import { ProviderMark } from "../ui/ProviderMark";
-import { Button, Notice, Screen } from "../ui/primitives";
+import { AtaraxiaMark, Button, Loader, Notice, Screen } from "../ui/primitives";
 
 function contextOf(overview: Overview | null, repositoryId?: string, worktreeId?: string): string | null {
   if (!overview || !repositoryId) return null;
@@ -108,25 +108,32 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
 
   return (
     <Screen className="bg-panel">
-      <header className="safe-top flex-none border-b border-line bg-canvas" data-menu="chat:">
-        <div className="flex min-h-12 items-center gap-1 px-1.5 sm:px-5">
+      <header
+        className="safe-top z-10 flex-none border-b border-line bg-[var(--cg-glass)] backdrop-blur-xl"
+        data-menu="chat:"
+      >
+        <div className="flex min-h-14 items-center gap-1 px-1.5 sm:px-5">
           <button
             type="button"
             aria-label="Back to sessions"
             onClick={back}
-            className="cg-bar-button -mr-1 gap-0 pl-1 pr-2 lg:hidden"
+            className="cg-bar-button -mr-1 gap-0.5 pl-1 pr-2 lg:hidden"
           >
-            <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={2.2} />
-            <span className="text-[16px]">Sessions</span>
+            <ChevronLeft aria-hidden="true" className="size-5" strokeWidth={2.3} />
+            <span className="text-[15px] font-medium">Sessions</span>
           </button>
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1.5">
-            {chat ? <ProviderMark provider={chat.provider} size={18} /> : null}
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1">
+            {chat ? (
+              <span className="grid size-8 shrink-0 place-items-center rounded-xl border border-line bg-tint">
+                <ProviderMark provider={chat.provider} size={16} />
+              </span>
+            ) : null}
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">
+              <h1 className="truncate text-[15px] font-semibold leading-tight tracking-[-0.015em] text-ink">
                 {state.title || "Coding session"}
               </h1>
               {contextLabel || chat ? (
-                <p className="truncate text-[12px] text-muted">
+                <p className="mt-0.5 truncate text-[12px] leading-tight text-muted">
                   {[chat ? PROVIDER_LABELS[chat.provider] : null, contextLabel].filter(Boolean).join(" · ")}
                 </p>
               ) : null}
@@ -139,7 +146,7 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
             aria-label="More actions"
             aria-haspopup="menu"
             onClick={(event) => menus.openFrom(event.currentTarget, chatItems(), state.title || "Conversation")}
-            className="cg-bar-button w-11 justify-center px-0"
+            className="cg-bar-button w-11 justify-center px-0 text-muted-strong"
           >
             <MoreHorizontal aria-hidden="true" className="size-5" />
           </button>
@@ -152,7 +159,7 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
         </div>
         <div
           ref={scroller}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          className="cg-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain"
           onScroll={(event) => {
             const element = event.currentTarget;
             const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -160,7 +167,7 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
             setAtBottom(distance < 80);
           }}
         >
-          <div className="mx-auto flex min-h-full w-full max-w-[780px] flex-col px-4 py-6 sm:px-8">
+          <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col px-4 py-6 sm:px-8">
             {!state.loaded ? (
               <div className="my-auto py-12">
                 {state.error ? (
@@ -172,24 +179,33 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
                     {state.error}
                   </Notice>
                 ) : (
-                  <p role="status" className="text-center text-[13px] text-muted">
-                    {connected ? "Opening session…" : "Waiting for your computer…"}
-                  </p>
+                  <div role="status" className="flex flex-col items-center gap-3 text-center">
+                    <Loader label={connected ? "Opening session" : "Waiting for your computer"} />
+                    <p className="text-[13.5px] text-muted">
+                      {connected ? "Opening session…" : "Waiting for your computer…"}
+                    </p>
+                  </div>
                 )}
               </div>
             ) : emptyChat ? (
-              /* Matches desktop `Hero.tsx` ("What shall we build?"). */
-              <div className="mx-auto my-auto max-w-[600px] px-4 py-12 text-center">
-                <h2 className="text-[28px] font-semibold tracking-[-0.025em] text-ink">
+              <div className="mx-auto my-auto max-w-[460px] px-4 py-12 text-center">
+                <div className="mx-auto mb-5 grid size-14 place-items-center rounded-[18px] border border-line bg-panel shadow-pop">
+                  {chat ? <ProviderMark provider={chat.provider} size={26} /> : <AtaraxiaMark size={28} />}
+                </div>
+                <h2 className="text-[26px] font-semibold leading-tight tracking-[-0.025em] text-ink sm:text-[28px]">
                   What shall we build?
                 </h2>
-                {contextLabel ? <p className="mt-2 text-[13px] text-muted">{contextLabel}</p> : null}
+                {contextLabel ? (
+                  <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-line bg-panel/90 px-3 py-1 font-mono text-[12px] text-muted-strong shadow-lift backdrop-blur-sm">
+                    <GitBranch aria-hidden="true" className="size-3 text-accent" />
+                    <span>{contextLabel}</span>
+                  </p>
+                ) : null}
               </div>
             ) : (
               <>
-                <div className="mb-5 flex items-center gap-2 text-[12px] text-muted">
-                  <span className="font-semibold">Coding session</span>
-                  <span aria-hidden="true">·</span>
+                <div className="mb-6 flex items-center gap-2 text-[12px] text-muted">
+                  <span className="rounded-full bg-tint px-2.5 py-0.5 font-semibold text-muted-strong">Coding session</span>
                   <strong className="truncate font-semibold text-ink">{state.title || "Untitled chat"}</strong>
                 </div>
                 <Transcript
@@ -209,22 +225,22 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
             type="button"
             aria-label="Jump to latest"
             onClick={jumpToLatest}
-            className="absolute bottom-3 right-5 inline-flex min-h-9 items-center gap-1 rounded-md border border-line-strong bg-panel px-3 py-1.5 text-[12.5px] font-medium text-muted-strong shadow-lift transition-colors hover:text-ink"
+            className="cg-rise absolute bottom-4 right-4 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line-strong bg-[var(--cg-glass-panel)] px-4 text-[13px] font-semibold text-ink shadow-pop backdrop-blur-md transition-transform active:scale-95 sm:right-6"
           >
-            <ArrowDown aria-hidden="true" className="size-3.5" />
+            <ArrowDown aria-hidden="true" className="size-4 text-accent" />
             Latest
           </button>
         ) : null}
       </div>
 
       {state.error && state.loaded ? (
-        <div className="mx-auto w-full max-w-[780px] px-4 pb-2 sm:px-8">
+        <div className="mx-auto w-full max-w-[760px] px-4 pb-2 sm:px-8">
           <div
             role="alert"
-            className="flex items-center justify-between gap-3 rounded-md bg-del px-3.5 py-2.5 text-[12.5px] text-del-fg"
+            className="flex items-center justify-between gap-3 rounded-2xl border border-red/25 bg-del px-4 py-3 text-[13px] text-del-fg shadow-lift"
           >
             <span className="min-w-0 break-words">{state.error}</span>
-            <button type="button" className="shrink-0 font-medium underline" onClick={dismiss}>
+            <button type="button" className="min-h-8 shrink-0 rounded-lg px-2 font-semibold underline" onClick={dismiss}>
               Dismiss
             </button>
           </div>
@@ -232,13 +248,14 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
       ) : null}
 
       {state.queue.length > 0 && !state.pending ? (
-        <ul aria-label="Queued messages" className="mx-auto w-full max-w-[840px] space-y-1.5 px-4 pb-1 sm:px-8">
+        <ul aria-label="Queued messages" className="mx-auto w-full max-w-[800px] space-y-1.5 px-4 pb-1 sm:px-8">
           {state.queue.map((message) => (
             <li
               key={message.id}
-              className="truncate rounded-md border border-dashed border-line-strong bg-sidebar px-3.5 py-2 text-[13px] text-muted-strong"
+              className="flex items-center gap-2 rounded-2xl border border-dashed border-line-strong bg-tint/80 px-4 py-2.5 text-[13px] text-muted-strong"
             >
-              Queued · {message.text}
+              <Clock aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
+              <span className="min-w-0 truncate">Queued · {message.text}</span>
             </li>
           ))}
         </ul>

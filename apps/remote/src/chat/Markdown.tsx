@@ -45,15 +45,15 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   }
 
   return (
-    <div className="group/pre relative my-2.5">
+    <div className="group/pre relative my-3">
       <pre>{children}</pre>
       <button
         type="button"
         aria-label={copied ? "Copied" : "Copy code"}
         onClick={() => void copy()}
-        className="absolute right-2 top-2 grid size-7 place-items-center rounded-sm border border-line bg-panel text-muted opacity-80 transition-opacity hover:border-line-strong hover:text-ink group-hover/pre:opacity-100"
+        className="absolute right-2.5 top-2.5 grid size-9 place-items-center rounded-xl border border-line bg-panel text-muted shadow-lift transition-[opacity,color,border-color,transform] hover:border-line-strong hover:text-ink active:scale-95"
       >
-        {copied ? <Check aria-hidden="true" className="size-3.5 text-green" /> : <Copy aria-hidden="true" className="size-3.5" />}
+        {copied ? <Check aria-hidden="true" className="size-4 text-green" /> : <Copy aria-hidden="true" className="size-4" />}
       </button>
     </div>
   );
