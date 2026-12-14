@@ -49,3 +49,7 @@ src-tauri/WixTools/
 *.log
 coverage/
 .nyc_output/
+
+# Cloudflare
+.wrangler/
+.dev.vars

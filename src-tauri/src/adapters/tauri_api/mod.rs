@@ -9,6 +9,7 @@ mod lsp;
 mod memory;
 pub mod menu;
 pub mod pet;
+pub mod remote;
 mod resources;
 mod rules;
 mod speech;

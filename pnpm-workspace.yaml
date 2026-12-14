@@ -1,2 +1,8 @@
 packages:
   - "apps/*"
+  - "packages/*"
+
+# `wrangler dev` (the signaling server, apps/remote) runs on workerd, which has a build step.
+allowBuilds:
+  esbuild: true
+  workerd: true

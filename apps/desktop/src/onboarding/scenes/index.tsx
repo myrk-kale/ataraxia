@@ -3,11 +3,11 @@ import type { ComponentType } from "react";
 import { AntigravityQuotasScene, AntigravityReviewScene } from "./antigravity";
 import { SCENE } from "./kit";
 import { BrowserScene, MemoryScene, YoursScene } from "./more";
-import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsScene, MonitorsScene, SubagentsScene, MultitaskScene, PreviewScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
+import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsScene, MonitorsScene, SubagentsScene, MultitaskScene, PreviewScene, RemoteScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
 import { BtwScene, DecisionsScene, FlowScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -35,6 +35,7 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   "antigravity-review": { component: AntigravityReviewScene, seconds: 6, still: 140 },
   "antigravity-quotas": { component: AntigravityQuotasScene, seconds: 6, still: 140 },
   subagents: { component: SubagentsScene, seconds: 8, still: 190 },
+  remote: { component: RemoteScene, seconds: 7, still: 170 },
 };
 
 /**

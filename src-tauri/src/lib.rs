@@ -32,6 +32,7 @@ pub fn run() {
             tauri_api::menu::install(app.handle())?;
             tauri_api::follow_git(app.handle());
             tauri_api::windows::forget_saved(&app.state::<tauri_api::AppState>());
+            tauri_api::remote::start(app.handle(), &app.state::<tauri_api::AppState>());
             Ok(())
         })
         .on_menu_event(tauri_api::menu::on_menu_event)
@@ -63,6 +64,10 @@ pub fn run() {
             tauri_api::windows::window_label,
             tauri_api::windows::window_host,
             tauri_api::pet::pet_window,
+            tauri_api::remote::remote_enabled,
+            tauri_api::remote::remote_set_enabled,
+            tauri_api::remote::remote_overview,
+            tauri_api::remote::remote_create_session,
             tauri_api::terminal_ensure,
             tauri_api::terminal_write,
             tauri_api::terminal_resize,

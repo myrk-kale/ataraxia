@@ -1,0 +1,254 @@
+@import "tailwindcss";
+@source not "../.wrangler";
+@source not "../dist";
+
+/* The desktop app's palette (apps/desktop/src/styles/index.css), light and dark, by the phone's own setting. */
+:root {
+  --cg-canvas: #fafaf9;
+  --cg-panel: #ffffff;
+  --cg-line: #eae9e6;
+  --cg-line-strong: #dbdad5;
+  --cg-ink: #232522;
+  --cg-muted: #686b66;
+  --cg-muted-strong: #50534e;
+  --cg-control: #898b86;
+  --cg-tint: #f4f4f1;
+  --cg-bubble: #f4f4f2;
+  --cg-accent: #665698;
+  --cg-accent-bg: #f0edf8;
+  --cg-green: #2c6b55;
+  --cg-red: #a4444c;
+  --cg-amber: #b57712;
+  --cg-amber-text: #8a5a12;
+  --cg-primary: #252724;
+  --cg-on-primary: #ffffff;
+  --cg-add-bg: #ebf5ef;
+  --cg-del-bg: #f9eeee;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cg-canvas: #111211;
+    --cg-panel: #161715;
+    --cg-line: #272926;
+    --cg-line-strong: #363833;
+    --cg-ink: #e8e9e6;
+    --cg-muted: #8b8e89;
+    --cg-muted-strong: #a9aca6;
+    --cg-control: #6f726c;
+    --cg-tint: #1f211e;
+    --cg-bubble: #222420;
+    --cg-accent: #a99cd8;
+    --cg-accent-bg: #2a2740;
+    --cg-green: #6eae8e;
+    --cg-red: #d98a90;
+    --cg-amber: #e4ad67;
+    --cg-amber-text: #e4ad67;
+    --cg-primary: #e8e9e6;
+    --cg-on-primary: #151614;
+    --cg-add-bg: #1c2a23;
+    --cg-del-bg: #2c1e20;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--cg-canvas);
+  --color-panel: var(--cg-panel);
+  --color-line: var(--cg-line);
+  --color-line-strong: var(--cg-line-strong);
+  --color-ink: var(--cg-ink);
+  --color-muted: var(--cg-muted);
+  --color-muted-strong: var(--cg-muted-strong);
+  --color-control: var(--cg-control);
+  --color-tint: var(--cg-tint);
+  --color-bubble: var(--cg-bubble);
+  --color-accent: var(--cg-accent);
+  --color-accent-bg: var(--cg-accent-bg);
+  --color-green: var(--cg-green);
+  --color-red: var(--cg-red);
+  --color-amber: var(--cg-amber);
+  --color-amber-text: var(--cg-amber-text);
+  --color-primary: var(--cg-primary);
+  --color-on-primary: var(--cg-on-primary);
+  --color-add: var(--cg-add-bg);
+  --color-del: var(--cg-del-bg);
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 14px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--cg-canvas);
+  color: var(--cg-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+/* A control is one native element with a visible focus ring. */
+:where(button, a, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--cg-accent);
+  outline-offset: 2px;
+}
+
+button {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Fields are at least 16px, or iOS zooms the page when one is focused. */
+input,
+textarea {
+  font-size: 16px;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+.safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@keyframes dots {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 1;
+  }
+}
+
+.typing-dot {
+  animation: dots 1.2s infinite both;
+}
+.typing-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+.typing-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing-dot {
+    animation: none;
+  }
+}
+
+/* The assistant's markdown. */
+.prose-chat {
+  overflow-wrap: anywhere;
+}
+.prose-chat > :first-child {
+  margin-top: 0;
+}
+.prose-chat > :last-child {
+  margin-bottom: 0;
+}
+.prose-chat p,
+.prose-chat ul,
+.prose-chat ol,
+.prose-chat pre,
+.prose-chat blockquote,
+.prose-chat table {
+  margin: 0.55em 0;
+}
+.prose-chat ul,
+.prose-chat ol {
+  padding-left: 1.3em;
+}
+.prose-chat ul {
+  list-style: disc;
+}
+.prose-chat ol {
+  list-style: decimal;
+}
+.prose-chat li {
+  margin: 0.15em 0;
+}
+.prose-chat h1,
+.prose-chat h2,
+.prose-chat h3,
+.prose-chat h4 {
+  margin: 0.9em 0 0.35em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.prose-chat h1 {
+  font-size: 1.2em;
+}
+.prose-chat h2 {
+  font-size: 1.1em;
+}
+.prose-chat h3,
+.prose-chat h4 {
+  font-size: 1em;
+}
+.prose-chat a {
+  color: var(--cg-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-chat code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--cg-tint);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+}
+.prose-chat pre {
+  background: var(--cg-tint);
+  border: 1px solid var(--cg-line);
+  border-radius: var(--radius-md);
+  padding: 0.7em 0.85em;
+  overflow-x: auto;
+  font-size: 0.85em;
+}
+.prose-chat pre code {
+  background: none;
+  padding: 0;
+  font-size: 1em;
+}
+.prose-chat blockquote {
+  border-left: 3px solid var(--cg-line-strong);
+  padding-left: 0.8em;
+  color: var(--cg-muted-strong);
+}
+.prose-chat table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.92em;
+}
+.prose-chat th,
+.prose-chat td {
+  border: 1px solid var(--cg-line);
+  padding: 0.3em 0.6em;
+  text-align: left;
+}
+.prose-chat hr {
+  border: 0;
+  border-top: 1px solid var(--cg-line);
+  margin: 1em 0;
+}

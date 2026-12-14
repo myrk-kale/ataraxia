@@ -6,6 +6,23 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Remote mode: follow and steer your chats from a phone. Settings > Remote shows a QR code and a link; the phone
+  opens `remote.useataraxia.com` (an installable web app), and the person confirms six digits on the computer. The
+  phone can read every chat, answer an agent's question, stop it, send a message, start a chat, and allow or deny
+  what an agent asks to run. There is no account: a Cloudflare Worker only serves the app and introduces the two,
+  and the connection goes straight from phone to computer over WebRTC, falling back to the Worker relaying sealed
+  frames when no direct path opens.
+- The connection is end to end encrypted with a hybrid key agreement (X25519 and ML-KEM-768) and every signature
+  needs a classical and a post-quantum half: a phone holds a passkey in its secure hardware (face or fingerprint)
+  and an ML-DSA-65 key sealed by that passkey (WebAuthn PRF); the computer signs with ECDSA and ML-DSA-65. Each
+  request that changes something is signed by the phone, and allowing a command asks for the person's face or
+  fingerprint again.
+- Each phone has a ceiling set on the computer (read only, read and send messages, everything), shown with whether
+  its key is sealed by the passkey and whether the passkey syncs; removing a phone disconnects it at once.
+- `docs/remote.md` describes the protocol and what it does not protect.
+
 ## [0.42.1] - 2026-12-13
 
 ### Changed
