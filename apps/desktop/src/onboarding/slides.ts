@@ -47,6 +47,18 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "chat" },
   },
   {
+    id: "chat-branches",
+    eyebrow: "Chats",
+    title: "One checkout for each chat",
+    problem: "Two chats on the same checkout switch each other's branch under their feet.",
+    points: [
+      "Pick a branch in the chat's selector: Ataraxia opens its worktree, or creates one with Parhel when none exists",
+      "A branch another chat is using is never switched; that chat keeps its files",
+      "The + button still starts a chat on the selected checkout when you want to share it",
+    ],
+    visual: { scene: "chat-branches" },
+  },
+  {
     id: "antigravity-review",
     eyebrow: "Antigravity",
     title: "Automatic permission review in Antigravity",
