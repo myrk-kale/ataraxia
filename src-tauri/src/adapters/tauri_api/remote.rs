@@ -18,7 +18,7 @@ use super::{AppState, map_error, windows};
 use crate::adapters::remote_keys::{DeviceRegistry, HandshakeSignatures, HostPublicKeys};
 use crate::app::WorkspaceService;
 use crate::domain::agent::ProviderKind;
-use crate::domain::ids::{RepositoryId, SessionId, WorktreeId};
+use crate::domain::ids::{RepositoryId, SessionId, WorkspaceId, WorktreeId};
 use crate::domain::{Error, ErrorCode, InsightEvent, Result, SessionKind, SessionStatus};
 
 /// The label of the window that keeps the connection.
@@ -387,6 +387,7 @@ pub fn remote_create_session(
     worktree_id: WorktreeId,
     provider: ProviderKind,
     title: Option<String>,
+    workspace_id: Option<WorkspaceId>,
 ) -> std::result::Result<SessionId, String> {
     require_remote_window(&window)?;
     // Verify the worktree belongs to the requested repository.
@@ -404,7 +405,14 @@ pub fn remote_create_session(
         store: state.store.as_ref(),
     };
     let snapshot = service
-        .create_session_with(repository_id, worktree_id, title, provider, None)
+        .create_session_in_workspace(
+            repository_id,
+            worktree_id,
+            title,
+            provider,
+            None,
+            workspace_id,
+        )
         .map_err(map_error)?;
     let id = snapshot
         .selected_session_id

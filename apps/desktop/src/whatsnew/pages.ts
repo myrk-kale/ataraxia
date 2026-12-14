@@ -9,6 +9,19 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "remote-phone",
+    eyebrow: "New in 0.46",
+    title: "A phone app that feels like one",
+    problem: "Remote on the phone showed every workspace at once and gave you no way to tidy the list or see your limits.",
+    points: [
+      "Pick the workspace on the phone: sessions and new chats stay inside it",
+      "Hold a session to select several; pin them, hide them on the phone with Undo, or stop the agents",
+      "Provider limits and context fill sit in the chat header, as on the desktop",
+      "Pull down to refresh, share a conversation as a file, and choose an accent colour",
+    ],
+    visual: { scene: "remote-phone" },
+  },
+  {
     id: "remote-desktop",
     eyebrow: "New in 0.45",
     title: "Your desktop, from your phone",

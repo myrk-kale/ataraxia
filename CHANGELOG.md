@@ -6,6 +6,29 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Remote on the phone now follows your workspaces: pick one and only its sessions are listed, and a new chat
+  is created in that workspace, even when repositories are shared between workspaces.
+- The chat header on the phone shows the provider's usage limits (5-hour and weekly windows, with reset
+  times) and how full the conversation is, the same two rings as on the desktop. They use a new read-only
+  request, so the computer must be updated for the limits to appear.
+- The phone app is built to feel like an installed app: tabs and large titles, grouped lists, its own context
+  menu on right click (and an action sheet on touch), long press to select several sessions to pin, hide on
+  this phone, or stop, pull down to refresh, an accent colour in Settings, and a share sheet for exporting a
+  conversation as Markdown. Pinning and hiding give a notice with Undo and stay on the phone; only forgetting
+  the computer asks for confirmation.
+
+### Changed
+
+- The phone app's colours are checked for AA contrast in both themes, and the system bars take the colour of
+  the screens. Screens slide in only when you open them, never with reduced motion.
+
+### Fixed
+
+- A malformed reply for the usage limits no longer blanks the phone's screen, and a screen that fails to draw
+  now shows a message with a way to start again instead of a white page.
+
 ## [0.45.0] - 2026-12-14
 
 ### Added

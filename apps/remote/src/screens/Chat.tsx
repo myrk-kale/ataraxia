@@ -1,14 +1,20 @@
 import type { Overview } from "@ataraxia/remote-core";
-import { ArrowDown, ArrowLeft } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown, ChevronLeft, Copy, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AsciiMark } from "../../../desktop/src/chat/AsciiMark";
 import { Composer } from "../chat/Composer";
 import { PermissionCard } from "../chat/PermissionCard";
+import { toMarkdown } from "../chat/export";
 import { Transcript } from "../chat/Transcript";
 import { useConnection } from "../lib/connection";
 import { PROVIDER_LABELS, isBusy } from "../lib/format";
 import { back } from "../lib/route";
+import { copyText, exportFile, fileName, sessionLink } from "../lib/share";
 import { useChat } from "../lib/useChat";
 import { ConnectionPill } from "../ui/ConnectionBar";
+import { Meters } from "../ui/Meters";
+import { useMenuSource, useMenus, type MenuItem } from "../ui/menu";
+import { useSnackbar } from "../ui/snackbar";
 import { ProviderMark } from "../ui/ProviderMark";
 import { Button, Notice, Screen } from "../ui/primitives";
 
@@ -51,23 +57,72 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
   const chat = state.chat;
   const contextLabel = contextOf(overview, chat?.repositoryId, chat?.worktreeId);
   const emptyChat = state.loaded && state.items.length === 0;
+  const snackbar = useSnackbar();
+  const menus = useMenus();
+
+  const share = useCallback(async () => {
+    const result = await exportFile(fileName(state.title || "conversation", "md"), toMarkdown(state.title, state.items));
+    if (result === "downloaded") snackbar.show("Saved as a Markdown file");
+  }, [state.title, state.items, snackbar]);
+
+  const chatItems = useCallback(
+    (extra: MenuItem[] = []): MenuItem[] => {
+      const list: MenuItem[] = [
+        ...extra,
+        { id: "share", label: "Share conversation", icon: <Share2 className="size-4" />, run: () => void share() },
+        {
+          id: "link",
+          label: "Copy link",
+          icon: <Link2 className="size-4" />,
+          run: () => void copyText(sessionLink(id)).then((done) => snackbar.show(done ? "Link copied" : "Could not copy the link")),
+        },
+        { id: "latest", label: "Jump to latest", icon: <ArrowDown className="size-4" />, run: () => jumpToLatest() },
+      ];
+      if (busy) {
+        list.push({ kind: "separator", id: "danger" });
+        list.push({
+          id: "stop",
+          label: "Stop agent",
+          icon: <Square className="size-4" />,
+          danger: true,
+          run: () => void cancel().then(() => snackbar.show("Stopped the agent"), () => snackbar.show("Could not stop the agent")),
+        });
+      }
+      return list;
+    },
+    [share, busy, cancel, id, snackbar],
+  );
+
+  useMenuSource("message", {
+    items: (messageId) => {
+      const found = state.items.find((item) => item.kind === "message" && item.id === messageId);
+      const text = found && found.kind === "message" ? found.text : "";
+      return chatItems(
+        text
+          ? [{ id: "copy", label: "Copy message", icon: <Copy className="size-4" />, run: () => void copyText(text).then((done) => snackbar.show(done ? "Copied" : "Could not copy")) }]
+          : [],
+      );
+    },
+  });
+  useMenuSource("chat", { items: () => chatItems() });
 
   return (
     <Screen className="bg-panel">
-      <header className="safe-top flex-none border-b border-line bg-panel">
-        <div className="flex min-h-14 items-center gap-2 px-3 sm:px-6">
+      <header className="safe-top flex-none border-b border-line bg-canvas" data-menu="chat:">
+        <div className="flex min-h-12 items-center gap-1 px-1.5 sm:px-5">
           <button
             type="button"
             aria-label="Back to sessions"
             onClick={back}
-            className="grid size-10 shrink-0 place-items-center rounded-md text-muted-strong transition-colors hover:bg-tint hover:text-ink active:bg-line lg:hidden"
+            className="cg-bar-button -mr-1 gap-0 pl-1 pr-2 lg:hidden"
           >
-            <ArrowLeft aria-hidden="true" className="size-4" />
+            <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={2.2} />
+            <span className="text-[16px]">Sessions</span>
           </button>
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 pl-1.5">
             {chat ? <ProviderMark provider={chat.provider} size={18} /> : null}
             <div className="min-w-0 flex-1">
-              <h1 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
+              <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">
                 {state.title || "Coding session"}
               </h1>
               {contextLabel || chat ? (
@@ -78,10 +133,23 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
             </div>
           </div>
           {status.kind !== "connected" ? <ConnectionPill /> : null}
+          {state.loaded ? <Meters provider={chat?.provider ?? null} contextUsage={state.contextUsage} /> : null}
+          <button
+            type="button"
+            aria-label="More actions"
+            aria-haspopup="menu"
+            onClick={(event) => menus.openFrom(event.currentTarget, chatItems(), state.title || "Conversation")}
+            className="cg-bar-button w-11 justify-center px-0"
+          >
+            <MoreHorizontal aria-hidden="true" className="size-5" />
+          </button>
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 flex-1 flex-col" data-selectable>
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+          <AsciiMark mark={emptyChat} />
+        </div>
         <div
           ref={scroller}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"

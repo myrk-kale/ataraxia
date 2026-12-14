@@ -136,7 +136,7 @@ export function UsageView({
         type="button"
         onClick={show}
       >
-        <UsageRing percent={views[0].percent} />
+        <UsageRing percent={views[0]?.percent ?? null} />
       </button>
       <div
         ref={menuRef}

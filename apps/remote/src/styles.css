@@ -1,6 +1,10 @@
 @import "tailwindcss";
 @source not "../.wrangler";
 @source not "../dist";
+@source "../../desktop/src/ui/QuietSelect.tsx";
+@source "../../desktop/src/chat/ContextMeter.tsx";
+@source "../../desktop/src/chat/UsageMeter.tsx";
+@source "../../desktop/src/chat/UsageRing.tsx";
 
 /*
  * Exact Ataraxia desktop design tokens (apps/desktop/src/styles/index.css):
@@ -110,6 +114,26 @@
 }
 
 @theme inline {
+  --color-cg-panel: var(--cg-panel);
+  --color-cg-line: var(--cg-line);
+  --color-cg-ink: var(--cg-ink);
+  --color-cg-muted: var(--cg-muted);
+  --color-cg-muted-strong: var(--cg-muted-strong);
+  --color-cg-control: var(--cg-control);
+  --color-cg-tint: var(--cg-tint);
+  --color-cg-line-strong: var(--cg-line-strong);
+  --color-cg-amber: var(--cg-amber);
+  --color-cg-amber-text: var(--cg-amber-text);
+  --color-cg-red: var(--cg-red);
+  --color-cg-del-fg: var(--cg-del-fg);
+  --text-ui: calc(13px * var(--cg-ui-scale, 1));
+  --color-cg-accent: var(--cg-accent);
+  --color-cg-accent-bg: var(--cg-accent-bg);
+  --radius-cg-sm: 6px;
+  --radius-cg-md: 9px;
+  --radius-cg-lg: 14px;
+  --shadow-cg-pop: var(--cg-shadow-pop);
+  --text-small: calc(12px * var(--cg-ui-scale, 1));
   --color-canvas: var(--cg-canvas);
   --color-panel: var(--cg-panel);
   --color-sidebar: var(--cg-sidebar);
@@ -399,4 +423,539 @@ select:disabled {
   border: 0;
   border-top: 1px solid var(--cg-line);
   margin: 1.1em 0;
+}
+
+/* ───────────── The phone's own interface ───────────── */
+
+:root {
+  --spring: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+/* The app is not a page: chrome and empty ground cannot be selected, and a long press there does not open the system callout. Text people read and write stays selectable. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+[data-selectable],
+[data-selectable] *,
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+.cg-scroll {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Navigation bar: the large title scrolls away and gives its name to the compact one. */
+.cg-navbar {
+  position: relative;
+  z-index: 5;
+  flex: none;
+  background: var(--cg-canvas);
+  border-bottom: 1px solid transparent;
+  transition: border-color 200ms var(--spring);
+}
+.cg-navbar[data-collapsed="true"] {
+  border-bottom-color: var(--cg-line);
+}
+.cg-navbar-title {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--cg-ink);
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 180ms var(--spring),
+    transform 260ms var(--spring);
+}
+.cg-navbar[data-collapsed="true"] .cg-navbar-title {
+  opacity: 1;
+  transform: none;
+}
+
+.cg-bar-button {
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 16px;
+  color: var(--cg-accent);
+  transition:
+    opacity 120ms ease,
+    transform 200ms var(--spring);
+}
+.cg-bar-button:active {
+  opacity: 0.55;
+  transform: scale(0.96);
+}
+
+.cg-pull {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  height: 36px;
+  place-items: center;
+  color: var(--cg-muted);
+  pointer-events: none;
+}
+.cg-pull-content {
+  position: relative;
+  z-index: 2;
+  background: var(--cg-canvas);
+  min-height: 100%;
+  transition: transform 360ms var(--spring);
+}
+.cg-pull-content.is-pulling {
+  transition: none;
+}
+
+/* Inset grouped lists. */
+.cg-group {
+  margin: 0 16px;
+  overflow: hidden;
+  border: 1px solid var(--cg-line);
+  border-radius: 14px;
+  background: var(--cg-panel);
+  list-style: none;
+  padding: 0;
+}
+.cg-group > * + * {
+  border-top: 1px solid var(--cg-line);
+}
+.cg-section-title {
+  margin: 0 0 6px;
+  padding: 0 32px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--cg-muted);
+}
+.cg-row {
+  transition: background-color 120ms ease;
+}
+.cg-row:active {
+  background-color: var(--cg-tint);
+}
+@media (hover: hover) {
+  .cg-row:hover {
+    background-color: var(--cg-tint);
+  }
+}
+.cg-rise {
+  animation: cg-rise 420ms var(--spring) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+@keyframes cg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cg-hidden-toggle {
+  display: flex;
+  min-height: 44px;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--cg-muted-strong);
+}
+
+/* Tabs at the foot of the screen. */
+.cg-tabbar {
+  display: flex;
+  flex: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--cg-canvas);
+  border-top: 1px solid var(--cg-line);
+}
+.cg-tab {
+  display: flex;
+  min-height: 49px;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cg-muted);
+  transition: transform 200ms var(--spring);
+}
+.cg-tab:active {
+  transform: scale(0.94);
+}
+.cg-tab.is-current {
+  color: var(--cg-accent);
+}
+.cg-badge {
+  position: absolute;
+  top: -5px;
+  right: -10px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--cg-amber-text);
+  color: var(--cg-canvas);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+
+/* Bulk actions, in the place the tabs were. */
+.cg-actionbar {
+  display: flex;
+  flex: none;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--cg-canvas);
+  border-top: 1px solid var(--cg-line);
+  animation: cg-bar-in 320ms var(--spring) both;
+}
+@keyframes cg-bar-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+.cg-action {
+  display: flex;
+  min-height: 56px;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cg-accent);
+}
+.cg-action:disabled {
+  opacity: 0.35;
+}
+.cg-action-danger {
+  color: var(--cg-red);
+}
+.cg-action:active:not(:disabled) {
+  opacity: 0.55;
+}
+
+/* Segmented control and accent swatches. */
+.cg-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--cg-tint);
+}
+.cg-segment {
+  min-height: 44px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--cg-muted-strong);
+  transition:
+    background-color 180ms var(--spring),
+    box-shadow 180ms var(--spring);
+}
+.cg-segment[aria-checked="true"] {
+  background: var(--cg-panel);
+  color: var(--cg-ink);
+  box-shadow: var(--cg-shadow-lift);
+}
+.cg-swatch {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--swatch);
+  transition:
+    transform 200ms var(--spring),
+    box-shadow 200ms var(--spring);
+}
+.cg-swatch.is-on {
+  box-shadow:
+    0 0 0 2px var(--cg-panel),
+    0 0 0 4px var(--cg-ink);
+}
+.cg-swatch:active {
+  transform: scale(0.92);
+}
+:root.dark .cg-swatch {
+  background: var(--swatch-dark);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not(.dark) .cg-swatch {
+    background: var(--swatch-dark);
+  }
+}
+
+/* The app's own menu: at the pointer with a mouse, a sheet from the bottom with a finger. */
+.cg-menu {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cg-ink);
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+}
+.cg-menu::backdrop {
+  background: rgba(0, 0, 0, 0);
+}
+.cg-menu-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
+}
+.cg-menu-pop .cg-menu-body {
+  padding: 6px;
+  border: 1px solid var(--cg-line-strong);
+  border-radius: 12px;
+  background: var(--cg-panel);
+  box-shadow: var(--cg-shadow-pop);
+  animation: cg-pop-in 160ms var(--spring) both;
+  transform-origin: top left;
+}
+@keyframes cg-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+.cg-menu-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  margin: 0;
+  width: 100%;
+}
+.cg-menu-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.32);
+  animation: cg-fade 240ms ease both;
+}
+.cg-menu-sheet .cg-menu-body {
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  border-radius: 18px 18px 0 0;
+  background: var(--cg-panel);
+  box-shadow: var(--cg-shadow-pop);
+  animation: cg-sheet-in 380ms var(--spring) both;
+}
+@keyframes cg-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes cg-fade {
+  from {
+    opacity: 0;
+  }
+}
+.cg-menu-title {
+  padding: 6px 12px 8px;
+  font-size: 13px;
+  color: var(--cg-muted);
+}
+.cg-menu-item {
+  display: flex;
+  min-height: 36px;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--cg-ink);
+}
+@media (pointer: coarse) {
+  .cg-menu-item {
+    min-height: 48px;
+    font-size: 17px;
+  }
+}
+.cg-menu-item:focus-visible,
+.cg-menu-item:hover:not(:disabled) {
+  background: var(--cg-tint);
+  outline: none;
+}
+.cg-menu-item:active:not(:disabled) {
+  background: var(--cg-line);
+}
+.cg-menu-item:disabled {
+  opacity: 0.4;
+}
+.cg-menu-icon {
+  display: grid;
+  width: 20px;
+  place-items: center;
+  color: var(--cg-muted-strong);
+}
+.cg-menu-danger,
+.cg-menu-danger .cg-menu-icon {
+  color: var(--cg-red);
+}
+.cg-menu-separator {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--cg-line);
+}
+.cg-menu-cancel {
+  justify-content: center;
+  margin-top: 8px;
+  font-weight: 600;
+  background: var(--cg-tint);
+}
+
+/* A confirmation sheet, for what cannot be undone. */
+.cg-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cg-ink);
+}
+.cg-sheet::backdrop {
+  background: rgba(0, 0, 0, 0.4);
+  animation: cg-fade 240ms ease both;
+}
+.cg-sheet-body {
+  padding: 20px 16px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 18px 18px 0 0;
+  background: var(--cg-panel);
+  box-shadow: var(--cg-shadow-pop);
+  animation: cg-sheet-in 380ms var(--spring) both;
+}
+@media (min-width: 640px) {
+  .cg-sheet {
+    inset: 0;
+    margin: auto;
+    height: fit-content;
+    width: min(440px, calc(100% - 32px));
+  }
+  .cg-sheet-body {
+    border-radius: 18px;
+    padding-bottom: 16px;
+  }
+}
+
+/* A notice with Undo, above the bars. */
+.cg-snackbar-region {
+  position: fixed;
+  inset: auto 0 calc(var(--bar-h, 0px) + env(safe-area-inset-bottom) + 12px) 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.cg-snackbar {
+  display: flex;
+  min-height: 48px;
+  width: 100%;
+  max-width: 420px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 16px;
+  border-radius: 14px;
+  background: var(--cg-primary);
+  color: var(--cg-on-primary);
+  font-size: 15px;
+  box-shadow: var(--cg-shadow-pop);
+  pointer-events: auto;
+  animation: cg-rise 360ms var(--spring) both;
+}
+.cg-snackbar-undo {
+  min-height: 44px;
+  min-width: 56px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-weight: 700;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cg-snackbar-undo:active {
+  opacity: 0.6;
+}
+
+/* A screen pushed over another slides in from the right; going back slides it out. Only when a person asked for it. */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-nav="forward"]::view-transition-old(root) {
+    z-index: 1;
+    animation: cg-push-out 420ms var(--spring) both;
+  }
+  html[data-nav="forward"]::view-transition-new(root) {
+    z-index: 2;
+    animation: cg-push-in 420ms var(--spring) both;
+  }
+  html[data-nav="back"]::view-transition-old(root) {
+    z-index: 2;
+    animation: cg-pop-out 420ms var(--spring) both;
+  }
+  html[data-nav="back"]::view-transition-new(root) {
+    z-index: 1;
+    animation: cg-pop-back 420ms var(--spring) both;
+  }
+}
+@keyframes cg-push-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes cg-push-out {
+  to {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
+@keyframes cg-pop-out {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes cg-pop-back {
+  from {
+    transform: translateX(-28%);
+    opacity: 0.6;
+  }
+}
+
+/* The rings of the header are small to look at and still 44 px to touch. */
+.cg-meters button {
+  position: relative;
+}
+.cg-meters button::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }

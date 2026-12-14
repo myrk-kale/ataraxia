@@ -222,11 +222,11 @@ export const SLIDES: readonly Slide[] = [
     problem: "An agent that stops to ask for permission waits until you are back at the computer.",
     points: [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
-      "Follow every chat, answer questions, stop an agent or start one. Unlock once per connection",
+      "Pick a workspace, follow its chats, answer questions, stop agents, pin or hide sessions with Undo",
       "Grant full desktop access to a paired device to use windows, folders and the browser from your phone",
       "No account: host keys stay in your OS keychain, encrypted end to end with post-quantum cryptography",
     ],
-    visual: { scene: "remote-desktop" },
+    visual: { scene: "remote-phone" },
   },
   {
     id: "yours",
