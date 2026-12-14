@@ -239,7 +239,7 @@ export function RemoteSettings() {
         <>
           <SettingRow
             below={state.pairing ? <Pairing state={state.pairing} /> : null}
-            hint={`The phone opens ${SERVER.replace("https://", "")}, which can be added to its home screen like an app. A pairing link works once and lasts two minutes, and you confirm the phone here with six digits.`}
+            hint={`The phone opens ${SERVER.replace("https://", "")}, which can be added to its home screen like an app. A pairing link works once and lasts five minutes, and you confirm the phone here with six digits.`}
             title="Pair a phone"
           >
             {state.pairing ? null : (

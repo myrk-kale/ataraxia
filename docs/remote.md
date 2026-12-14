@@ -24,7 +24,7 @@ what they say, and it does not decide who is allowed: the computer checks everyt
    public keys; the phone checks they hash to `h`.
 3. Both sides derive six digits from the key agreement. The person confirms they match on the
    computer, and chooses what the phone may do (read, read and send messages, everything).
-4. The link works once and for two minutes. Three wrong messages burn it.
+4. The link works once and for five minutes (time to add the app to an iPhone's home screen). Three wrong messages burn it.
 
 ## What a phone holds
 

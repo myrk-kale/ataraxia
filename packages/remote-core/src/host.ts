@@ -122,8 +122,8 @@ export type HostOptions = {
 
 const MAX_SESSIONS = 4;
 const IDLE_MS = 70_000;
-/** A pairing link works once and for this long. */
-export const LINK_TTL_MS = 120_000;
+/** A pairing link works once and for this long: long enough to add the app to an iPhone's home screen. */
+export const LINK_TTL_MS = 300_000;
 const MAX_PAIRING_FAILURES = 3;
 /** A phone that gets the handshake wrong this often in a row is ignored for a while. */
 const MAX_HANDSHAKE_FAILURES = 5;
