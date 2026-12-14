@@ -101,6 +101,16 @@ async function pairPhone(pc: ReturnType<typeof makeHost>, phone: ReturnType<type
 }
 
 describe("remote mode, end to end", () => {
+  it("starts again from scratch when what an earlier build saved is not usable", async () => {
+    const legacy = { identity: { privateKey: {}, spki: new Uint8Array(1) }, room: "h-old", token: "old", devices: [{ fp: "x" }] } as unknown as HostRecord;
+    const pc = makeHost(legacy);
+    await pc.host.start();
+    await until(() => pc.state().signaling === "open", "the computer to reach the server");
+    expect(pc.state().devices).toEqual([]);
+    expect(pc.saved()).not.toBe(legacy);
+    pc.host.stop();
+  });
+
   it("pairs a phone, serves it over the relay, proves its requests, and lets the computer revoke it", async () => {
     const pc = makeHost();
     await pc.host.start();
