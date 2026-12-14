@@ -9,6 +9,18 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "remote-desktop",
+    eyebrow: "New in 0.45",
+    title: "Your desktop, from your phone",
+    problem: "Remote access was limited to chats when you needed the rest of your workspace.",
+    points: [
+      "Grant full desktop access to a paired device in Settings > Remote",
+      "Open independent windows, choose folders and interact with the browser from your phone",
+      "Unlock once per connection; devices without full access keep their chat view",
+    ],
+    visual: { scene: "remote-desktop" },
+  },
+  {
     id: "chat-branches",
     eyebrow: "New in 0.44",
     title: "One checkout for each chat",
@@ -27,7 +39,7 @@ export const PAGES: readonly Slide[] = [
     problem: "An agent that stops to ask for permission waits until you are back at the computer.",
     points: [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
-      "Follow every chat, answer a question, stop an agent or start a chat. Unlock once per connection",
+      "Follow every chat, answer a question, stop an agent or start a chat; allowing a command asks for face or fingerprint",
       "No account. Host keys live in your OS keychain, with end-to-end post-quantum encryption straight to the computer",
     ],
     visual: { scene: "remote" },
