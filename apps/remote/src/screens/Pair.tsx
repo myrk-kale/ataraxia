@@ -217,7 +217,7 @@ export function Pair() {
         </Button>
       </form>
       <p className="mt-6 text-[13px] text-muted">
-        The link works once and for two minutes. Everything between this phone and your computer is encrypted end to end, with keys that
+        The link works once and for five minutes. Everything between this phone and your computer is encrypted end to end, with keys that
         resist quantum computers; the server that introduces them cannot read it.
       </p>
     </Screen>
