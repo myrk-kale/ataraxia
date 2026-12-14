@@ -6,6 +6,21 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.44.0] - 2026-12-14
+
+### Added
+
+- Each chat can work in its own checkout. Picking a branch in the chat's selector opens its existing worktree
+  or creates one with Parhel, and a checkout that another chat is using is never switched. The `+` button still
+  starts a chat on the selected checkout when you want to share it.
+
+### Fixed
+
+- Antigravity 1.5.30 MCP calls reported as `execute` are now recognized and routed through Ataraxia's permission
+  review, without prompting for built-in tools or turning off native command review and sandboxing.
+- When a tool call is refused, agents are guided to continue with safe alternatives and to report the blocked
+  action in their final reply.
+
 ## [0.43.1] - 2026-12-14
 
 ### Fixed
