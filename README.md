@@ -35,6 +35,8 @@ memory of what they learn about you and your code.
 - **Scheduled work.** Automations that start a fresh chat on a schedule, and persistent bots that keep one
   objective and one conversation between checks.
 - **A browser the agent can drive** while you watch, with the console and network of the page.
+- **Your chats from your phone.** Scan a QR code in Settings and a phone follows and steers every chat, with no
+  account, end to end encrypted with keys built to resist quantum computers.
 - **Local by default.** The ranking runs on your computer, and the conversations live in a local database.
 
 ## Quickstart
@@ -228,6 +230,17 @@ can follow: it reads a page as text, clicks, types, takes screenshots, and lists
 so it can automate through them instead of clicking. The tabs an agent opens keep their own cookies and logins,
 apart from yours, a tab of yours is shared only when you press Share, and a switch shuts agents out altogether.
 
+## Follow your chats from your phone
+
+Settings > Remote shows a QR code and a link. The phone opens `remote.useataraxia.com`, an app you can add to the
+home screen, and you confirm six digits on the computer. The phone then follows every chat, answers an agent's
+question, stops it, sends a message and starts a chat; allowing what an agent asks to run asks for the person's face
+or fingerprint on the phone, and each phone has a ceiling you set (read only, read and send messages, everything).
+There is no account: a Cloudflare Worker serves the app and introduces the two sides, and what they say is end to
+end encrypted with a hybrid key agreement (X25519 and ML-KEM-768) and signatures that need both a passkey in the
+phone's hardware and an ML-DSA-65 key sealed by it. Ataraxia has to stay open on the computer.
+[Remote mode](docs/remote.md) says how it works and what it does not protect.
+
 ## Make it yours
 
 There are eleven themes, each with a light and a dark variant, and you can import any VS Code colour theme
@@ -370,6 +383,7 @@ Connector tests use scripted stand-ins for the provider CLIs (`src-tauri/tests/f
 
 - [Reference](docs/reference.md): what each part does in detail, how it is built, every shortcut.
 - [Scheduled work](docs/scheduled-work.md): automations and persistent bots, what they run and what they leave out.
+- [Remote mode](docs/remote.md): pairing, the keys, what a phone may ask and what is not protected.
 - [Releasing](docs/RELEASING.md): how a release is cut, and how to rehearse one.
 - [Design direction](DESIGN.md) and the [changelog](CHANGELOG.md).
 

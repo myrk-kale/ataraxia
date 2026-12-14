@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "remote",
+  "description": "Capability for the window that keeps remote mode's connection: it only listens for the app's events and answers a phone through the app's own commands",
+  "windows": ["remote"],
+  "permissions": ["core:default"]
+}

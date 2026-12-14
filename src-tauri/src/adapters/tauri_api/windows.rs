@@ -268,6 +268,7 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         WindowEvent::Destroyed => {
             if is_app_window(label) {
                 super::pet::close_when_alone(app, label);
+                super::remote::close_when_alone(app, label);
                 // Which window is first may have changed.
                 let _ = app.emit(HOST_EVENT, ());
             }
