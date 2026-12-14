@@ -160,7 +160,12 @@ export async function startRemoteHost(): Promise<void> {
       }
       if (kind === "queue" && typeof payload.sessionId === "string" && payload.queue && typeof payload.queue === "object") {
         const sessionId = payload.sessionId;
-        const raw = payload.queue as { items?: { id: string; text: string; images?: string[] }[]; paused?: boolean; reason?: string | null };
+        const raw = payload.queue as {
+          items?: { id: string; text: string; images?: string[] }[];
+          paused?: boolean;
+          reason?: string | null;
+          revision?: number;
+        };
         const queue = {
           items: Array.isArray(raw.items)
             ? raw.items.map(({ id, text, images }) => ({
@@ -171,6 +176,7 @@ export async function startRemoteHost(): Promise<void> {
             : [],
           paused: raw.paused === true,
           reason: typeof raw.reason === "string" ? raw.reason : null,
+          ...(typeof raw.revision === "number" ? { revision: raw.revision } : {}),
         };
         service.broadcast(
           "queue",

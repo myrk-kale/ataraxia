@@ -119,6 +119,7 @@ type RawQueue = {
   items: { id: string; text: string; images?: string[] }[];
   paused?: boolean;
   reason?: string | null;
+  revision?: number;
 };
 
 function mapQueue(raw: RawQueue | null | undefined): RemoteQueueState {
@@ -133,6 +134,7 @@ function mapQueue(raw: RawQueue | null | undefined): RemoteQueueState {
     items,
     paused: raw?.paused === true,
     reason: typeof raw?.reason === "string" ? raw.reason : null,
+    ...(typeof raw?.revision === "number" ? { revision: raw.revision } : {}),
   };
 }
 
