@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-14
+
 ### Added
 
 - Remote on the phone now follows your workspaces: pick one and only its sessions are listed, and a new chat
