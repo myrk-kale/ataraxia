@@ -58,6 +58,8 @@ export function applyAppearance(theme: ThemeChoice = readTheme(), accent: Accent
     root.classList.add(theme);
   }
   const mode = effective(theme);
+  root.style.backgroundColor = CHROME[mode];
+  root.style.colorScheme = mode;
   if (accent === "violet") {
     root.style.removeProperty("--cg-accent");
     root.style.removeProperty("--cg-accent-bg");
@@ -72,6 +74,13 @@ export function applyAppearance(theme: ThemeChoice = readTheme(), accent: Accent
   bar.name = "theme-color";
   bar.content = CHROME[mode];
   document.head.append(bar);
+  let scheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (!scheme) {
+    scheme = document.createElement("meta");
+    scheme.name = "color-scheme";
+    document.head.append(scheme);
+  }
+  scheme.content = mode;
 }
 
 export function applyTheme(choice: ThemeChoice): void {

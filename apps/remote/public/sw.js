@@ -1,6 +1,6 @@
 // Keeps the shell of the app so it opens at once and without a network. Everything live (the
 // signaling socket, the ICE servers) never touches it: those are not GET requests for files.
-const CACHE = "ataraxia-remote-v2";
+const CACHE = "ataraxia-remote-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -25,16 +25,19 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/signal/") || url.pathname === "/turn" || url.pathname === "/health") {
     return;
   }
-  if (request.mode === "navigate") {
-    // The page: the network first, so an update is seen; the cached one when there is none.
+  if (request.mode === "navigate" || url.pathname === "/manifest.webmanifest") {
+    // The page and manifest: network first, so UI and WebAPK updates are seen; cached copy offline.
+    const cacheKey = request.mode === "navigate" ? "/" : "/manifest.webmanifest";
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put("/", copy));
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE).then((cache) => cache.put(cacheKey, copy));
+          }
           return response;
         })
-        .catch(() => caches.match("/")),
+        .catch(() => caches.match(cacheKey)),
     );
     return;
   }
