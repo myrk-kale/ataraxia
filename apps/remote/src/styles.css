@@ -202,7 +202,11 @@
   --shadow-lift: var(--cg-shadow-lift);
 }
 
-html,
+html {
+  height: 100%;
+  background: var(--cg-canvas);
+}
+
 body,
 #root {
   height: 100%;
