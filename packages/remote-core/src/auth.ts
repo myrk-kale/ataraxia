@@ -8,9 +8,8 @@
  *   level 0  read      what a chat says. The session is enough.
  *   level 1  write     send a message, stop an agent. An ML-DSA-65 signature from the key only this
  *                      phone holds, over this request, this session and a number that only grows.
- *   level 2  decide    allow what an agent asks to run, start a chat. The same, plus a WebAuthn
- *                      assertion made at that moment, for exactly this request: the phone asks the
- *                      person's face or fingerprint again.
+ *   level 2  decide    allow what an agent asks to run, start a chat. Same signature, higher device ceiling.
+ *                      Older hosts additionally require a per-request passkey assertion.
  *
  * Each device also has a ceiling the computer's person set. A request above it is refused before
  * anything else is looked at.
@@ -28,6 +27,8 @@ export type Level = 0 | 1 | 2;
 
 const LEVELS: Record<string, Level> = {
   ping: 0,
+  "session.auth": 0,
+  "desktop.available": 0,
   overview: 0,
   "chat.open": 0,
   "chat.close": 0,
@@ -41,6 +42,14 @@ const LEVELS: Record<string, Level> = {
 
 /** The level of a request. Denying a permission is a write; allowing one is a decision. Anything unknown is the highest. */
 export function levelOf(method: string, paramsText: string): Level {
+  if (method === "desktop.invoke") {
+    try {
+      const { command } = JSON.parse(paramsText);
+      return ["agent_resolve_permission", "workspace_create_session", "workspace_fork_session"].includes(command) ? 2 : 1;
+    } catch {
+      return 2;
+    }
+  }
   if (method === "chat.permission") {
     try {
       const params = JSON.parse(paramsText) as { allow?: unknown } | null;
@@ -84,6 +93,7 @@ export type RequestSigner = {
 
 export class RequestAuthor {
   private n = 0;
+  sessionVerified = false;
 
   constructor(private readonly signer: RequestSigner) {}
 
@@ -96,7 +106,7 @@ export class RequestAuthor {
     const n = ++this.n;
     const message = requestMessage(this.signer.sessionId, n, method, await requestDigest(paramsText));
     const auth: Auth = { n, sp: b64u(await this.signer.signPq(message)) };
-    if (level === 2) {
+    if (level === 2 && !this.sessionVerified) {
       const assertion = await this.signer.assert(await sha256(message));
       auth.ad = b64u(assertion.authData);
       auth.cd = b64u(assertion.clientData);
@@ -119,6 +129,7 @@ export class RequestChecker {
     private readonly device: () => DeviceKeys | null,
     private readonly origins: readonly string[],
     private readonly onSignCount?: (counter: number) => void,
+    private readonly sessionVerified = false,
   ) {}
 
   /** Resolves when the request may run; rejects with a message that can be shown to the phone. */
@@ -158,7 +169,7 @@ export class RequestChecker {
     if (signature.length !== SIZES.dsaSignature || !dsaVerify(device.pq, message, signature, CTX_REQUEST)) {
       throw new Error("The request's signature is not valid.");
     }
-    if (level === 2) {
+    if (level === 2 && (!this.sessionVerified || auth.ad !== undefined)) {
       if (typeof auth.ad !== "string" || typeof auth.cd !== "string" || typeof auth.se !== "string") {
         throw new Error("This needs the person's face or fingerprint on the phone.");
       }

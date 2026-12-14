@@ -351,6 +351,7 @@ export type DeviceRecord = {
   lastSeenAt: number | null;
   /** The most the phone may do: 0 read, 1 write messages, 2 everything. */
   maxLevel: 0 | 1 | 2;
+  desktop?: boolean;
   /** Last seen WebAuthn authenticator signCount (for clone/rollback detection). */
   signCount?: number;
 };

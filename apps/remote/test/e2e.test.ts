@@ -134,7 +134,7 @@ describe("remote mode, end to end", () => {
     expect(phone.status()).toEqual({ kind: "connected", transport: "relay" });
     await until(() => pc.state().connections.length === 1, "the computer to see the session");
 
-    // Reading needs nothing; writing is signed; deciding asks the person again.
+    // Reading needs nothing; writing is signed; decisions reuse the verified session.
     const before = phone.authenticator.counter;
     expect(await phone.client.request("chat.open", { hello: "world" })).toEqual({ hello: "world" });
     await expect(phone.client.request("chat.close")).rejects.toThrow("nope");
@@ -144,7 +144,7 @@ describe("remote mode, end to end", () => {
     expect(await phone.client.request("chat.prompt", { text: "hi" })).toEqual({ ran: "chat.prompt" });
     expect(phone.authenticator.counter).toBe(before);
     expect(await phone.client.request("chat.permission", { allow: true })).toEqual({ ran: "chat.permission" });
-    expect(phone.authenticator.counter).toBe(before + 1);
+    expect(phone.authenticator.counter).toBe(before);
     expect(pc.calls).toContain("Pixel 9:chat.permission");
 
     pc.host.broadcast("overview", { changed: true });

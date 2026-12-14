@@ -4,6 +4,8 @@
 @import "@fontsource-variable/geist-mono/index.css";
 @import "@xyflow/react/dist/style.css";
 
+@source "../";
+
 /*
  * Design tokens follow the interactive prototype: a warm, near-white canvas, hairline
  * borders, one muted violet accent and a near-black primary action. The dark set is

@@ -32,6 +32,7 @@ import {
 } from "../lib/browser";
 import { Button } from "../ui/Button";
 import { Tip } from "../ui/Overlay";
+import { RemotePage } from "./RemotePage";
 import { BrowserHistoryPanel } from "./BrowserHistoryPanel";
 import { DebugPanel } from "./DebugPanel";
 import { displayAddress, START_PAGES, tabLabel } from "./model";
@@ -153,30 +154,33 @@ function StartPage({ onGo }: { onGo: (input: string) => void }) {
 }
 
 /** The picture of a page that is shown while something is over it, and kept fresh while it is not. */
-function useSnapshot(tab: number | null, live: boolean, loading: boolean): string | null {
-  const [pictures, setPictures] = useState<Record<number, string>>({});
+function useSnapshot(active: BrowserTab | null, live: boolean, revision: number, remote: boolean): string | null {
+  const tab = active?.id ?? null;
+  const loading = active?.loading ?? false;
+  const url = active?.url;
+  const [picture, setPicture] = useState<{ tab: number; url?: string; revision: number; src: string } | null>(null);
   useEffect(() => {
     if (tab === null || !live || loading) {
       return;
     }
     let stop = false;
-    const take = () => {
-      browserScreenshot(tab).then(
-        (png) => {
-          if (!stop) setPictures((all) => ({ ...all, [tab]: `data:image/png;base64,${png}` }));
-        },
-        () => undefined,
-      );
+    const take = async () => {
+      try {
+        const png = await browserScreenshot(tab);
+        if (!stop) setPicture({ tab, url, revision, src: `data:image/png;base64,${png}` });
+      } catch {
+        // A tab can be between documents while the native view is loading.
+      } finally {
+        if (!stop) timer = window.setTimeout(take, remote ? 1500 : 5000);
+      }
     };
-    const first = window.setTimeout(take, 400);
-    const timer = window.setInterval(take, 5000);
+    let timer = window.setTimeout(take, remote ? 120 : 400);
     return () => {
       stop = true;
-      window.clearTimeout(first);
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
     };
-  }, [tab, live, loading]);
-  return tab === null ? null : (pictures[tab] ?? null);
+  }, [tab, url, live, loading, revision, remote]);
+  return picture?.tab === tab && picture.url === url && picture.revision === revision ? picture.src : null;
 }
 
 /**
@@ -186,11 +190,13 @@ function useSnapshot(tab: number | null, live: boolean, loading: boolean): strin
  * cookies of their own, and a tab of yours is its only when you hand it over.
  */
 export function BrowserSpace({
+  remote = false,
   visible,
   overlayOpen,
   workspaceId = null,
   onError,
 }: {
+  remote?: boolean;
   /** This space is the one on screen. */
   visible: boolean;
   workspaceId?: string | null;
@@ -220,8 +226,9 @@ export function BrowserSpace({
   const showStart = !active || active.url === "about:blank";
   const over = useSomethingOver(visible);
   const hidden = showStart || over || overlayOpen || menuOpen || (historyOpen && !!workspaceId);
-  useViewport(viewport, visible, hidden);
-  const picture = useSnapshot(active?.id ?? null, visible && !hidden, active?.loading ?? false);
+  useViewport(viewport, visible && !remote, hidden);
+  const [revision, setRevision] = useState(0);
+  const picture = useSnapshot(active, visible && !hidden, revision, remote);
 
   // The app keeps one tab in front for the whole window: in this workspace it is this workspace's own.
   useEffect(() => {
@@ -461,6 +468,8 @@ export function BrowserSpace({
       <div ref={viewport} className="relative min-h-0 flex-1 bg-cg-panel" data-browser-viewport>
         {showStart ? (
           <StartPage onGo={go} />
+        ) : remote && active ? (
+          <RemotePage key={active.id + active.url} tab={active} picture={picture} refresh={() => setRevision(value => value + 1)} onError={onError} />
         ) : picture ? (
           <img alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover object-top" src={picture} />
         ) : null}

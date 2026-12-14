@@ -128,6 +128,7 @@ export function SettingsScreen() {
             <h2 id="forget" className="text-[13px] font-semibold text-muted-strong">
               Pairing
             </h2>
+            <Button variant="quiet" onClick={() => client.lock()}>Lock connection</Button>
             {confirming ? (
               <div className="mt-3 space-y-3 rounded-lg border border-line bg-tint p-4">
                 <p className="text-[14px] text-ink">
