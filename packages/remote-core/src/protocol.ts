@@ -108,6 +108,7 @@ export type Methods = {
       allow: boolean;
       remember?: boolean;
       answers?: Record<string, string>;
+      instruction?: string;
     };
     result: null;
   };

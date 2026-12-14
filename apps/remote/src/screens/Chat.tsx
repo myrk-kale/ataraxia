@@ -1,4 +1,5 @@
-import { ArrowLeft } from "lucide-react";
+import type { Overview } from "@ataraxia/remote-core";
+import { ArrowDown, ArrowLeft } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Composer } from "../chat/Composer";
 import { PermissionCard } from "../chat/PermissionCard";
@@ -8,16 +9,24 @@ import { PROVIDER_LABELS, isBusy } from "../lib/format";
 import { back } from "../lib/route";
 import { useChat } from "../lib/useChat";
 import { ConnectionPill } from "../ui/ConnectionBar";
-import { Button, Notice, Screen, StatusDot } from "../ui/primitives";
+import { ProviderMark } from "../ui/ProviderMark";
+import { Button, Notice, Screen } from "../ui/primitives";
 
-export function Chat({ id }: { id: string }) {
+function contextOf(overview: Overview | null, repositoryId?: string, worktreeId?: string): string | null {
+  if (!overview || !repositoryId) return null;
+  const repo = overview.repositories.find((item) => item.id === repositoryId);
+  const worktree = overview.worktrees.find((item) => item.id === worktreeId);
+  if (repo && worktree?.branch) return `${repo.name} · ${worktree.branch}`;
+  return worktree?.branch ?? repo?.name ?? null;
+}
+
+export function Chat({ id, overview = null }: { id: string; overview?: Overview | null }) {
   const { status } = useConnection();
   const { state, send, cancel, answer, configure, reload, dismiss, connected } = useChat(id);
   const scroller = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
-  const [settings, setSettings] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
 
-  // Stay at the bottom while the answer streams in, unless the person scrolled up to read.
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element && stuck.current) {
@@ -27,136 +36,165 @@ export function Chat({ id }: { id: string }) {
 
   useEffect(() => {
     stuck.current = true;
+    setAtBottom(true);
   }, [id]);
+
+  function jumpToLatest() {
+    const element = scroller.current;
+    if (!element) return;
+    stuck.current = true;
+    setAtBottom(true);
+    element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+  }
 
   const busy = isBusy(state.status);
   const chat = state.chat;
+  const contextLabel = contextOf(overview, chat?.repositoryId, chat?.worktreeId);
+  const emptyChat = state.loaded && state.items.length === 0;
 
   return (
-    <Screen>
-      <header className="safe-top border-b border-line">
-        <div className="flex min-h-14 items-center gap-1 px-2">
-          <button type="button" aria-label="Back" onClick={back} className="grid size-11 shrink-0 place-items-center rounded-md active:bg-tint">
-            <ArrowLeft aria-hidden className="size-5" />
-          </button>
+    <Screen className="bg-panel">
+      <header className="safe-top flex-none border-b border-line bg-panel">
+        <div className="flex min-h-14 items-center gap-2 px-3 sm:px-6">
           <button
             type="button"
-            className="min-w-0 flex-1 rounded-md px-1 text-left"
-            onClick={() => state.options && setSettings((open) => !open)}
-            aria-expanded={settings}
-            aria-label="Chat settings"
+            aria-label="Back to sessions"
+            onClick={back}
+            className="grid size-10 shrink-0 place-items-center rounded-md text-muted-strong transition-colors hover:bg-tint hover:text-ink active:bg-line lg:hidden"
           >
-            <h1 className="truncate text-[16px] font-semibold">{state.title || "Chat"}</h1>
-            <p className="flex items-center gap-1.5 text-[12.5px] text-muted">
-              <StatusDot status={state.status} label />
-              {chat ? <span className="truncate">· {PROVIDER_LABELS[chat.provider]}{chat.model ? ` · ${chat.model}` : ""}</span> : null}
-            </p>
+            <ArrowLeft aria-hidden="true" className="size-4" />
           </button>
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            {chat ? <ProviderMark provider={chat.provider} size={18} /> : null}
+            <div className="min-w-0 flex-1">
+              <h1 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
+                {state.title || "Coding session"}
+              </h1>
+              {contextLabel || chat ? (
+                <p className="truncate text-[12px] text-muted">
+                  {[chat ? PROVIDER_LABELS[chat.provider] : null, contextLabel].filter(Boolean).join(" · ")}
+                </p>
+              ) : null}
+            </div>
+          </div>
           {status.kind !== "connected" ? <ConnectionPill /> : null}
         </div>
-        {settings && state.options ? (
-          <ModelPicker
-            options={state.options}
-            model={chat?.model ?? null}
-            onPick={async (model) => {
-              setSettings(false);
-              await configure(model, null).catch(() => undefined);
-            }}
-          />
-        ) : null}
       </header>
 
-      <div
-        ref={scroller}
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          stuck.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-        }}
-      >
-        {!state.loaded ? (
-          <div className="p-4">
-            {state.error ? (
-              <Notice tone="error" title="Could not open this chat" action={<Button onClick={() => void reload()}>Try again</Button>}>
-                {state.error}
-              </Notice>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scroller}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+            stuck.current = distance < 80;
+            setAtBottom(distance < 80);
+          }}
+        >
+          <div className="mx-auto flex min-h-full w-full max-w-[780px] flex-col px-4 py-6 sm:px-8">
+            {!state.loaded ? (
+              <div className="my-auto py-12">
+                {state.error ? (
+                  <Notice
+                    tone="error"
+                    title="Could not open this session"
+                    action={<Button size="sm" onClick={() => void reload()}>Try again</Button>}
+                  >
+                    {state.error}
+                  </Notice>
+                ) : (
+                  <p role="status" className="text-center text-[13px] text-muted">
+                    {connected ? "Opening session…" : "Waiting for your computer…"}
+                  </p>
+                )}
+              </div>
+            ) : emptyChat ? (
+              /* Matches desktop `Hero.tsx` ("What shall we build?"). */
+              <div className="mx-auto my-auto max-w-[600px] px-4 py-12 text-center">
+                <h2 className="text-[28px] font-semibold tracking-[-0.025em] text-ink">
+                  What shall we build?
+                </h2>
+                {contextLabel ? <p className="mt-2 text-[13px] text-muted">{contextLabel}</p> : null}
+              </div>
             ) : (
-              <p role="status" className="text-muted">
-                {connected ? "Opening the chat…" : "Waiting for your computer…"}
-              </p>
+              <>
+                <div className="mb-5 flex items-center gap-2 text-[12px] text-muted">
+                  <span className="font-semibold">Coding session</span>
+                  <span aria-hidden="true">·</span>
+                  <strong className="truncate font-semibold text-ink">{state.title || "Untitled chat"}</strong>
+                </div>
+                <Transcript
+                  sessionId={id}
+                  items={state.items}
+                  hiddenEarlier={state.hiddenEarlier}
+                  working={state.status === "working" || state.status === "starting"}
+                  waitingPermission={state.status === "waiting-permission"}
+                />
+              </>
             )}
           </div>
-        ) : (
-          <>
-            <Transcript
-              sessionId={id}
-              items={state.items}
-              hiddenEarlier={state.hiddenEarlier}
-              working={state.status === "working" || state.status === "starting"}
-            />
-            {state.items.length === 0 ? <p className="px-4 pb-4 text-center text-muted">Say what you want done.</p> : null}
-            {state.queue.length > 0 ? (
-              <ul aria-label="Waiting to be sent" className="space-y-1 px-4 pb-4">
-                {state.queue.map((message) => (
-                  <li key={message.id} className="truncate rounded-md border border-dashed border-line-strong px-3 py-2 text-[14px] text-muted-strong">
-                    Queued: {message.text}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </>
-        )}
+        </div>
+
+        {!atBottom ? (
+          <button
+            type="button"
+            aria-label="Jump to latest"
+            onClick={jumpToLatest}
+            className="absolute bottom-3 right-5 inline-flex min-h-9 items-center gap-1 rounded-md border border-line-strong bg-panel px-3 py-1.5 text-[12.5px] font-medium text-muted-strong shadow-lift transition-colors hover:text-ink"
+          >
+            <ArrowDown aria-hidden="true" className="size-3.5" />
+            Latest
+          </button>
+        ) : null}
       </div>
 
       {state.error && state.loaded ? (
-        <div className="px-3 pb-2">
-          <Notice tone="error" title="Something went wrong" action={<Button variant="ghost" onClick={dismiss}>Dismiss</Button>}>
-            {state.error}
-          </Notice>
+        <div className="mx-auto w-full max-w-[780px] px-4 pb-2 sm:px-8">
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-md bg-del px-3.5 py-2.5 text-[12.5px] text-del-fg"
+          >
+            <span className="min-w-0 break-words">{state.error}</span>
+            <button type="button" className="shrink-0 font-medium underline" onClick={dismiss}>
+              Dismiss
+            </button>
+          </div>
         </div>
       ) : null}
 
-      {state.pending ? (
-        <PermissionCard key={state.pending.requestId} request={state.pending} onAnswer={(allow, options) => answer(state.pending!.requestId, allow, options)} />
+      {state.queue.length > 0 && !state.pending ? (
+        <ul aria-label="Queued messages" className="mx-auto w-full max-w-[840px] space-y-1.5 px-4 pb-1 sm:px-8">
+          {state.queue.map((message) => (
+            <li
+              key={message.id}
+              className="truncate rounded-md border border-dashed border-line-strong bg-sidebar px-3.5 py-2 text-[13px] text-muted-strong"
+            >
+              Queued · {message.text}
+            </li>
+          ))}
+        </ul>
       ) : null}
 
-      <Composer
-        busy={busy}
-        disabled={!connected || !state.loaded}
-        onSend={send}
-        onStop={() => void cancel().catch(() => undefined)}
-      />
+      {state.pending ? (
+        <PermissionCard
+          key={state.pending.requestId}
+          request={state.pending}
+          onAnswer={(allow, options) => answer(state.pending!.requestId, allow, options)}
+        />
+      ) : (
+        <Composer
+          provider={chat?.provider ?? null}
+          status={state.status}
+          model={chat?.model ?? null}
+          models={state.options?.models ?? []}
+          busy={busy}
+          disabled={!connected || !state.loaded}
+          onSend={send}
+          onStop={() => void cancel().catch(() => undefined)}
+          onPickModel={(model) => void configure(model, null).catch(() => undefined)}
+        />
+      )}
     </Screen>
-  );
-}
-
-function ModelPicker({
-  options,
-  model,
-  onPick,
-}: {
-  options: NonNullable<ReturnType<typeof useChat>["state"]["options"]>;
-  model: string | null;
-  onPick: (model: string | null) => void;
-}) {
-  return (
-    <div className="border-t border-line px-4 py-3">
-      <label className="block text-[14px] font-medium">
-        Model
-        <select
-          value={model ?? ""}
-          onChange={(event) => onPick(event.target.value || null)}
-          className="mt-1 block min-h-11 w-full rounded-md border border-line-strong bg-panel px-3 font-normal"
-        >
-          <option value="">Default</option>
-          {options.models.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <p className="mt-1.5 text-[12.5px] text-muted">Changing the model starts a new conversation in harnesses that cannot keep it.</p>
-    </div>
   );
 }

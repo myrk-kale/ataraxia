@@ -115,5 +115,9 @@ export function u64(value: number): Uint8Array<ArrayBuffer> {
 }
 
 export function readU64(bytes: Uint8Array, offset = 0): number {
-  return Number(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(offset));
+  const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(offset);
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error("sequence number overflow");
+  }
+  return Number(value);
 }

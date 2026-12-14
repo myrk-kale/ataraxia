@@ -5,8 +5,10 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { ConnectionProvider } from "./lib/connection";
 import { capturePairingLink } from "./lib/pairingLink";
+import { applyTheme, readTheme } from "./lib/theme";
 import "./styles.css";
 
+applyTheme(readTheme());
 // A pairing link carries a secret in the address: take it out before anything else sees it.
 capturePairingLink();
 

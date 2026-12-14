@@ -209,9 +209,9 @@ export const SLIDES: readonly Slide[] = [
     title: "Your chats, from your phone",
     problem: "An agent that stops to ask for permission waits until you are back at the computer.",
     points: [
-      "Settings > Remote shows a QR code and a link: scan it, add the page to the home screen, confirm six digits here",
-      "Follow every chat, answer questions, stop an agent or start one; allowing a command asks for your face or fingerprint",
-      "No account: the phone talks to the computer, encrypted end to end with keys built to resist quantum computers",
+      "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
+      "Follow every chat, answer questions, stop an agent or start one; allowing a command asks for face or fingerprint",
+      "No account: host keys stay in your OS keychain, encrypted end to end with post-quantum cryptography",
     ],
     visual: { scene: "remote" },
   },

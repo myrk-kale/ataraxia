@@ -85,8 +85,16 @@ function field(value: unknown, length: number | [number, number], what: string):
 /** What a phone pins about a computer: both public keys. */
 export type HostPublic = { ec: Bytes; pq: Bytes };
 
-/** What the computer signs with. The classical key cannot be read out of it; the ML-DSA one lives in memory while the app runs. */
+/** What the computer signs with in-process (tests, Node). */
 export type HostSecrets = HostPublic & { identity: Identity; pqSecret: Uint8Array };
+
+/**
+ * Host signing delegated to a native vault (Rust/Keychain on the desktop): private keys never
+ * enter the JavaScript runtime. `t1` is the 32-byte SHA-256 handshake transcript hash.
+ */
+export type HostSigner = HostPublic & {
+  sign: (t1: Bytes) => Promise<{ se: Bytes; sp: Bytes }>;
+};
 
 export async function hostFingerprint(host: HostPublic): Promise<Bytes> {
   return sha256(frame("ataraxia/host-fp/v1", host.ec, host.pq));
@@ -173,7 +181,8 @@ export type Pair1 = {
   mac: string;
 };
 export type Pair2 = { k: "pair2"; x: string; ct: string; n: string; ec: string; pq: string; name: string; mac: string };
-export type Pair3 = { k: "pair3"; ok: boolean; ct?: string };
+/** `why`, on a refusal, tells the phone what went wrong: `used` the link already served another attempt, `invalid` its message could not be read. */
+export type Pair3 = { k: "pair3"; ok: boolean; ct?: string; why?: "used" | "invalid" };
 
 function pair1Bytes(m: {
   x: Bytes;
@@ -301,6 +310,8 @@ export class PairingInitiator {
     }
     const xShared = x25519Agree(this.x.secretKey, parts.x);
     const kemShared = kemDecapsulate(parts.ct, this.kem.secretKey);
+    this.x.secretKey.fill(0);
+    this.kem.secretKey.fill(0);
     const { sas, confirm } = await pairSecrets(xShared, kemShared, this.p1, p2);
     return {
       sas,
@@ -340,6 +351,8 @@ export type DeviceRecord = {
   lastSeenAt: number | null;
   /** The most the phone may do: 0 read, 1 write messages, 2 everything. */
   maxLevel: 0 | 1 | 2;
+  /** Last seen WebAuthn authenticator signCount (for clone/rollback detection). */
+  signCount?: number;
 };
 
 export type PairingRequest = {
@@ -357,6 +370,11 @@ export class PairingResponder {
   /** Messages that failed the MAC; a link that gets too many is burned by the caller. */
   failures = 0;
   private used = false;
+
+  /** A valid message already came in: this link serves no other. */
+  get spent(): boolean {
+    return this.used;
+  }
 
   constructor(
     private readonly keys: PairingKeys,
@@ -410,6 +428,7 @@ export class PairingResponder {
         authData: p1Parts.ad,
         clientData: p1Parts.cd,
         credentialId: p1Parts.cid,
+        spki: p1Parts.es,
         origins: this.origins,
       });
     } catch (error) {
@@ -417,6 +436,7 @@ export class PairingResponder {
     }
     const x = x25519Generate();
     const xShared = x25519Agree(x.secretKey, p1Parts.x);
+    x.secretKey.fill(0);
     const { cipherText, sharedSecret: kemShared } = kemEncapsulate(p1Parts.ek);
     const body = {
       x: x.publicKey,
@@ -610,6 +630,8 @@ export class SessionInitiator {
       throw new Error("The computer's signature did not match the one it paired with.");
     }
     const ikm = concat(x25519Agree(this.x.secretKey, parts.x), kemDecapsulate(parts.ct, this.kem.secretKey));
+    this.x.secretKey.fill(0);
+    this.kem.secretKey.fill(0);
     const t2 = await transcript2(t1, se, sp);
     return {
       pqMessage: deviceMessage(t2),
@@ -628,7 +650,7 @@ export class SessionInitiator {
 }
 
 /** A device the computer knows by id. */
-export type KnownDevice = Pick<DeviceRecord, "id" | "es" | "pq">;
+export type KnownDevice = Pick<DeviceRecord, "id" | "es" | "pq" | "signCount">;
 
 /** A session the computer has answered and waits for the phone to sign. */
 export class PendingSession {
@@ -636,6 +658,10 @@ export class PendingSession {
     readonly device: KnownDevice,
     /** The phone's passkey signed this hello: the person was verified just now. */
     readonly asserted: boolean,
+    /** WebAuthn authenticator signCount from the hello assertion (0 if none or unsupported). */
+    readonly signCount: number,
+    /** Base64url digest of this hello's challenge, for replay tracking. */
+    readonly challengeId: string,
     private readonly ikm: Bytes,
     private readonly t2: Bytes,
   ) {}
@@ -663,10 +689,11 @@ export class PendingSession {
  */
 export async function answerHello(
   message: Hello,
-  host: HostSecrets,
+  host: HostSecrets | HostSigner,
   known: (id: string) => KnownDevice | null,
   origins: readonly string[],
   requireAssertion = true,
+  isReplayed?: (challengeId: string) => boolean,
 ): Promise<{ ack: HelloAck; pending: PendingSession } | Refusal> {
   if (message.v !== PROTOCOL || typeof message.dev !== "string" || message.dev.length > 64) {
     return { k: "no", reason: "malformed" };
@@ -694,14 +721,22 @@ export async function answerHello(
   } catch {
     return { k: "no", reason: "malformed" };
   }
+  const challenge = await helloChallenge(hello);
+  const challengeId = b64u(challenge);
+  if (isReplayed?.(challengeId)) {
+    return { k: "no", reason: "bad-signature" };
+  }
+  let signCount = 0;
   if (proof) {
     try {
-      await verifyAssertion({
+      const verified = await verifyAssertion({
         spki: device.es,
-        challenge: await helloChallenge(hello),
+        challenge,
         assertion: { authData: proof.ad, clientData: proof.cd, signature: proof.se },
         origins,
+        minCounter: device.signCount,
       });
+      signCount = verified.counter;
     } catch {
       return { k: "no", reason: "bad-signature" };
     }
@@ -716,15 +751,23 @@ export async function answerHello(
     sealed = kemEncapsulate(hello.ek);
   } catch {
     return { k: "no", reason: "malformed" };
+  } finally {
+    x.secretKey.fill(0);
   }
   const body = { x: x.publicKey, ct: sealed.cipherText, n: random(16) };
   const t1 = await transcript1(await hostFingerprint(host), hello, proofBytes(proof), body);
-  const signed = hostMessage(t1);
-  const se = await sign(host.identity, signed);
-  const sp = dsaSign(host.pqSecret, signed, CTX_HOST);
+  let se: Bytes;
+  let sp: Bytes;
+  if ("sign" in host) {
+    ({ se, sp } = await host.sign(t1));
+  } else {
+    const signed = hostMessage(t1);
+    se = await sign(host.identity, signed);
+    sp = dsaSign(host.pqSecret, signed, CTX_HOST);
+  }
   const t2 = await transcript2(t1, se, sp);
   return {
     ack: { k: "s2", x: b64u(body.x), ct: b64u(body.ct), n: b64u(body.n), se: b64u(se), sp: b64u(sp) },
-    pending: new PendingSession(device, proof !== null, concat(xShared, sealed.sharedSecret), t2),
+    pending: new PendingSession(device, proof !== null, signCount, challengeId, concat(xShared, sealed.sharedSecret), t2),
   };
 }

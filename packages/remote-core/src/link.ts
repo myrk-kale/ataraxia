@@ -40,6 +40,8 @@ export type LinkOptions = {
   /** One whole application message arrived. */
   onMessage: (message: Bytes) => void;
   onTransport: (kind: TransportKind) => void;
+  /** Fired once when the first valid authenticated encrypted frame from the peer opens. */
+  onAuthenticatedFrame?: () => void;
   /** The session is over. */
   onClose: (reason: string) => void;
   /** The STUN and TURN servers to try, or a function that fetches them when the session needs them. */
@@ -60,6 +62,7 @@ export class Link {
   private dc: RTCDataChannel | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private authenticated = false;
   private remoteSet = false;
   private queuedIce: (RTCIceCandidateInit | null)[] = [];
 
@@ -151,12 +154,20 @@ export class Link {
     this.o.onTransport(kind);
   }
 
+  private markAuthenticated() {
+    if (!this.authenticated) {
+      this.authenticated = true;
+      this.o.onAuthenticatedFrame?.();
+    }
+  }
+
   /** A frame that came through the signaling server. */
   async receive(frame: Uint8Array): Promise<void> {
     try {
       if (frame[0] === CHANNEL.signal) {
         const plain = await this.signal.decode(frame);
         if (plain) {
+          this.markAuthenticated();
           await this.onSignal(JSON.parse(text(plain)) as Signal);
         }
       } else if (frame[0] === CHANNEL.app && this.kind === "relay") {
@@ -172,6 +183,7 @@ export class Link {
       .decode(frame)
       .then((message) => {
         if (message) {
+          this.markAuthenticated();
           this.o.onMessage(message);
         }
       })
