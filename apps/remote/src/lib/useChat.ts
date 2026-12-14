@@ -1,4 +1,4 @@
-import type { RemoteAgentEvent } from "@ataraxia/remote-core";
+import type { RemoteAgentEvent, RemoteQueueState } from "@ataraxia/remote-core";
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { initialState, reducer } from "../chat/model";
 import { isBusy } from "./format";
@@ -36,6 +36,13 @@ export function useChat(sessionId: string) {
   useEffect(
     () =>
       listen((name, data) => {
+        if (name === "queue") {
+          const payload = data as { sessionId?: string; queue?: RemoteQueueState } | null;
+          if (payload?.sessionId === sessionId && payload.queue) {
+            dispatch({ type: "queue", queue: payload.queue });
+          }
+          return;
+        }
         if (name !== "agent") {
           return;
         }
@@ -65,7 +72,7 @@ export function useChat(sessionId: string) {
       }
       if (isBusy(stateRef.current.status)) {
         // The agent is busy: the message waits its turn, as on the computer.
-        const queue = await call("chat.queue", { sessionId, text: trimmed });
+        const queue = await call("chat.queue", { sessionId, text: trimmed, ...(images.length > 0 ? { images } : {}) });
         dispatch({ type: "queue", queue });
         return;
       }
@@ -103,5 +110,74 @@ export function useChat(sessionId: string) {
     [call, sessionId, open],
   );
 
-  return { state, send, cancel, answer, configure, reload: open, dismiss: () => dispatch({ type: "dismiss" }), connected };
+  const reportQueueError = useCallback((reason: unknown) => {
+    const raw = reason instanceof Error ? reason.message : "Could not update the queue.";
+    const message = /Unknown request/i.test(raw)
+      ? "Update Ataraxia on your computer to manage queued messages remotely."
+      : raw;
+    dispatch({ type: "failed", message });
+  }, []);
+
+  const removeQueued = useCallback(
+    async (id: string) => {
+      try {
+        const queue = await call("chat.queueRemove", { sessionId, id });
+        dispatch({ type: "queue", queue });
+      } catch (reason) {
+        reportQueueError(reason);
+      }
+    },
+    [call, reportQueueError, sessionId],
+  );
+
+  const moveQueued = useCallback(
+    async (id: string, to: number) => {
+      try {
+        const queue = await call("chat.queueMove", { sessionId, id, to });
+        dispatch({ type: "queue", queue });
+      } catch (reason) {
+        reportQueueError(reason);
+      }
+    },
+    [call, reportQueueError, sessionId],
+  );
+
+  const setQueuePaused = useCallback(
+    async (paused: boolean) => {
+      try {
+        const queue = await call("chat.queuePause", { sessionId, paused });
+        dispatch({ type: "queue", queue });
+      } catch (reason) {
+        reportQueueError(reason);
+      }
+    },
+    [call, reportQueueError, sessionId],
+  );
+
+  const sendQueuedNow = useCallback(
+    async (id: string) => {
+      try {
+        const queue = await call("chat.queueSendNow", { sessionId, id });
+        dispatch({ type: "queue", queue });
+      } catch (reason) {
+        reportQueueError(reason);
+      }
+    },
+    [call, reportQueueError, sessionId],
+  );
+
+  return {
+    state,
+    send,
+    cancel,
+    answer,
+    configure,
+    removeQueued,
+    moveQueued,
+    setQueuePaused,
+    sendQueuedNow,
+    reload: open,
+    dismiss: () => dispatch({ type: "dismiss" }),
+    connected,
+  };
 }

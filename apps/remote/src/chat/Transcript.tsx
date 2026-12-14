@@ -271,7 +271,7 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
     );
   }
   return (
-    <div className="max-w-[640px] min-w-0">
+    <div className="w-full max-w-[640px] min-w-0">
       <Markdown text={item.text} />
     </div>
   );
@@ -304,7 +304,7 @@ export function Transcript({
       {items.map((item) => (
         <li
           key={item.kind === "tool" ? `tool-${item.callId}` : `msg-${item.id}`}
-          className="flex flex-col"
+          className="flex min-w-0 flex-col"
           data-menu={item.kind === "message" && (item.role === "user" || item.role === "assistant") ? `message:${item.id}` : undefined}
         >
           {item.kind === "tool" ? <ToolCard item={item} /> : <Message item={item} sessionId={sessionId} />}

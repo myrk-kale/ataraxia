@@ -1,16 +1,18 @@
 import type { Overview } from "@ataraxia/remote-core";
-import { ArrowDown, ChevronLeft, Clock, Copy, GitBranch, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown, ChevronLeft, Copy, GitBranch, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AsciiMark } from "../../../desktop/src/chat/AsciiMark";
 import { Composer } from "../chat/Composer";
 import { PermissionCard } from "../chat/PermissionCard";
+import { QueuedMessages } from "../chat/QueuedMessages";
 import { toMarkdown } from "../chat/export";
 import { Transcript } from "../chat/Transcript";
 import { useConnection } from "../lib/connection";
 import { PROVIDER_LABELS, isBusy } from "../lib/format";
-import { back } from "../lib/route";
+import { back, go } from "../lib/route";
 import { copyText, exportFile, fileName, sessionLink } from "../lib/share";
 import { useChat } from "../lib/useChat";
+import { BranchSheet, type WorktreeChoice } from "../ui/BranchSheet";
 import { ConnectionPill } from "../ui/ConnectionBar";
 import { Meters } from "../ui/Meters";
 import { useMenuSource, useMenus, type MenuItem } from "../ui/menu";
@@ -26,12 +28,34 @@ function contextOf(overview: Overview | null, repositoryId?: string, worktreeId?
   return worktree?.branch ?? repo?.name ?? null;
 }
 
-export function Chat({ id, overview = null }: { id: string; overview?: Overview | null }) {
-  const { status } = useConnection();
-  const { state, send, cancel, answer, configure, reload, dismiss, connected } = useChat(id);
+export function Chat({
+  id,
+  overview = null,
+  onReloadOverview,
+}: {
+  id: string;
+  overview?: Overview | null;
+  onReloadOverview?: () => Promise<void>;
+}) {
+  const { status, call } = useConnection();
+  const {
+    state,
+    send,
+    cancel,
+    answer,
+    configure,
+    removeQueued,
+    moveQueued,
+    setQueuePaused,
+    sendQueuedNow,
+    reload,
+    dismiss,
+    connected,
+  } = useChat(id);
   const scroller = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
+  const [branchesOpen, setBranchesOpen] = useState(false);
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -60,6 +84,73 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
   const snackbar = useSnackbar();
   const menus = useMenus();
 
+  const modelEfforts = useMemo(() => {
+    const options = state.options;
+    if (!options) return [];
+    const wanted = chat?.model ?? options.defaultModel ?? null;
+    const chosen = wanted ? options.models.find((item) => item.id === wanted) : undefined;
+    if (chosen?.efforts && chosen.efforts.length > 0) {
+      return chosen.efforts;
+    }
+    return options.efforts ?? [];
+  }, [state.options, chat?.model]);
+
+  const handlePickModel = useCallback(
+    (nextModel: string | null) => {
+      const currentEffort = chat?.effort ?? null;
+      let nextEffort = currentEffort;
+      if (currentEffort && state.options) {
+        const wanted = nextModel ?? state.options.defaultModel ?? null;
+        const chosen = wanted ? state.options.models.find((item) => item.id === wanted) : undefined;
+        if (chosen?.efforts && chosen.efforts.length > 0 && !chosen.efforts.includes(currentEffort)) {
+          nextEffort = null;
+        }
+      }
+      void configure(nextModel, nextEffort).catch(() => undefined);
+    },
+    [chat?.effort, configure, state.options],
+  );
+
+  const handlePickEffort = useCallback(
+    (nextEffort: string | null) => {
+      void configure(chat?.model ?? null, nextEffort).catch(() => undefined);
+    },
+    [chat?.model, configure],
+  );
+
+  const handleSelectWorktree = useCallback(
+    async (choice: WorktreeChoice) => {
+      if (choice.worktreeId === chat?.worktreeId) {
+        return;
+      }
+      const existing = overview?.chats
+        .filter((item) => item.worktreeId === choice.worktreeId && (!chat?.workspaceId || item.workspaceId === chat.workspaceId))
+        .sort((a, b) => (b.lastOpenedAt ?? b.updatedAt).localeCompare(a.lastOpenedAt ?? a.updatedAt))[0];
+      if (existing && !choice.created) {
+        snackbar.show(`Switched to ${choice.branch ?? "worktree"}`);
+        go(`/chat/${existing.id}`);
+        return;
+      }
+      const provider = chat?.provider ?? overview?.providers.find((item) => item.available && item.kind !== "fake")?.kind;
+      if (!provider) {
+        go("/new");
+        return;
+      }
+      const { sessionId } = await call("chat.create", {
+        repositoryId: choice.repositoryId,
+        worktreeId: choice.worktreeId,
+        provider,
+        workspaceId: chat?.workspaceId ?? undefined,
+      });
+      if (onReloadOverview) {
+        void onReloadOverview();
+      }
+      snackbar.show(choice.created ? `Created worktree ${choice.branch ?? ""}`.trim() : `Started session on ${choice.branch ?? "worktree"}`);
+      go(`/chat/${sessionId}`);
+    },
+    [call, chat?.provider, chat?.workspaceId, chat?.worktreeId, onReloadOverview, overview, snackbar],
+  );
+
   const share = useCallback(async () => {
     const result = await exportFile(fileName(state.title || "conversation", "md"), toMarkdown(state.title, state.items));
     if (result === "downloaded") snackbar.show("Saved as a Markdown file");
@@ -69,6 +160,9 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
     (extra: MenuItem[] = []): MenuItem[] => {
       const list: MenuItem[] = [
         ...extra,
+        ...(overview && chat
+          ? [{ id: "branches", label: "Switch branch / worktree", icon: <GitBranch className="size-4" />, run: () => setBranchesOpen(true) }]
+          : []),
         { id: "share", label: "Share conversation", icon: <Share2 className="size-4" />, run: () => void share() },
         {
           id: "link",
@@ -90,7 +184,7 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
       }
       return list;
     },
-    [share, busy, cancel, id, snackbar],
+    [share, busy, cancel, id, snackbar, overview, chat],
   );
 
   useMenuSource("message", {
@@ -133,9 +227,22 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
                 {state.title || "Coding session"}
               </h1>
               {contextLabel || chat ? (
-                <p className="mt-0.5 truncate text-[12px] leading-tight text-muted">
-                  {[chat ? PROVIDER_LABELS[chat.provider] : null, contextLabel].filter(Boolean).join(" · ")}
-                </p>
+                overview && chat ? (
+                  <button
+                    type="button"
+                    aria-label="Switch branch or worktree"
+                    onClick={() => setBranchesOpen(true)}
+                    className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate rounded-md text-left text-[12px] leading-tight text-muted transition-colors hover:text-ink"
+                  >
+                    <span className="truncate">
+                      {[chat ? PROVIDER_LABELS[chat.provider] : null, contextLabel].filter(Boolean).join(" · ")}
+                    </span>
+                  </button>
+                ) : (
+                  <p className="mt-0.5 truncate text-[12px] leading-tight text-muted">
+                    {[chat ? PROVIDER_LABELS[chat.provider] : null, contextLabel].filter(Boolean).join(" · ")}
+                  </p>
+                )
               ) : null}
             </div>
           </div>
@@ -196,10 +303,14 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
                   What shall we build?
                 </h2>
                 {contextLabel ? (
-                  <p className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-line bg-panel/90 px-3 py-1 font-mono text-[12px] text-muted-strong shadow-lift backdrop-blur-sm">
+                  <button
+                    type="button"
+                    onClick={() => overview && setBranchesOpen(true)}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-line bg-panel/90 px-3 py-1 font-mono text-[12px] text-muted-strong shadow-lift backdrop-blur-sm transition-colors hover:border-line-strong hover:text-ink active:scale-95"
+                  >
                     <GitBranch aria-hidden="true" className="size-3 text-accent" />
                     <span>{contextLabel}</span>
-                  </p>
+                  </button>
                 ) : null}
               </div>
             ) : (
@@ -247,18 +358,15 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
         </div>
       ) : null}
 
-      {state.queue.length > 0 && !state.pending ? (
-        <ul aria-label="Queued messages" className="mx-auto w-full max-w-[800px] space-y-1.5 px-4 pb-1 sm:px-8">
-          {state.queue.map((message) => (
-            <li
-              key={message.id}
-              className="flex items-center gap-2 rounded-2xl border border-dashed border-line-strong bg-tint/80 px-4 py-2.5 text-[13px] text-muted-strong"
-            >
-              <Clock aria-hidden="true" className="size-3.5 shrink-0 text-accent" />
-              <span className="min-w-0 truncate">Queued · {message.text}</span>
-            </li>
-          ))}
-        </ul>
+      {state.queue.items.length > 0 && !state.pending ? (
+        <QueuedMessages
+          queue={state.queue}
+          disabled={!connected || !state.loaded}
+          onSendNow={sendQueuedNow}
+          onRemove={removeQueued}
+          onMove={moveQueued}
+          onSetPaused={setQueuePaused}
+        />
       ) : null}
 
       {state.pending ? (
@@ -269,17 +377,32 @@ export function Chat({ id, overview = null }: { id: string; overview?: Overview 
         />
       ) : (
         <Composer
+          sessionId={id}
           provider={chat?.provider ?? null}
           status={state.status}
           model={chat?.model ?? null}
           models={state.options?.models ?? []}
+          effort={chat?.effort ?? null}
+          efforts={modelEfforts}
           busy={busy}
           disabled={!connected || !state.loaded}
           onSend={send}
           onStop={() => void cancel().catch(() => undefined)}
-          onPickModel={(model) => void configure(model, null).catch(() => undefined)}
+          onPickModel={handlePickModel}
+          onPickEffort={handlePickEffort}
         />
       )}
+
+      <BranchSheet
+        open={branchesOpen}
+        overview={overview}
+        workspaceId={chat?.workspaceId ?? overview?.workspaces[0]?.id ?? null}
+        initialRepositoryId={chat?.repositoryId ?? null}
+        initialWorktreeId={chat?.worktreeId ?? null}
+        onClose={() => setBranchesOpen(false)}
+        onReloadOverview={onReloadOverview ?? (async () => undefined)}
+        onSelected={handleSelectWorktree}
+      />
     </Screen>
   );
 }

@@ -12,7 +12,8 @@ const chat = (id: string, title: string, status: string, workspaceId = "w1", pro
   title,
   provider,
   status,
-  model: null,
+  model: "opus",
+  effort: "high",
   workspaceId,
   repositoryId: "r1",
   worktreeId: "t1",
@@ -84,9 +85,61 @@ export async function startDemo(): Promise<void> {
               : null,
             contextUsage: null,
             queue: [],
-            options: { models: [{ id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }], efforts: [] },
+            options: {
+              models: [
+                { id: "opus", label: "Claude Opus", efforts: ["low", "medium", "high", "max"] },
+                { id: "sonnet", label: "Claude Sonnet", efforts: ["low", "medium", "high"] },
+              ],
+              defaultModel: "opus",
+              efforts: ["low", "medium", "high", "max"],
+            },
           };
         }
+        case "chat.picker":
+          return p.kind === "command"
+            ? {
+                resources: [
+                  { kind: "command", name: "compact", description: "Compact conversation context", hint: null, source: "builtin" },
+                  { kind: "skill", name: "mobile-app-ui-design", description: "Mobile UI design guidelines", hint: null, source: "user" },
+                  { kind: "mcp", name: "Chrome", description: "Browser DevTools MCP server", hint: null, source: "mcp" },
+                ],
+              }
+            : {
+                paths: [
+                  { path: "apps/remote/src/chat/Composer.tsx", dir: false, repository: null },
+                  { path: "apps/remote/src/chat/Markdown.tsx", dir: false, repository: null },
+                  { path: "apps/remote/src/ui/BranchSheet.tsx", dir: false, repository: null },
+                ],
+                chats: [
+                  { id: "c1", title: "Add remote mode", updatedAt: now },
+                  { id: "c2", title: "Fix the flaky queue test", updatedAt: now },
+                ],
+                resources: [],
+              };
+        case "git.branches":
+        case "git.fetch":
+          return {
+            branches: [
+              { name: "main", current: true, worktreeId: "t1" },
+              { name: "feat/remote-mobile-ui", current: false, worktreeId: null },
+            ],
+            remotes: ["origin/develop"],
+          };
+        case "git.switch":
+        case "git.createWorktree":
+          return { worktreeId: "t1", branch: String(p.branch ?? p.name ?? "main") };
+        case "push.status":
+          return { vapidPublicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U", subscribed: false };
+        case "push.subscribe":
+        case "push.unsubscribe":
+          return null;
+        case "push.test":
+          return { ok: true, status: 201 };
+        case "chat.queueRemove":
+        case "chat.queueMove":
+        case "chat.queuePause":
+        case "chat.queueSendNow":
+          return { items: [], paused: false, reason: null };
         case "chat.prompt":
           setTimeout(() => {
             for (const [index, word] of "Working on it, one moment.".split(" ").entries()) {

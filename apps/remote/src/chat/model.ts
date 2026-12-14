@@ -5,9 +5,36 @@
  * of events a phone needs.
  */
 
-import type { ChatView, RemoteAgentEvent, RemoteItem, RemotePermission, RemoteStatus } from "@ataraxia/remote-core";
+import type {
+  ChatView,
+  RemoteAgentEvent,
+  RemoteItem,
+  RemotePermission,
+  RemoteQueueState,
+  RemoteQueuedItem,
+  RemoteStatus,
+} from "@ataraxia/remote-core";
 
 export type Item = RemoteItem & { pending?: boolean };
+
+export const EMPTY_QUEUE: RemoteQueueState = { items: [], paused: false, reason: null };
+
+export function normalizeQueue(
+  raw: RemoteQueuedItem[] | RemoteQueueState | undefined | null,
+  fallback: RemoteQueueState = EMPTY_QUEUE,
+): RemoteQueueState {
+  if (!raw) {
+    return EMPTY_QUEUE;
+  }
+  if (Array.isArray(raw)) {
+    return { items: raw, paused: fallback.paused, reason: fallback.reason ?? null };
+  }
+  return {
+    items: Array.isArray(raw.items) ? raw.items : [],
+    paused: raw.paused === true,
+    reason: raw.reason ?? null,
+  };
+}
 
 export type ChatState = {
   loaded: boolean;
@@ -17,7 +44,7 @@ export type ChatState = {
   status: RemoteStatus;
   pending: RemotePermission | null;
   contextUsage: { used: number; size: number } | null;
-  queue: { id: string; text: string }[];
+  queue: RemoteQueueState;
   error: string | null;
   options: ChatView["options"];
   chat: ChatView["chat"] | null;
@@ -31,7 +58,7 @@ export const initialState: ChatState = {
   status: "idle",
   pending: null,
   contextUsage: null,
-  queue: [],
+  queue: EMPTY_QUEUE,
   error: null,
   options: null,
   chat: null,
@@ -42,7 +69,7 @@ export type Action =
   | { type: "event"; event: RemoteAgentEvent }
   | { type: "optimistic"; id: string; text: string }
   | { type: "rollback"; id: string }
-  | { type: "queue"; queue: { id: string; text: string }[] }
+  | { type: "queue"; queue: RemoteQueuedItem[] | RemoteQueueState }
   | { type: "resolved"; requestId: string }
   | { type: "failed"; message: string }
   | { type: "dismiss" };
@@ -73,7 +100,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
         status: action.view.status,
         pending: action.view.pendingPermission,
         contextUsage: action.view.contextUsage,
-        queue: action.view.queue,
+        queue: normalizeQueue(action.view.queueState ?? action.view.queue),
         options: action.view.options,
         error: null,
       };
@@ -87,7 +114,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
     case "rollback":
       return { ...state, status: "ready", items: state.items.filter((item) => !(item.kind === "message" && item.id === action.id)) };
     case "queue":
-      return { ...state, queue: action.queue };
+      return { ...state, queue: normalizeQueue(action.queue, state.queue) };
     case "resolved":
       return state.pending?.requestId === action.requestId ? { ...state, pending: null } : state;
     case "failed":

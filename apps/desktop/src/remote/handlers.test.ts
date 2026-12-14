@@ -142,4 +142,78 @@ describe("what a phone may ask", () => {
       instruction: "Use pnpm instead",
     });
   });
+
+  it("exposes effort, picker items, shared files and git branch/worktree operations safely", async () => {
+    const { handle, connection } = setup();
+    await expect(handle("chat.picker", { sessionId: CHAT, kind: "command" })).rejects.toThrow(/Open the chat first/);
+    await expect(handle("file.read", { id: "not-hex" })).rejects.toThrow(/not valid/);
+
+    connection.open.add(CHAT);
+    invoke.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "agent_list_composer_resources":
+          return [{ kind: "command", name: "compact", description: "Compact", hint: null, source: null }];
+        case "agent_list_mcp_composer_items":
+          return [{ kind: "mcp-prompt", name: "review", description: "Review", hint: null, source: "mcp" }];
+        case "session_paths":
+          return [{ path: "src/app.ts", dir: false, repository: null }];
+        case "session_chats":
+          return [{ id: OTHER, title: "Prior chat", updated_at: "2026-12-14T10:00:00Z" }];
+        case "remote_read_share":
+          return { name: "preview.html", mime: "text/html; charset=utf-8", data: "PGgxPkhpPC9oMT4=" };
+        case "workspace_list_branches":
+          return { branches: [{ name: "main", current: true, worktree_id: OTHER }], remotes: ["origin/dev"] };
+        case "workspace_create_branch":
+          return { selected_worktree_id: OTHER, worktrees: [{ id: OTHER, branch: "feat/x" }] };
+        default:
+          return null;
+      }
+    });
+
+    const cmds = (await handle("chat.picker", { sessionId: CHAT, kind: "command" })) as { resources: unknown[] };
+    expect(cmds.resources).toHaveLength(2);
+
+    const mentions = (await handle("chat.picker", { sessionId: CHAT, kind: "mention" })) as {
+      paths: unknown[];
+      chats: { updatedAt: string }[];
+    };
+    expect(mentions.paths).toHaveLength(1);
+    expect(mentions.chats[0]?.updatedAt).toBe("2026-12-14T10:00:00Z");
+
+    const fileId = "a".repeat(64);
+    const file = (await handle("file.read", { id: fileId })) as { name: string };
+    expect(file.name).toBe("preview.html");
+
+    const branches = (await handle("git.branches", { worktreeId: OTHER })) as {
+      branches: { name: string; worktreeId: string | null }[];
+      remotes: string[];
+    };
+    expect(branches.branches[0]).toEqual({ name: "main", current: true, worktreeId: OTHER });
+    expect(branches.remotes).toEqual(["origin/dev"]);
+
+    const created = (await handle("git.createWorktree", {
+      worktreeId: OTHER,
+      name: "feat/x",
+      base: "main",
+    })) as { worktreeId: string; branch: string | null };
+    expect(created).toEqual({ worktreeId: OTHER, branch: "feat/x" });
+
+    invoke.mockImplementation(async (command: unknown) => {
+      if (typeof command === "string" && command.startsWith("agent_queue")) {
+        return { items: [{ id: "q1", text: "next", images: [] }], paused: command === "agent_queue_set_paused", reason: null };
+      }
+      return null;
+    });
+    await expect(handle("chat.queueMove", { sessionId: CHAT, id: "q1", to: 0 })).resolves.toMatchObject({
+      items: [{ id: "q1", text: "next" }],
+      paused: false,
+    });
+    expect(invoke).toHaveBeenCalledWith("agent_queue_move", { sessionId: CHAT, id: "q1", to: 0 });
+    await handle("chat.queueRemove", { sessionId: CHAT, id: "q1" });
+    expect(invoke).toHaveBeenCalledWith("agent_queue_remove", { sessionId: CHAT, id: "q1" });
+    await handle("chat.queueSendNow", { sessionId: CHAT, id: "q1" });
+    expect(invoke).toHaveBeenCalledWith("agent_queue_send_now", { sessionId: CHAT, id: "q1" });
+    await handle("chat.queuePause", { sessionId: CHAT, paused: true });
+    expect(invoke).toHaveBeenCalledWith("agent_queue_set_paused", { sessionId: CHAT, paused: true });
+  });
 });

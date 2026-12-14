@@ -40,6 +40,11 @@ export function isDrawn(source: string): boolean {
   return cachedDrawing(source) !== null;
 }
 
+/** Cached Mermaid SVG for the current theme, or `null` if not drawn yet. */
+export function cachedMermaidSvg(source: string): string | null {
+  return cachedDrawing(source);
+}
+
 /** The code of a diagram, while it may still be arriving or before it is drawn. */
 export function DiagramSource({ source, note }: { source: string; note?: string }) {
   return (
@@ -102,6 +107,10 @@ async function draw(source: string): Promise<string> {
     // A failed drawing leaves its error graphic in the page.
     document.getElementById(`d${id}`)?.remove();
   }
+}
+
+export async function renderMermaidSvg(source: string): Promise<string> {
+  return draw(source);
 }
 
 function oneLine(error: unknown): string {
