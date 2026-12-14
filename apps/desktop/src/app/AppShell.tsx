@@ -1393,7 +1393,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
             onOpenInWindow={(id) => { setSessionsOpen(false); void windowOpen({ sessionId: id }).catch((err: unknown) => setError(errorMessage(err))); }}
             selectedId={workspace.selected_session_id}
             currentWorkspaceId={workspace.selected_workspace_id}
-            otherSessions={workspace.other_sessions ?? []}
+            otherSessions={remote ? [] : (workspace.other_sessions ?? [])}
             repositoryNames={repositoryNames}
             sessions={workspace.sessions.filter((item) => !drafts.has(item.id))}
             workspaces={workspace.workspaces}

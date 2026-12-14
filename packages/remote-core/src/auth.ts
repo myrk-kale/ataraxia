@@ -33,6 +33,7 @@ const LEVELS: Record<string, Level> = {
   "chat.open": 0,
   "chat.close": 0,
   "chat.attachment": 0,
+  usage: 0,
   "chat.prompt": 1,
   "chat.queue": 1,
   "chat.cancel": 1,

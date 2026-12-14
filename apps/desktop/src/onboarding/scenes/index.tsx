@@ -3,13 +3,14 @@ import type { ComponentType } from "react";
 import { AntigravityQuotasScene, AntigravityReviewScene } from "./antigravity";
 import { ChatBranchesScene } from "./branches";
 import { RemoteDesktopScene } from "./remote-desktop";
+import { RemotePhoneScene } from "./remote-phone";
 import { SCENE } from "./kit";
 import { BrowserScene, MemoryScene, YoursScene } from "./more";
 import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsScene, MonitorsScene, SubagentsScene, MultitaskScene, PreviewScene, RemoteScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
 import { BtwScene, DecisionsScene, FlowScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -40,6 +41,7 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   remote: { component: RemoteScene, seconds: 7, still: 170 },
   "chat-branches": { component: ChatBranchesScene, seconds: 7, still: 170 },
   "remote-desktop": { component: RemoteDesktopScene, seconds: 7, still: 170 },
+  "remote-phone": { component: RemotePhoneScene, seconds: 7, still: 170 },
 };
 
 /**

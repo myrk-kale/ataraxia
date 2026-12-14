@@ -72,6 +72,18 @@ export type RemotePermission = {
   questions?: RemoteQuestion[];
 };
 
+export type RemoteUsageWindow = { kind: "five_hour" | "weekly"; usedPercent: number; resetsAt: number | null };
+
+export type RemoteUsage = {
+  provider: RemoteProvider;
+  profile: string | null;
+  plan: string | null;
+  windows: RemoteUsageWindow[];
+  groups?: { name: string; windows: RemoteUsageWindow[] }[];
+  warning?: string;
+  updatedAt: number;
+};
+
 export type ChatView = {
   chat: RemoteChat;
   items: RemoteItem[];
@@ -95,7 +107,7 @@ export type Methods = {
   "chat.open": { params: { sessionId: string }; result: ChatView };
   "chat.close": { params: { sessionId: string }; result: null };
   "chat.create": {
-    params: { repositoryId: string; worktreeId: string; provider: RemoteProvider; title?: string };
+    params: { repositoryId: string; worktreeId: string; provider: RemoteProvider; title?: string; workspaceId?: string };
     result: { sessionId: string };
   };
   "chat.prompt": {
@@ -117,6 +129,8 @@ export type Methods = {
   "chat.queue": { params: { sessionId: string; text: string }; result: { id: string; text: string }[] };
   "chat.configure": { params: { sessionId: string; model: string | null; effort: string | null }; result: null };
   "chat.attachment": { params: { sessionId: string; id: string }; result: string };
+  /** The subscription limits each provider last reported, as the desktop shows them. */
+  usage: { params: undefined; result: RemoteUsage[] };
   ping: { params: undefined; result: "pong" };
 };
 

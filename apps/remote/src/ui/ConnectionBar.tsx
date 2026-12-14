@@ -27,7 +27,7 @@ function describe(status: ClientStatus): { text: string; tone: "ok" | "wait" | "
   }
 }
 
-/** Quiet Ataraxia status chip in the top bar: one hairline border, dot + word, tap to retry when offline. */
+/** Connection status; tap to retry when offline. */
 export function ConnectionPill() {
   const { status, client } = useConnection();
   const { text, tone } = describe(status);
@@ -38,8 +38,8 @@ export function ConnectionPill() {
       disabled={!retry}
       onClick={() => client.nudge()}
       className={clsx(
-        "inline-flex min-h-8 items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 text-[12px] font-medium text-muted-strong transition-colors",
-        retry ? "hover:border-line-strong hover:text-ink active:bg-tint" : "disabled:cursor-default disabled:opacity-100",
+        "inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted transition-colors",
+        retry ? "hover:bg-tint hover:text-ink active:bg-tint" : "disabled:cursor-default disabled:opacity-100",
       )}
       aria-label={retry ? `${text}. Retry now` : text}
     >

@@ -1,9 +1,10 @@
 import type { RemoteProvider, RemoteStatus } from "@ataraxia/remote-core";
-import { ArrowUp, ChevronDown, ImagePlus, Square, X } from "lucide-react";
+import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { PROVIDER_LABELS, prepareImage } from "../lib/format";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusDot } from "../ui/primitives";
+import { QuietSelect } from "../ui/Select";
 
 type Photo = { name: string; mime: string; data: string };
 
@@ -79,13 +80,13 @@ export function Composer({
 
   return (
     <form
-      className="mx-auto w-full max-w-[840px] flex-none px-4 pb-4 pt-2 sm:px-8 sm:pb-6 safe-bottom"
+      className="mx-auto w-full max-w-[840px] flex-none px-4 pb-3 pt-2 sm:px-8 sm:pb-6 safe-bottom"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      <div className="cg-field rounded-lg bg-tint px-4 py-3">
+      <div className="cg-field rounded-lg bg-tint px-4 pb-2 pt-3.5">
         {photos.length > 0 ? (
           <ul className="mb-2.5 flex flex-wrap gap-1.5">
             {photos.map((photo, index) => (
@@ -116,7 +117,7 @@ export function Composer({
         <textarea
           ref={field}
           value={text}
-          rows={2}
+          rows={1}
           disabled={disabled}
           placeholder={busy ? "Queue a message for when the agent finishes…" : `Ask ${agentName} to change something…`}
           aria-label="Message"
@@ -124,7 +125,7 @@ export function Composer({
           onChange={(event) => {
             setText(event.target.value);
             event.target.style.height = "";
-            event.target.style.height = `${Math.min(event.target.scrollHeight, 160)}px`;
+            event.target.style.height = `${Math.min(event.target.scrollHeight, 176)}px`;
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -132,71 +133,53 @@ export function Composer({
               void submit();
             }
           }}
-          className="block max-h-40 min-h-[44px] w-full resize-none border-0 bg-transparent text-[15px] leading-snug text-ink outline-none placeholder:text-muted disabled:opacity-50"
+          className="block max-h-44 min-h-[48px] w-full resize-none border-0 bg-transparent text-[15px] leading-snug text-ink outline-none placeholder:text-muted disabled:opacity-50"
         />
 
-        <div className="mt-2 flex min-h-9 flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
-          <div className="flex min-w-0 items-center gap-2.5">
-            {provider ? (
-              <div className="flex min-w-0 items-center gap-2">
-                <ProviderMark provider={provider} size={18} />
-                <span className="truncate font-semibold text-ink">{agentName}</span>
-              </div>
-            ) : null}
+        <div className="mt-1.5 flex items-center gap-1 text-[12.5px] text-muted">
+          <input ref={files} type="file" accept="image/*" multiple hidden onChange={(event) => void pick(event.target.files)} />
+          <button
+            type="button"
+            aria-label="Attach a picture"
+            disabled={disabled}
+            onClick={() => files.current?.click()}
+            className="-ml-2 grid size-11 shrink-0 place-items-center rounded-md text-muted-strong transition-colors hover:bg-line hover:text-ink active:bg-line disabled:opacity-40"
+          >
+            <ImagePlus aria-hidden="true" className="size-[18px]" />
+          </button>
+
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+            {provider ? <ProviderMark provider={provider} size={18} /> : null}
             <StatusDot status={status} />
             {models.length > 0 && onPickModel ? (
-              <label className="relative inline-flex min-w-0 max-w-[160px] items-center">
-                <span className="sr-only">Model</span>
-                <select
-                  aria-label="Model"
-                  disabled={busy || disabled}
-                  value={model ?? ""}
-                  onChange={(event) => onPickModel(event.target.value || null)}
-                  className="max-w-full appearance-none truncate rounded-sm bg-transparent py-1 pl-1.5 pr-5 text-[12.5px] text-muted-strong hover:bg-line hover:text-ink disabled:opacity-50"
-                >
-                  <option value="">Default</option>
-                  {models.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1 size-3 text-muted" />
-              </label>
-            ) : null}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <input ref={files} type="file" accept="image/*" multiple hidden onChange={(event) => void pick(event.target.files)} />
-            <button
-              type="button"
-              aria-label="Attach a picture"
-              disabled={disabled}
-              onClick={() => files.current?.click()}
-              className="grid size-10 place-items-center rounded-md text-muted-strong transition-colors hover:bg-line hover:text-ink active:bg-line disabled:opacity-40"
-            >
-              <ImagePlus aria-hidden="true" className="size-4" />
-            </button>
-            {busy && empty ? (
-              <button
-                type="button"
-                aria-label="Stop the agent"
-                onClick={onStop}
-                className="grid size-10 place-items-center rounded-md border border-line-strong bg-panel text-red transition-colors hover:bg-del active:opacity-80"
-              >
-                <Square aria-hidden="true" className="size-3.5 fill-current" />
-              </button>
+              <QuietSelect aria-label="Model" disabled={busy || disabled} value={model ?? ""}
+                onChange={(value) => onPickModel(value || null)}
+                options={[{ value: "", label: "Default" }, ...models.map((item) => ({ value: item.id, label: item.label }))]}
+                className="min-h-11 min-w-0 max-w-full px-1 text-[13px] text-cg-muted-strong" />
             ) : (
-              <button
-                type="submit"
-                aria-label={busy ? "Add to the queue" : "Send"}
-                disabled={empty || sending || disabled}
-                className="grid size-10 place-items-center rounded-md bg-primary text-on-primary transition-colors hover:bg-primary-hover active:translate-y-px disabled:opacity-35 disabled:active:translate-y-0"
-              >
-                <ArrowUp aria-hidden="true" className="size-4" />
-              </button>
+              <span className="truncate font-semibold text-ink">{agentName}</span>
             )}
           </div>
+
+          {busy && empty ? (
+            <button
+              type="button"
+              aria-label="Stop the agent"
+              onClick={onStop}
+              className="grid size-11 shrink-0 place-items-center rounded-full border border-line-strong bg-panel text-red transition-colors hover:bg-del active:opacity-80"
+            >
+              <Square aria-hidden="true" className="size-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              aria-label={busy ? "Add to the queue" : "Send"}
+              disabled={empty || sending || disabled}
+              className="grid size-11 shrink-0 place-items-center rounded-full bg-primary text-on-primary transition-[opacity,transform] hover:bg-primary-hover active:scale-95 disabled:bg-line disabled:text-muted disabled:opacity-100 disabled:active:scale-100"
+            >
+              <ArrowUp aria-hidden="true" className="size-5" />
+            </button>
+          )}
         </div>
       </div>
     </form>

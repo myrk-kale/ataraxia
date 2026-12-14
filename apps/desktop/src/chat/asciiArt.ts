@@ -159,7 +159,7 @@ export function rampIndex(level: number): number {
 
 /** The character a brightness becomes. */
 export function glyphFor(level: number): string {
-  return RAMP[rampIndex(level)];
+  return RAMP.charAt(rampIndex(level));
 }
 
 /** Half the width of the column the messages are laid out in, with room for their edges. */

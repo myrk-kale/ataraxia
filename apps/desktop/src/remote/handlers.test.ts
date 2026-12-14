@@ -43,6 +43,13 @@ describe("what a phone may ask", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("tells the phone the provider limits without needing an open chat", async () => {
+    const usage = [{ provider: "codex", profile: null, plan: "pro", windows: [], updatedAt: 1 }];
+    invoke.mockResolvedValueOnce(usage);
+    await expect(setup().handle("usage", undefined)).resolves.toEqual(usage);
+    expect(invoke).toHaveBeenCalledWith("agent_usage");
+  });
+
   it("refuses an identifier that is not one", async () => {
     await expect(setup().handle("chat.open", { sessionId: "../../etc/passwd" })).rejects.toThrow(/not valid/);
     expect(invoke).not.toHaveBeenCalled();

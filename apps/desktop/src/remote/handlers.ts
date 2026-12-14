@@ -5,7 +5,7 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ChatView, MethodName, Overview, RemoteChat, RemoteItem, RemoteProvider } from "@ataraxia/remote-core";
+import type { ChatView, MethodName, Overview, RemoteChat, RemoteItem, RemoteProvider, RemoteUsage } from "@ataraxia/remote-core";
 
 /** What the host keeps for one connected phone. */
 export type Connection = {
@@ -181,6 +181,7 @@ export function createHandler(context: Context) {
           worktreeId: uuid(params.worktreeId, "The worktree"),
           provider,
           title,
+          workspaceId: params.workspaceId == null ? null : uuid(params.workspaceId, "The workspace"),
         });
         return { sessionId };
       }
@@ -252,6 +253,9 @@ export function createHandler(context: Context) {
         });
         return null;
       }
+
+      case "usage":
+        return invoke<RemoteUsage[]>("agent_usage");
 
       case "chat.attachment": {
         const params = record(raw);

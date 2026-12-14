@@ -51,7 +51,7 @@ function buildAtlas(ratio: number, cellW: number, cellH: number, font: string, c
   for (let glyph = 0; glyph < glyphs; glyph += 1) {
     for (let step = 1; step <= LEVELS; step += 1) {
       target.globalAlpha = (step / LEVELS) * MAX_ALPHA;
-      target.fillText(RAMP[glyph + 1], (glyph * tileW) / ratio, ((step - 1) * tileH) / ratio);
+      target.fillText(RAMP.charAt(glyph + 1), (glyph * tileW) / ratio, ((step - 1) * tileH) / ratio);
     }
   }
   target.globalAlpha = 1;
