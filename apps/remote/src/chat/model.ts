@@ -33,7 +33,17 @@ export function normalizeQueue(
     items: Array.isArray(raw.items) ? raw.items : [],
     paused: raw.paused === true,
     reason: raw.reason ?? null,
+    ...(typeof raw.revision === "number" ? { revision: raw.revision } : {}),
   };
+}
+
+/**
+ * The queue to keep when another copy arrives. The computer reports each change as an event and
+ * also answers the request that made it, and the two can arrive in either order: an older copy
+ * must not bring back a message that already went to the agent.
+ */
+export function newerQueue(current: RemoteQueueState, next: RemoteQueueState): RemoteQueueState {
+  return (next.revision ?? 0) >= (current.revision ?? 0) ? next : current;
 }
 
 export type ChatState = {
@@ -100,7 +110,10 @@ export function reducer(state: ChatState, action: Action): ChatState {
         status: action.view.status,
         pending: action.view.pendingPermission,
         contextUsage: action.view.contextUsage,
-        queue: normalizeQueue(action.view.queueState ?? action.view.queue),
+        queue:
+          state.chat?.id === action.view.chat.id
+            ? newerQueue(state.queue, normalizeQueue(action.view.queueState ?? action.view.queue))
+            : normalizeQueue(action.view.queueState ?? action.view.queue),
         options: action.view.options,
         error: null,
       };
@@ -114,7 +127,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
     case "rollback":
       return { ...state, status: "ready", items: state.items.filter((item) => !(item.kind === "message" && item.id === action.id)) };
     case "queue":
-      return { ...state, queue: normalizeQueue(action.queue, state.queue) };
+      return { ...state, queue: newerQueue(state.queue, normalizeQueue(action.queue, state.queue)) };
     case "resolved":
       return state.pending?.requestId === action.requestId ? { ...state, pending: null } : state;
     case "failed":

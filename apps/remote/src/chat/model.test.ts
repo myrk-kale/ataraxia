@@ -90,3 +90,19 @@ describe("the phone's transcript", () => {
     expect(state.pending).toBeNull();
   });
 });
+
+describe("queue copies", () => {
+  it("does not bring back a message that already went out when an older copy arrives last", () => {
+    const sent = reducer(initialState, { type: "queue", queue: { items: [], paused: false, revision: 11 } });
+    const stale = reducer(sent, {
+      type: "queue",
+      queue: { items: [{ id: "q1", text: "next" }], paused: false, revision: 10 },
+    });
+    expect(stale.queue.items).toEqual([]);
+    const later = reducer(stale, {
+      type: "queue",
+      queue: { items: [{ id: "q2", text: "again" }], paused: false, revision: 12 },
+    });
+    expect(later.queue.items.map((item) => item.id)).toEqual(["q2"]);
+  });
+});

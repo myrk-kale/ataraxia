@@ -440,7 +440,22 @@ export function withLocal(queue: MessageQueue, local: QueuedLocally[]): MessageQ
  * What a chat has waiting. `paused`: the last turn was stopped or failed, or the agent said
  * something is left undone (`reason` is what), so nothing goes out alone.
  */
-export type MessageQueue = { items: QueuedMessage[]; paused: boolean; reason?: string | null };
+export type MessageQueue = {
+  items: QueuedMessage[];
+  paused: boolean;
+  reason?: string | null;
+  /** Rises with every change in the app: of two copies of a queue, the higher one is current. */
+  revision?: number;
+};
+
+/**
+ * The queue to keep when another copy arrives. The app reports each change as an event and also
+ * answers the request that made it, and the two can arrive in either order: an older copy must
+ * not bring back a message that already went to the agent.
+ */
+export function newerQueue(current: MessageQueue, next: MessageQueue): MessageQueue {
+  return (next.revision ?? 0) >= (current.revision ?? 0) ? next : current;
+}
 
 export const EMPTY_QUEUE: MessageQueue = { items: [], paused: false };
 
