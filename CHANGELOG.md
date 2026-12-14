@@ -6,6 +6,17 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-14
+
+### Added
+
+- Paired devices can be granted full desktop access in Remote settings, including independent windows,
+  folder selection and browser interaction from a phone. Devices without the grant retain chat access.
+
+### Changed
+
+- Unlock remote access once per connection instead of authenticating repeatedly during the session.
+
 ## [0.44.0] - 2026-12-14
 
 ### Added

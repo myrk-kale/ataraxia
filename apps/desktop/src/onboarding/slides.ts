@@ -223,9 +223,10 @@ export const SLIDES: readonly Slide[] = [
     points: [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
       "Follow every chat, answer questions, stop an agent or start one. Unlock once per connection",
+      "Grant full desktop access to a paired device to use windows, folders and the browser from your phone",
       "No account: host keys stay in your OS keychain, encrypted end to end with post-quantum cryptography",
     ],
-    visual: { scene: "remote" },
+    visual: { scene: "remote-desktop" },
   },
   {
     id: "yours",
