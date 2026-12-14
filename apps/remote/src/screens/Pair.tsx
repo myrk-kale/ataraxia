@@ -1,4 +1,4 @@
-import { pairingUrl, parsePairingLink, type PairingLink } from "@ataraxia/remote-core";
+import { BrowserAuthenticator, pairingUrl, parsePairingLink, type PairingLink } from "@ataraxia/remote-core";
 import { useEffect, useState } from "react";
 import { useConnection } from "../lib/connection";
 import { guessDeviceName } from "../lib/format";
@@ -28,7 +28,12 @@ export function Pair() {
   const [error, setError] = useState<string | null>(null);
   const [here, setHere] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [available, setAvailable] = useState<boolean | null>(null);
   const tab = inIosTab() && !here;
+
+  useEffect(() => {
+    void BrowserAuthenticator.available().then(setAvailable);
+  }, []);
 
   // A link opened while this page is already open.
   useEffect(() => {
@@ -56,6 +61,11 @@ export function Pair() {
     setError(null);
     if (!link) {
       setError("Paste the pairing link from Ataraxia on your computer.");
+      return;
+    }
+    // Known since the page opened: asking now would spend the tap the browser wants for the passkey.
+    if (available === false) {
+      setError("This phone cannot make a passkey in this browser. Turn on a screen lock with Face ID, a fingerprint or a PIN, then open this page again.");
       return;
     }
     setStep({ kind: "credential" });

@@ -60,6 +60,19 @@ export type HostRecord = {
   revoked?: { room: string; deviceId: string; at: number }[];
 };
 
+/** A record an earlier build of remote mode left (other keys, other fields) is not one this protocol can use: it is replaced. */
+function current(record: HostRecord | null): record is HostRecord {
+  return (
+    record !== null &&
+    typeof record === "object" &&
+    record.identity?.privateKey instanceof CryptoKey &&
+    record.pq instanceof Uint8Array &&
+    record.vault?.key instanceof CryptoKey &&
+    record.vault.wrapped !== undefined &&
+    Array.isArray(record.devices)
+  );
+}
+
 export type HostStore = {
   load(): Promise<HostRecord | null>;
   save(record: HostRecord): Promise<void>;
@@ -256,6 +269,9 @@ export class HostService {
       return;
     }
     let record = await this.o.store.load();
+    if (!current(record)) {
+      record = null;
+    }
     if (!record) {
       const made = await this.makeRecord();
       record = made.record;
