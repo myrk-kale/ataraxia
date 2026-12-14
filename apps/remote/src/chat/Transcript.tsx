@@ -166,7 +166,7 @@ const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 
       onToggle={(event) => setOpen(event.currentTarget.open)}
       className="group max-w-[680px] min-w-0 overflow-hidden rounded-md border border-line bg-panel text-[12.5px] transition-colors hover:bg-sidebar open:bg-panel"
     >
-      <summary className="flex min-h-10 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 py-2 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 py-2 [&::-webkit-details-marker]:hidden">
         <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90" />
         <span className="max-w-[45%] min-w-0 truncate font-mono font-semibold text-ink">{item.name}</span>
         {shownSummary ? (
@@ -236,7 +236,7 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
   if (item.role === "reasoning") {
     return (
       <details className="max-w-[680px] min-w-0 text-[13px] text-muted-strong">
-        <summary className="min-h-8 cursor-pointer select-none font-medium">Thinking</summary>
+        <summary className="flex min-h-11 cursor-pointer select-none items-center font-medium">Thinking</summary>
         <div className="mt-1.5 whitespace-pre-wrap break-words border-l border-line-strong pl-3 leading-relaxed [overflow-wrap:anywhere]">
           {item.text}
         </div>
@@ -282,7 +282,11 @@ export function Transcript({
         </li>
       ) : null}
       {items.map((item) => (
-        <li key={item.kind === "tool" ? `tool-${item.callId}` : `msg-${item.id}`} className="flex flex-col">
+        <li
+          key={item.kind === "tool" ? `tool-${item.callId}` : `msg-${item.id}`}
+          className="flex flex-col"
+          data-menu={item.kind === "message" && (item.role === "user" || item.role === "assistant") ? `message:${item.id}` : undefined}
+        >
           {item.kind === "tool" ? <ToolCard item={item} /> : <Message item={item} sessionId={sessionId} />}
         </li>
       ))}
