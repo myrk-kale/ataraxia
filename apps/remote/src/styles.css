@@ -404,9 +404,12 @@ select:disabled {
 
 /* Assistant markdown typography — crisp editorial readability (< 600px comfortable line measure). */
 .prose-chat {
+  min-width: 0;
+  max-width: 100%;
   font-size: 15px;
   line-height: 1.68;
   overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prose-chat > :first-child {
   margin-top: 0;
@@ -418,8 +421,7 @@ select:disabled {
 .prose-chat ul,
 .prose-chat ol,
 .prose-chat pre,
-.prose-chat blockquote,
-.prose-chat table {
+.prose-chat blockquote {
   margin: 0.7em 0;
 }
 .prose-chat ul,
@@ -458,6 +460,13 @@ select:disabled {
   color: var(--cg-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.prose-chat img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
 }
 .prose-chat code {
   font-family: var(--font-mono);
@@ -466,13 +475,17 @@ select:disabled {
   border: 1px solid var(--cg-line);
   border-radius: 6px;
   padding: 0.1em 0.38em;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prose-chat pre {
+  max-width: 100%;
   background: var(--cg-tint);
   border: 1px solid var(--cg-line);
   border-radius: 14px;
   padding: 0.9em 1.05em;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   font-size: 0.83em;
   line-height: 1.58;
 }
@@ -481,6 +494,9 @@ select:disabled {
   border: 0;
   padding: 0;
   font-size: 1em;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 .prose-chat blockquote {
   border-left: 3px solid color-mix(in srgb, var(--cg-accent) 45%, var(--cg-line-strong));
@@ -489,21 +505,32 @@ select:disabled {
   padding: 0.45em 0.9em;
   color: var(--cg-muted-strong);
 }
-.prose-chat table {
-  display: block;
+.prose-chat .cg-table-scroll {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--cg-line);
+  border-radius: 14px;
+  background: var(--cg-panel);
+}
+.prose-chat table {
+  width: 100%;
+  margin: 0;
   border-collapse: separate;
   border-spacing: 0;
-  border: 1px solid var(--cg-line);
-  border-radius: 12px;
   font-size: 0.88em;
+  table-layout: auto;
 }
 .prose-chat th,
 .prose-chat td {
   border-bottom: 1px solid var(--cg-line);
   border-right: 1px solid var(--cg-line);
-  padding: 0.45em 0.75em;
+  padding: 0.5em 0.75em;
   text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .prose-chat th:last-child,
 .prose-chat td:last-child {
@@ -515,6 +542,68 @@ select:disabled {
 .prose-chat th {
   background: var(--cg-tint);
   font-weight: 600;
+}
+@media (max-width: 639px) {
+  .prose-chat th,
+  .prose-chat td {
+    padding: 0.45em 0.6em;
+  }
+  .prose-chat .cg-table-scroll:has(table[data-responsive="stack"]) {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+  }
+  .prose-chat table[data-responsive="stack"],
+  .prose-chat table[data-responsive="stack"] tbody {
+    display: block;
+    width: 100%;
+  }
+  .prose-chat table[data-responsive="stack"] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  .prose-chat table[data-responsive="stack"] tbody tr {
+    display: block;
+    margin-bottom: 10px;
+    border: 1px solid var(--cg-line);
+    border-radius: 14px;
+    background: var(--cg-panel);
+    box-shadow: var(--cg-shadow-lift);
+    overflow: hidden;
+  }
+  .prose-chat table[data-responsive="stack"] tbody tr:last-child {
+    margin-bottom: 0;
+  }
+  .prose-chat table[data-responsive="stack"] tbody td {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-right: 0;
+    border-bottom: 1px solid var(--cg-line);
+    padding: 0.55em 0.85em;
+  }
+  .prose-chat table[data-responsive="stack"] tbody td:last-child {
+    border-bottom: 0;
+  }
+  .prose-chat table[data-responsive="stack"] tbody td[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.78em;
+    font-weight: 600;
+    color: var(--cg-muted);
+    letter-spacing: 0.01em;
+  }
+  .prose-chat .cg-table-wrap:has(table[data-responsive="stack"]) .cg-table-copy {
+    top: -6px;
+    right: 0;
+  }
 }
 .prose-chat hr {
   border: 0;

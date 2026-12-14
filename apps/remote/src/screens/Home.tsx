@@ -2,6 +2,7 @@ import type { Overview } from "@ataraxia/remote-core";
 import { Plus } from "lucide-react";
 import { go } from "../lib/route";
 import { useWide } from "../lib/useWide";
+import type { WorktreeChoice } from "../ui/BranchSheet";
 import { SessionsList } from "../ui/SessionsList";
 import { AtaraxiaMark, Button, Screen } from "../ui/primitives";
 
@@ -17,6 +18,7 @@ export function Home({
   reload,
   workspaceId,
   onSelectWorkspace,
+  onSelectWorktree,
   onSelectingChange,
 }: {
   data: Overview | null;
@@ -26,6 +28,7 @@ export function Home({
   reload: () => Promise<void>;
   workspaceId: string | null;
   onSelectWorkspace: (id: string) => void;
+  onSelectWorktree?: (choice: WorktreeChoice) => void;
   onSelectingChange: (selecting: boolean) => void;
 }) {
   const wide = useWide();
@@ -40,6 +43,7 @@ export function Home({
         reload={reload}
         workspaceId={workspaceId}
         onSelectWorkspace={onSelectWorkspace}
+        onSelectWorktree={onSelectWorktree}
         onSelectingChange={onSelectingChange}
       />
     );

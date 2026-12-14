@@ -2,6 +2,7 @@ import { Lock, MessagesSquare, RefreshCw, Settings, SquarePen } from "lucide-rea
 import { useEffect, useState } from "react";
 import { Desktop } from "./Desktop";
 import { useConnection } from "./lib/connection";
+import { syncPushIfEnabled } from "./lib/push";
 import { go, useRoute } from "./lib/route";
 import { useOverview } from "./lib/useOverview";
 import { useWide } from "./lib/useWide";
@@ -12,6 +13,7 @@ import { Pair } from "./screens/Pair";
 import { SettingsScreen } from "./screens/Settings";
 import { Unlock } from "./screens/Unlock";
 import { Chrome } from "./ui/Chrome";
+import type { WorktreeChoice } from "./ui/BranchSheet";
 import { useMenuSource } from "./ui/menu";
 import { SessionsList } from "./ui/SessionsList";
 import { useSnackbar } from "./ui/snackbar";
@@ -30,10 +32,39 @@ function WorkspaceShell() {
   const route = useRoute();
   const wide = useWide();
   const overview = useOverview();
-  const { client } = useConnection();
+  const { client, call, status } = useConnection();
   const snackbar = useSnackbar();
+
+  useEffect(() => {
+    if (status.kind === "connected") {
+      void syncPushIfEnabled(call);
+    }
+  }, [call, status.kind]);
+
+  useEffect(() => {
+    const clearBadge = () => {
+      const nav = navigator as Navigator & { clearAppBadge?: () => Promise<void> };
+      if (document.visibilityState === "visible") {
+        void nav.clearAppBadge?.().catch(() => undefined);
+      }
+    };
+    clearBadge();
+    document.addEventListener("visibilitychange", clearBadge);
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; path?: unknown } | null;
+      if (data?.type === "ataraxia:navigate" && typeof data.path === "string" && data.path.startsWith("/")) {
+        go(data.path);
+      }
+    };
+    navigator.serviceWorker?.addEventListener?.("message", onSwMessage);
+    return () => {
+      document.removeEventListener("visibilitychange", clearBadge);
+      navigator.serviceWorker?.removeEventListener?.("message", onSwMessage);
+    };
+  }, []);
   const selectedId = route.name === "chat" ? route.id : null;
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
+  const [pendingWorktreeId, setPendingWorktreeId] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const selectedWorkspaceId = overview.data?.workspaces.some((workspace) => workspace.id === workspaceId)
     ? workspaceId
@@ -44,7 +75,22 @@ function WorkspaceShell() {
 
   function selectWorkspace(id: string) {
     setWorkspaceId(id);
+    setPendingWorktreeId(null);
     if (route.name === "chat") go("/");
+  }
+
+  function handleSelectWorktree(choice: WorktreeChoice) {
+    const existing = overview.data?.chats
+      .filter((chat) => chat.worktreeId === choice.worktreeId && (!selectedWorkspaceId || chat.workspaceId === selectedWorkspaceId))
+      .sort((a, b) => (b.lastOpenedAt ?? b.updatedAt).localeCompare(a.lastOpenedAt ?? a.updatedAt))[0];
+    if (existing && !choice.created) {
+      snackbar.show(`Switched to ${choice.branch ?? "worktree"}`);
+      go(`/chat/${existing.id}`);
+      return;
+    }
+    setPendingWorktreeId(choice.worktreeId);
+    snackbar.show(choice.created ? `Created worktree ${choice.branch ?? ""}`.trim() : `Selected ${choice.branch ?? "worktree"}`);
+    go("/new");
   }
 
   // Right click, or a long press on empty ground: the app's own menu, never the browser's.
@@ -77,15 +123,23 @@ function WorkspaceShell() {
             selectedId={selectedId}
             workspaceId={selectedWorkspaceId}
             onSelectWorkspace={selectWorkspace}
+            onSelectWorktree={handleSelectWorktree}
           />
         </aside>
       ) : null}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="min-h-0 flex-1">
           {route.name === "chat" ? (
-            <Chat key={route.id} id={route.id} overview={overview.data} />
+            <Chat key={route.id} id={route.id} overview={overview.data} onReloadOverview={overview.reload} />
           ) : route.name === "new" ? (
-            <NewChat key={selectedWorkspaceId} data={overview.data} error={overview.error} workspaceId={selectedWorkspaceId} />
+            <NewChat
+              key={`${selectedWorkspaceId ?? ""}:${pendingWorktreeId ?? ""}`}
+              data={overview.data}
+              error={overview.error}
+              workspaceId={selectedWorkspaceId}
+              initialWorktreeId={pendingWorktreeId}
+              onReloadOverview={overview.reload}
+            />
           ) : route.name === "settings" ? (
             <SettingsScreen />
           ) : (
@@ -97,6 +151,7 @@ function WorkspaceShell() {
               reload={overview.reload}
               workspaceId={selectedWorkspaceId}
               onSelectWorkspace={selectWorkspace}
+              onSelectWorktree={handleSelectWorktree}
               onSelectingChange={setSelecting}
             />
           )}

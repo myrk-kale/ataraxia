@@ -1,23 +1,37 @@
 import type { Overview, RemoteProvider } from "@ataraxia/remote-core";
 import clsx from "clsx";
-import { ArrowLeft, Check, FolderGit2, GitBranch, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, FolderGit2, GitBranch, Plus, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useConnection } from "../lib/connection";
 import { PROVIDER_LABELS } from "../lib/format";
 import { back, go } from "../lib/route";
+import { BranchSheet } from "../ui/BranchSheet";
 import { ProviderMark } from "../ui/ProviderMark";
 import { LargeTitleScreen } from "../ui/LargeTitle";
 import { Button, Loader, Notice } from "../ui/primitives";
 import { QuietSelect } from "../ui/Select";
 import { useWide } from "../lib/useWide";
 
-export function NewChat({ data, error, workspaceId }: { data: Overview | null; error: string | null; workspaceId: string | null }) {
+export function NewChat({
+  data,
+  error,
+  workspaceId,
+  initialWorktreeId = null,
+  onReloadOverview,
+}: {
+  data: Overview | null;
+  error: string | null;
+  workspaceId: string | null;
+  initialWorktreeId?: string | null;
+  onReloadOverview?: () => Promise<void>;
+}) {
   const { call } = useConnection();
-  const [worktreeId, setWorktreeId] = useState("");
+  const [worktreeId, setWorktreeId] = useState(initialWorktreeId ?? "");
   const [provider, setProvider] = useState<RemoteProvider | "">("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [branchesOpen, setBranchesOpen] = useState(false);
 
   const available = data?.providers.filter((item) => item.available && item.kind !== "fake") ?? [];
   const workspace = data?.workspaces.find((item) => item.id === workspaceId);
@@ -109,9 +123,17 @@ export function NewChat({ data, error, workspaceId }: { data: Overview | null; e
               }}
             >
               <section>
-                <h2 className="mb-2 px-2 text-[12.5px] font-semibold tracking-[0.015em] text-muted">
-                  Repository & branch
-                </h2>
+                <div className="mb-2 flex items-center justify-between gap-2 px-2">
+                  <h2 className="text-[12.5px] font-semibold tracking-[0.015em] text-muted">Repository & branch</h2>
+                  <button
+                    type="button"
+                    onClick={() => setBranchesOpen(true)}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-full bg-accent-bg px-2.5 text-[12px] font-semibold text-accent transition-opacity hover:opacity-85 active:scale-95"
+                  >
+                    <Plus aria-hidden="true" className="size-3.5" />
+                    Switch / new worktree
+                  </button>
+                </div>
                 <div className="rounded-[20px] border border-line bg-panel p-2 shadow-lift">
                   <QuietSelect
                     aria-label="Repository & branch"
@@ -222,6 +244,18 @@ export function NewChat({ data, error, workspaceId }: { data: Overview | null; e
           )}
         </div>
       </div>
+      <BranchSheet
+        open={branchesOpen}
+        overview={data}
+        workspaceId={workspaceId}
+        initialRepositoryId={worktrees.find((item) => item.id === worktreeId)?.repositoryId ?? null}
+        initialWorktreeId={worktreeId || null}
+        onClose={() => setBranchesOpen(false)}
+        onReloadOverview={onReloadOverview ?? (async () => undefined)}
+        onSelected={(choice) => {
+          setWorktreeId(choice.worktreeId);
+        }}
+      />
     </LargeTitleScreen>
   );
 }

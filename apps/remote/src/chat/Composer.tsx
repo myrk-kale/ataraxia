@@ -1,46 +1,132 @@
 import type { RemoteProvider, RemoteStatus } from "@ataraxia/remote-core";
-import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArrowUp, Brain, ImagePlus, Square, X } from "lucide-react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forgetDraft, loadDraft, saveDraft } from "../../../desktop/src/chat/draftStore";
 import { PROVIDER_LABELS, prepareImage } from "../lib/format";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusDot } from "../ui/primitives";
 import { QuietSelect } from "../ui/Select";
+import { PickerList } from "./PickerList";
+import { useRemotePicker } from "./useRemotePicker";
 
 type Photo = { name: string; mime: string; data: string };
 
+const EFFORT_LABELS: Record<string, { full: string; short: string }> = {
+  off: { full: "No thinking", short: "Off" },
+  on: { full: "Thinking", short: "On" },
+  minimal: { full: "Minimal", short: "Min" },
+  low: { full: "Low", short: "Low" },
+  medium: { full: "Medium", short: "Med" },
+  high: { full: "High", short: "High" },
+  xhigh: { full: "Extra high", short: "XHigh" },
+  "extra-high": { full: "Extra high", short: "XHigh" },
+  max: { full: "Max", short: "Max" },
+};
+
+function effortCopy(effort: string): { full: string; short: string } {
+  const known = EFFORT_LABELS[effort];
+  if (known) return known;
+  const label = effort.charAt(0).toUpperCase() + effort.slice(1);
+  return { full: label, short: label.length > 5 ? label.slice(0, 5) : label };
+}
+
 /**
- * Mobile thumb-zone composer dock: floating elevated rounded-3xl surface with borderless textarea
- * and a single-row control bar (attach, provider + status + model, send/stop).
+ * Mobile thumb-zone composer dock: floating elevated rounded-3xl surface with borderless textarea,
+ * persistent per-chat drafts, `/` & `@` pickers, and a single-row control bar (attach, provider +
+ * status + model + compact thinking-effort pill, send/stop).
  */
 export function Composer({
+  sessionId,
   provider,
   status,
   model,
   models,
+  effort = null,
+  efforts = [],
   busy,
   disabled,
   onSend,
   onStop,
   onPickModel,
+  onPickEffort,
 }: {
+  sessionId: string;
   provider: RemoteProvider | null;
   status: RemoteStatus;
   model: string | null;
-  models: { id: string; label: string }[];
+  models: { id: string; label: string; efforts?: string[] }[];
+  effort?: string | null;
+  efforts?: string[];
   busy: boolean;
   disabled: boolean;
   onSend: (text: string, images: Photo[]) => Promise<void>;
   onStop: () => void;
   onPickModel?: (model: string | null) => void;
+  onPickEffort?: (effort: string | null) => void;
 }) {
-  const [text, setText] = useState("");
+  const [draftState, setDraftState] = useState(() => ({ id: sessionId, text: loadDraft(sessionId) }));
+  const text = draftState.id === sessionId ? draftState.text : loadDraft(sessionId);
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
+
+  const setText = useCallback(
+    (next: string) => {
+      setDraftState({ id: sessionId, text: next });
+      saveDraft(sessionId, next);
+    },
+    [sessionId],
+  );
+
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = "";
+    if (text) {
+      el.style.height = `${Math.min(el.scrollHeight, 176)}px`;
+    }
+  }, [sessionId, text]);
+
+  const picker = useRemotePicker({
+    sessionId,
+    draft: text,
+    onDraft: setText,
+    field,
+    enabled: !disabled,
+  });
+
   const empty = text.trim() === "" && photos.length === 0;
   const agentName = provider ? PROVIDER_LABELS[provider] : "Agent";
+
+  const modelOptions = useMemo(() => {
+    const list = [
+      { value: "", label: "Default model", display: "Default" },
+      ...models.map((item) => ({ value: item.id, label: item.label })),
+    ];
+    if (model && !list.some((option) => option.value === model)) {
+      list.push({ value: model, label: model });
+    }
+    return list;
+  }, [models, model]);
+
+  const effortOptions = useMemo(() => {
+    const list = [
+      { value: "", label: "Default thinking", display: "Auto" },
+      ...efforts.map((item) => {
+        const copy = effortCopy(item);
+        return { value: item, label: copy.full, display: copy.short };
+      }),
+    ];
+    if (effort && !list.some((option) => option.value === effort)) {
+      const copy = effortCopy(effort);
+      list.push({ value: effort, label: copy.full, display: copy.short });
+    }
+    return list;
+  }, [efforts, effort]);
+
+  const showEffort = Boolean(onPickEffort && (efforts.length > 0 || effort));
 
   async function submit() {
     if (empty || sending || disabled) {
@@ -49,8 +135,10 @@ export function Composer({
     setSending(true);
     setError(null);
     try {
-      await onSend(text, photos);
+      const prepared = text.trim() ? await picker.expandBeforeSend(text) : text;
+      await onSend(prepared, photos);
       setText("");
+      forgetDraft(sessionId);
       setPhotos([]);
       if (field.current) {
         field.current.style.height = "";
@@ -85,7 +173,18 @@ export function Composer({
         void submit();
       }}
     >
-      <div className="cg-field rounded-[24px] bg-tint/90 px-4 pb-2 pt-3.5">
+      <div className="cg-field relative rounded-[24px] bg-tint/90 px-4 pb-2 pt-3.5">
+        {picker.open ? (
+          <PickerList
+            id={picker.listId}
+            label={picker.label}
+            items={picker.items}
+            active={picker.active}
+            onPick={picker.pick}
+            onHover={picker.hover}
+          />
+        ) : null}
+
         {photos.length > 0 ? (
           <ul className="mb-3 flex flex-wrap gap-2">
             {photos.map((photo, index) => (
@@ -118,15 +217,23 @@ export function Composer({
           value={text}
           rows={1}
           disabled={disabled}
-          placeholder={busy ? "Queue a message for when the agent finishes…" : `Ask ${agentName} to change something…`}
+          placeholder={busy ? "Queue a message for when the agent finishes…" : `Ask ${agentName}… (/ commands, @ files)`}
           aria-label="Message"
+          aria-autocomplete="list"
+          aria-controls={picker.open ? picker.listId : undefined}
+          aria-expanded={picker.open}
+          aria-activedescendant={picker.activeId}
           enterKeyHint="enter"
           onChange={(event) => {
-            setText(event.target.value);
+            picker.onChange(event.target);
             event.target.style.height = "";
             event.target.style.height = `${Math.min(event.target.scrollHeight, 176)}px`;
           }}
+          onSelect={(event) => picker.onSelect(event.currentTarget)}
           onKeyDown={(event) => {
+            if (picker.onKeyDown(event)) {
+              return;
+            }
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
               void submit();
@@ -147,21 +254,35 @@ export function Composer({
             <ImagePlus aria-hidden="true" className="size-[19px]" />
           </button>
 
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             {provider ? <ProviderMark provider={provider} size={17} /> : null}
             <StatusDot status={status} />
             {models.length > 0 && onPickModel ? (
               <QuietSelect
                 aria-label="Model"
                 disabled={busy || disabled}
+                searchable={models.length > 6}
                 value={model ?? ""}
                 onChange={(value) => onPickModel(value || null)}
-                options={[{ value: "", label: "Default" }, ...models.map((item) => ({ value: item.id, label: item.label }))]}
-                className="min-h-11 min-w-0 max-w-full px-1.5 text-[13px] font-medium text-cg-muted-strong"
+                options={modelOptions}
+                className="min-h-11 min-w-0 flex-1 px-1 text-[13px] font-medium text-cg-muted-strong"
               />
             ) : (
-              <span className="truncate text-[13px] font-semibold text-ink">{agentName}</span>
+              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{agentName}</span>
             )}
+            {showEffort ? (
+              <QuietSelect
+                aria-label="Thinking level"
+                disabled={busy || disabled}
+                icon={<Brain aria-hidden="true" className="size-3.5" />}
+                variant="chip"
+                highlighted={Boolean(effort)}
+                value={effort ?? ""}
+                onChange={(value) => onPickEffort?.(value || null)}
+                options={effortOptions}
+                className="min-h-9 shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold"
+              />
+            ) : null}
           </div>
 
           {busy && empty ? (

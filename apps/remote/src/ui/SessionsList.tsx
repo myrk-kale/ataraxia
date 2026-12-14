@@ -8,6 +8,7 @@ import {
   CircleX,
   Eye,
   EyeOff,
+  GitBranch,
   Layers,
   Link2,
   Loader2,
@@ -31,6 +32,7 @@ import { go } from "../lib/route";
 import { setMembers, useHidden, usePinned } from "../lib/prefs";
 import { useSelection } from "../lib/selection";
 import { copyText, sessionLink } from "../lib/share";
+import { BranchSheet, type WorktreeChoice } from "./BranchSheet";
 import { ConnectionPill } from "./ConnectionBar";
 import { LargeTitleScreen } from "./LargeTitle";
 import { useMenuSource, type MenuItem } from "./menu";
@@ -252,6 +254,7 @@ export function SessionsList({
   selectedId = null,
   workspaceId,
   onSelectWorkspace,
+  onSelectWorktree,
   variant = "sidebar",
   onSelectingChange,
 }: {
@@ -263,6 +266,7 @@ export function SessionsList({
   selectedId?: string | null;
   workspaceId: string | null;
   onSelectWorkspace: (id: string) => void;
+  onSelectWorktree?: (choice: WorktreeChoice) => void;
   variant?: "screen" | "sidebar";
   onSelectingChange?: (selecting: boolean) => void;
 }) {
@@ -272,6 +276,7 @@ export function SessionsList({
   const hidden = useHidden();
   const [query, setQuery] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const [branchesOpen, setBranchesOpen] = useState(false);
   const view = useMemo(() => (data ? arrange(data, query, workspaceId, pinned, hidden, showHidden) : null), [data, query, workspaceId, pinned, hidden, showHidden]);
   const ordered = useMemo(() => (view ? [...view.waiting, ...view.pinned, ...view.rest] : []), [view]);
   const ids = useMemo(() => ordered.map((chat) => chat.id), [ordered]);
@@ -467,6 +472,61 @@ export function SessionsList({
       </div>
     ) : null;
 
+  const handleWorktreeSelected = useCallback(
+    (choice: WorktreeChoice) => {
+      if (onSelectWorktree) {
+        onSelectWorktree(choice);
+        return;
+      }
+      const existing = data?.chats
+        .filter((chat) => chat.worktreeId === choice.worktreeId && (!workspaceId || chat.workspaceId === workspaceId))
+        .sort(byRecent)[0];
+      if (existing && !choice.created) {
+        snackbar.show(`Switched to ${choice.branch ?? "worktree"}`);
+        go(`/chat/${existing.id}`);
+      } else {
+        snackbar.show(choice.created ? `Created worktree ${choice.branch ?? ""}`.trim() : `Selected ${choice.branch ?? "worktree"}`);
+        go("/new");
+      }
+    },
+    [data?.chats, onSelectWorktree, snackbar, workspaceId],
+  );
+
+  const hasRepos = Boolean(
+    data &&
+      data.worktrees.some((tree) => {
+        const ws = data.workspaces.find((item) => item.id === workspaceId);
+        return !ws || ws.repositoryIds.includes(tree.repositoryId);
+      }),
+  );
+
+  const branchButton = hasRepos ? (
+    <button
+      type="button"
+      aria-label="Branches & worktrees"
+      onClick={() => setBranchesOpen(true)}
+      className={clsx(
+        "grid shrink-0 place-items-center text-muted-strong transition-colors hover:text-ink active:scale-95",
+        screen
+          ? "size-11 rounded-2xl border border-line bg-panel shadow-lift hover:bg-tint"
+          : "size-11 rounded-xl hover:bg-tint active:bg-line",
+      )}
+    >
+      <GitBranch aria-hidden="true" className="size-[18px]" />
+    </button>
+  ) : null;
+
+  const branchSheet = (
+    <BranchSheet
+      open={branchesOpen}
+      overview={data}
+      workspaceId={workspaceId}
+      onClose={() => setBranchesOpen(false)}
+      onReloadOverview={reload}
+      onSelected={handleWorktreeSelected}
+    />
+  );
+
   const workspacePicker =
     data && data.workspaces.length > 0 ? (
       <QuietSelect
@@ -477,7 +537,7 @@ export function SessionsList({
         options={data.workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))}
         className={clsx(
           "min-h-11 min-w-0 text-[14px] font-semibold text-cg-ink",
-          screen ? "w-full rounded-2xl border border-line bg-panel px-3.5 shadow-lift" : "flex-1",
+          screen ? "flex-1 rounded-2xl border border-line bg-panel px-3.5 shadow-lift" : "flex-1",
         )}
       />
     ) : (
@@ -609,7 +669,10 @@ export function SessionsList({
             refreshDisabled={selection.active}
             below={
               <>
-                <div className="px-4 pb-3">{workspacePicker}</div>
+                <div className="flex items-center gap-2 px-4 pb-3">
+                  {workspacePicker}
+                  {branchButton}
+                </div>
                 {search}
               </>
             }
@@ -618,6 +681,7 @@ export function SessionsList({
           </LargeTitleScreen>
         </div>
         {actionBar}
+        {branchSheet}
       </div>
     );
   }
@@ -628,8 +692,9 @@ export function SessionsList({
         {selection.active ? (
           selectionBar
         ) : (
-          <div className="flex min-h-14 items-center gap-2 px-4">
+          <div className="flex min-h-14 items-center gap-1.5 px-4">
             {workspacePicker}
+            {branchButton}
             <ConnectionPill />
             <a
               href="#/settings"
@@ -658,6 +723,7 @@ export function SessionsList({
           </Button>
         </div>
       )}
+      {branchSheet}
     </div>
   );
 }

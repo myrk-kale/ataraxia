@@ -1,14 +1,16 @@
 import clsx from "clsx";
-import { ArrowLeft, Check, Laptop, Lock, Monitor, Moon, Radio, ShieldCheck, Smartphone, Sun, Unlink } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Bell, Check, Laptop, Lock, Monitor, Moon, Radio, Send, ShieldCheck, Smartphone, Sun, Unlink } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useConnection } from "../lib/connection";
+import { disablePush, enablePush, getPushSupport, isPushOptedIn } from "../lib/push";
 import { back } from "../lib/route";
 import { ACCENTS, applyAccent, applyTheme, readAccent, readTheme, type AccentName, type ThemeChoice } from "../lib/theme";
 import { useWide } from "../lib/useWide";
 import { Group, Row } from "../ui/Groups";
 import { LargeTitleScreen } from "../ui/LargeTitle";
 import { Sheet } from "../ui/Sheet";
-import { Button } from "../ui/primitives";
+import { Button, Notice } from "../ui/primitives";
+import { useSnackbar } from "../ui/snackbar";
 
 const THEMES: { value: ThemeChoice; label: string; Icon: typeof Monitor }[] = [
   { value: "system", label: "System", Icon: Monitor },
@@ -17,14 +19,98 @@ const THEMES: { value: ThemeChoice; label: string; Icon: typeof Monitor }[] = [
 ];
 
 export function SettingsScreen() {
-  const { host, status, client, deviceName, refresh } = useConnection();
+  const { host, status, client, call, deviceName, refresh } = useConnection();
+  const snackbar = useSnackbar();
   const wide = useWide();
   const [name, setName] = useState(deviceName);
   const [theme, setTheme] = useState<ThemeChoice>(() => readTheme());
   const [accent, setAccent] = useState<AccentName>(() => readAccent());
   const [confirming, setConfirming] = useState(false);
 
+  const support = getPushSupport();
+  const [pushOn, setPushOn] = useState(() => support.supported && support.permission === "granted" && isPushOptedIn());
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushTesting, setPushTesting] = useState(false);
+  const [pushHostUnsupported, setPushHostUnsupported] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
+
   const connected = status.kind === "connected";
+
+  useEffect(() => {
+    if (!connected || !support.supported) {
+      return;
+    }
+    let live = true;
+    call("push.status", undefined).then(
+      (result) => {
+        if (!live) return;
+        setPushHostUnsupported(false);
+        setPushOn(result.subscribed && Notification.permission === "granted");
+      },
+      (reason: unknown) => {
+        if (!live) return;
+        const msg = reason instanceof Error ? reason.message : "";
+        if (/Unknown request/i.test(msg)) {
+          setPushHostUnsupported(true);
+        }
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [call, connected, support.supported]);
+
+  async function togglePush() {
+    if (pushBusy || !connected) return;
+    setPushBusy(true);
+    setPushError(null);
+    try {
+      if (pushOn) {
+        await disablePush(call);
+        setPushOn(false);
+        snackbar.show("Push notifications disabled");
+      } else {
+        await enablePush(call);
+        setPushOn(true);
+        snackbar.show("Push notifications enabled");
+      }
+    } catch (reason) {
+      const msg = reason instanceof Error ? reason.message : "Could not update push notifications.";
+      setPushError(/Unknown request/i.test(msg) ? "Update Ataraxia on your computer to enable push notifications." : msg);
+    } finally {
+      setPushBusy(false);
+    }
+  }
+
+  async function sendTest() {
+    if (pushTesting || !connected) return;
+    setPushTesting(true);
+    setPushError(null);
+    try {
+      const result = await call("push.test", undefined);
+      if (result.ok) {
+        snackbar.show("Test notification sent");
+      } else {
+        setPushError(`Push service replied with status ${result.status}.`);
+      }
+    } catch (reason) {
+      setPushError(reason instanceof Error ? reason.message : "Could not send test notification.");
+    } finally {
+      setPushTesting(false);
+    }
+  }
+
+  const pushSummary = !support.supported
+    ? support.reason === "ios-install"
+      ? "Add to Home Screen on iOS first"
+      : "Not supported in this browser"
+    : support.permission === "denied"
+      ? "Blocked in browser settings"
+      : pushHostUnsupported
+        ? "Update Ataraxia on your computer"
+        : pushOn
+          ? "Active in background"
+          : "Off";
   const transport = connected
     ? status.transport === "p2p"
       ? "Direct, peer to peer"
@@ -132,6 +218,51 @@ export function SettingsScreen() {
               ))}
             </div>
           </div>
+        </Group>
+
+        <Group
+          title="Notifications"
+          footer="Alerts arrive in the background without unlocking your phone: command approvals, agent questions, paused queues, decisions, and errors."
+        >
+          <Row label="Push notifications" icon={<Bell className="size-4" />}>
+            <div className="flex items-center gap-3">
+              <span className="text-[13px] text-muted-strong">{pushSummary}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Push notifications"
+                aria-checked={pushOn}
+                disabled={!connected || !support.supported || support.permission === "denied" || pushHostUnsupported || pushBusy}
+                onClick={() => void togglePush()}
+                className={clsx(
+                  "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors disabled:opacity-40",
+                  pushOn ? "border-accent bg-accent" : "border-line-strong bg-tint",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={clsx(
+                    "block size-5 rounded-full bg-panel shadow-lift transition-transform",
+                    pushOn ? "translate-x-6" : "translate-x-1",
+                  )}
+                />
+              </button>
+            </div>
+          </Row>
+          {pushOn && connected && !pushHostUnsupported ? (
+            <Row
+              label={pushTesting ? "Sending test notification…" : "Send test notification"}
+              icon={<Send className="size-4" />}
+              onClick={() => void sendTest()}
+            />
+          ) : null}
+          {pushError ? (
+            <div className="p-3.5">
+              <Notice tone="error" title="Notifications">
+                {pushError}
+              </Notice>
+            </div>
+          ) : null}
         </Group>
 
         <Group title="Computer">
