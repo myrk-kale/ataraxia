@@ -6,9 +6,24 @@
  * a phone to pair, be approved from Settings, ask the app something, and be removed.
  */
 
-import "fake-indexeddb/auto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { RemoteClient, type ClientRecord, type ClientStatus, type HostState } from "@ataraxia/remote-core";
+import {
+  CTX_HOST,
+  RemoteClient,
+  b64u,
+  dsaGenerate,
+  dsaSign,
+  frame,
+  fromB64u,
+  generateIdentity,
+  hmac,
+  random,
+  sign,
+  utf8,
+  type ClientRecord,
+  type ClientStatus,
+  type HostState,
+} from "@ataraxia/remote-core";
 import { SoftwareAuthenticator } from "@ataraxia/remote-core/testing";
 import { startServer } from "../../../remote/test/server";
 
@@ -22,8 +37,38 @@ const dispatch = (name: string, payload: unknown) => {
   }
 };
 
+// In-memory stand-in for the Rust RemoteKeyVault Tauri commands.
+let mockVaultPromise: Promise<{
+  identity: Awaited<ReturnType<typeof generateIdentity>>;
+  pq: ReturnType<typeof dsaGenerate>;
+  roomSecret: Uint8Array<ArrayBuffer>;
+}> | null = null;
+const mockVault = () => (mockVaultPromise ??= generateIdentity().then((identity) => ({ identity, pq: dsaGenerate(), roomSecret: random(32) })));
+let mockRegistry: { devices: unknown[]; revoked: unknown[] } = { devices: [], revoked: [] };
+
 const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
   switch (command) {
+    case "remote_host_public": {
+      const v = await mockVault();
+      return { ec: b64u(v.identity.spki), pq: b64u(v.pq.publicKey), storage: "keychain" };
+    }
+    case "remote_host_sign_handshake": {
+      const v = await mockVault();
+      const t1 = fromB64u(String(args?.transcriptHash ?? ""));
+      const message = frame("ataraxia/host-sig/v3", t1);
+      const se = await sign(v.identity, message);
+      const sp = dsaSign(v.pq.secretKey, message, CTX_HOST);
+      return { se: b64u(se), sp: b64u(sp) };
+    }
+    case "remote_room_token": {
+      const v = await mockVault();
+      return b64u(await hmac(v.roomSecret, utf8(`ataraxia/remote/room/${String(args?.room ?? "")}`)));
+    }
+    case "remote_registry_load":
+      return mockRegistry;
+    case "remote_registry_save":
+      mockRegistry = args?.registry as { devices: unknown[]; revoked: unknown[] };
+      return null;
     case "remote_overview":
       return {
         host: { name: "Test Mac", version: "0.0.0" },

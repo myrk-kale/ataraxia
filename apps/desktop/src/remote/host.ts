@@ -11,7 +11,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { HostService, type HostState } from "@ataraxia/remote-core";
 import { createHandler, type Connection } from "./handlers";
-import { hostStore } from "./idbStore";
+import { purgeLegacyBrowserKeys, rustHostVault } from "./rustVault";
 import { COMMAND_EVENT, SERVER, SERVER_WS, STATE_EVENT, type RemoteCommand } from "./shared";
 
 type AgentEvent = { seq?: number; type: string; sessionId?: string; [key: string]: unknown };
@@ -37,10 +37,12 @@ export async function startRemoteHost(): Promise<void> {
 
   const publish = (state: HostState) => void emit(STATE_EVENT, state);
 
+  purgeLegacyBrowserKeys();
+
   service = new HostService({
     server: SERVER_WS,
     origin: SERVER,
-    store: hostStore,
+    vault: rustHostVault,
     hostName: () => hostName,
     iceServers,
     onState: publish,
@@ -134,6 +136,13 @@ export async function startRemoteHost(): Promise<void> {
       listChanged();
     }
   });
+
+  await listen("remote://keepalive", () => {
+    service.poke();
+  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("online", () => service.poke());
+  }
 
   await listen<RemoteCommand>(COMMAND_EVENT, ({ payload }) => {
     void (async () => {

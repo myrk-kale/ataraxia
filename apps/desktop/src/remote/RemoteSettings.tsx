@@ -205,12 +205,21 @@ export function RemoteSettings() {
     }
   }, []);
 
+  const storageNote =
+    state?.keyStorage === "keychain"
+      ? "Host keys stored in macOS Keychain."
+      : state?.keyStorage === "dpapi"
+        ? "Host keys protected by Windows DPAPI."
+        : state?.keyStorage === "file"
+          ? "Host keys stored in a private local key file."
+          : null;
+
   const line = !enabled
     ? null
     : !state
       ? "Starting…"
       : state.signaling === "open"
-        ? "Reachable from your paired phones."
+        ? `Reachable from your paired phones.${storageNote ? ` ${storageNote}` : ""}`
         : state.signaling === "connecting"
           ? "Connecting to the introduction server…"
           : "Not reachable: check this computer's internet connection.";

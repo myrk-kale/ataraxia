@@ -4,7 +4,7 @@
 //! macOS holds an IOKit assertion. Linux holds a systemd inhibitor process. Windows sets the
 //! execution state of the calling thread.
 
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -246,6 +246,9 @@ mod imp {
 pub struct SystemSleepGuard {
     hold: imp::Hold,
     mode: AtomicU8,
+    /// When remote access is on, keep the system (not the display) from idle sleep so a paired
+    /// phone can still reach the computer while no chat is running.
+    remote_standby: AtomicBool,
 }
 
 impl SystemSleepGuard {
@@ -253,6 +256,7 @@ impl SystemSleepGuard {
         Self {
             hold: imp::Hold::default(),
             mode: AtomicU8::new(mode.to_u8()),
+            remote_standby: AtomicBool::new(false),
         }
     }
 
@@ -265,13 +269,27 @@ impl SystemSleepGuard {
     pub fn set_mode(&self, mode: WakeMode) {
         self.mode.store(mode.to_u8(), Ordering::Relaxed);
     }
+
+    pub fn set_remote_standby(&self, on: bool) {
+        self.remote_standby.store(on, Ordering::Relaxed);
+    }
 }
 
 impl SleepGuard for SystemSleepGuard {
     fn hold(&self, awake: bool) {
         let mode = self.mode();
-        self.hold
-            .set(awake && mode != WakeMode::Off, mode == WakeMode::Display);
+        if mode == WakeMode::Off {
+            self.hold.set(false, false);
+            return;
+        }
+        if awake {
+            self.hold.set(true, mode == WakeMode::Display);
+        } else if self.remote_standby.load(Ordering::Relaxed) {
+            // Keep the machine reachable by phone while letting the display dim and lock.
+            self.hold.set(true, false);
+        } else {
+            self.hold.set(false, false);
+        }
     }
 }
 

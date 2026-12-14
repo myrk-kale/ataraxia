@@ -36,6 +36,8 @@ pub struct AppState {
     pub sleep_guard: Arc<crate::adapters::sleep::SystemSleepGuard>,
     /// The built-in browser: the window's tabs, which agents may also drive.
     pub browser: Arc<crate::app::browser::Browser>,
+    /// Rust-owned identity keys and paired-device registry for Remote mode.
+    pub remote_keys: Arc<crate::adapters::remote_keys::RemoteKeyVault>,
 }
 
 /// Where the app writes the files its agents are pointed at (the guide, the records of a
@@ -214,6 +216,9 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         .unwrap_or(crate::adapters::sleep::WakeMode::DEFAULT);
     let sleep_guard = Arc::new(crate::adapters::sleep::SystemSleepGuard::new(wake_mode));
     engine.start_sleep_guard(sleep_guard.clone());
+    let remote_keys = Arc::new(crate::adapters::remote_keys::RemoteKeyVault::new(
+        data_dir.clone(),
+    ));
     Ok(AppState {
         git,
         store,
@@ -226,6 +231,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         speech: crate::adapters::speech::Recognizer::new(data_dir.join("models")),
         sleep_guard,
         browser,
+        remote_keys,
     })
 }
 

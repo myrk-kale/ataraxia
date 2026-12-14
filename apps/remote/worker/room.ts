@@ -27,6 +27,8 @@ type Attachment = { role: "host" | "peer" | null; id: string | null };
 /** What one frame may weigh: a sealed 16 KiB piece is about 22 KiB in base64url, and then some. */
 const MAX_MESSAGE = 64 * 1024;
 const MAX_PEERS = 8;
+/** Total WebSockets (joined + unjoined) permitted in one room at once. */
+const MAX_SOCKETS = 16;
 /** Frames a socket may send in a burst, and per second after that. */
 const BURST = 200;
 const PER_SECOND = 100;
@@ -54,6 +56,17 @@ async function digest(token: string): Promise<string> {
   return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function equalConstantTime(a: string, b: string): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(9));
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_");
@@ -75,8 +88,16 @@ export class Room extends DurableObject<Env> {
     if (request.headers.get("Upgrade") !== "websocket") {
       return new Response("Expected a WebSocket.", { status: 426 });
     }
+    if (this.ctx.getWebSockets().length >= MAX_SOCKETS) {
+      return new Response("Room busy.", { status: 503 });
+    }
     // The room's own name is in the path; the pairing rooms (`p-…`) are forgotten sooner.
-    const name = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+    let name: string;
+    try {
+      name = decodeURIComponent(url.pathname.split("/").pop() ?? "");
+    } catch {
+      return new Response("Bad room.", { status: 400 });
+    }
     if ((await this.ctx.storage.get<string>("name")) === undefined) {
       await this.ctx.storage.put("name", name);
     }
@@ -123,6 +144,10 @@ export class Room extends DurableObject<Env> {
       await this.join(ws, attachment, message);
       return;
     }
+    if (!attachment.role) {
+      ws.close(4403, "join first");
+      return;
+    }
     if (message.t !== "msg" || typeof message.d !== "string") {
       return;
     }
@@ -152,7 +177,7 @@ export class Room extends DurableObject<Env> {
       const stored = await this.ctx.storage.get<string>("host");
       if (stored === undefined) {
         await this.ctx.storage.put("host", hash);
-      } else if (stored !== hash) {
+      } else if (!equalConstantTime(stored, hash)) {
         ws.close(4401, "not this room's host");
         return;
       }

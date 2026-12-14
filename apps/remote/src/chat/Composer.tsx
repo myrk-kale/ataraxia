@@ -1,19 +1,37 @@
-import { ArrowUp, ImagePlus, Square, X } from "lucide-react";
+import type { RemoteProvider, RemoteStatus } from "@ataraxia/remote-core";
+import { ArrowUp, ChevronDown, ImagePlus, Square, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { prepareImage } from "../lib/format";
+import { PROVIDER_LABELS, prepareImage } from "../lib/format";
+import { ProviderMark } from "../ui/ProviderMark";
+import { StatusDot } from "../ui/primitives";
 
 type Photo = { name: string; mime: string; data: string };
 
+/**
+ * Mirrors Ataraxia desktop's `.cg-field` composer (`apps/desktop/src/chat/ChatPanel.tsx`):
+ * one warm tinted rounded-lg surface with a borderless textarea on top and provider/status/model
+ * controls + attach/send actions along the bottom bar.
+ */
 export function Composer({
+  provider,
+  status,
+  model,
+  models,
   busy,
   disabled,
   onSend,
   onStop,
+  onPickModel,
 }: {
+  provider: RemoteProvider | null;
+  status: RemoteStatus;
+  model: string | null;
+  models: { id: string; label: string }[];
   busy: boolean;
   disabled: boolean;
   onSend: (text: string, images: Photo[]) => Promise<void>;
   onStop: () => void;
+  onPickModel?: (model: string | null) => void;
 }) {
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<Photo[]>([]);
@@ -22,6 +40,7 @@ export function Composer({
   const field = useRef<HTMLTextAreaElement>(null);
   const files = useRef<HTMLInputElement>(null);
   const empty = text.trim() === "" && photos.length === 0;
+  const agentName = provider ? PROVIDER_LABELS[provider] : "Agent";
 
   async function submit() {
     if (empty || sending || disabled) {
@@ -60,51 +79,46 @@ export function Composer({
 
   return (
     <form
-      className="border-t border-line bg-panel px-3 pb-3 pt-2 safe-bottom"
+      className="mx-auto w-full max-w-[840px] flex-none px-4 pb-4 pt-2 sm:px-8 sm:pb-6 safe-bottom"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      {photos.length > 0 ? (
-        <ul className="mb-2 flex flex-wrap gap-2">
-          {photos.map((photo, index) => (
-            <li key={`${photo.name}-${index}`} className="flex items-center gap-1 rounded-md border border-line bg-tint py-1 pl-2.5 pr-1 text-[13px]">
-              {photo.name}
-              <button
-                type="button"
-                aria-label={`Remove ${photo.name}`}
-                className="grid size-8 place-items-center rounded-sm text-muted"
-                onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))}
+      <div className="cg-field rounded-lg bg-tint px-4 py-3">
+        {photos.length > 0 ? (
+          <ul className="mb-2.5 flex flex-wrap gap-1.5">
+            {photos.map((photo, index) => (
+              <li
+                key={`${photo.name}-${index}`}
+                className="flex items-center gap-1 rounded-sm border border-line bg-panel py-0.5 pl-2.5 pr-1 text-[12px] text-ink"
               >
-                <X aria-hidden className="size-4" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {error ? (
-        <p role="alert" className="mb-2 text-[14px] text-red">
-          {error}
-        </p>
-      ) : null}
-      <div className="flex items-end gap-2">
-        <input ref={files} type="file" accept="image/*" multiple hidden onChange={(event) => void pick(event.target.files)} />
-        <button
-          type="button"
-          aria-label="Attach a picture"
-          disabled={disabled}
-          onClick={() => files.current?.click()}
-          className="grid size-11 shrink-0 place-items-center rounded-md border border-line-strong text-muted-strong active:bg-tint"
-        >
-          <ImagePlus aria-hidden className="size-5" />
-        </button>
+                <span className="max-w-[140px] truncate">{photo.name}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${photo.name}`}
+                  className="grid size-7 place-items-center rounded-sm text-muted hover:bg-tint hover:text-ink"
+                  onClick={() => setPhotos((current) => current.filter((_, at) => at !== index))}
+                >
+                  <X aria-hidden="true" className="size-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {error ? (
+          <p role="alert" className="mb-2 text-[12.5px] text-del-fg">
+            {error}
+          </p>
+        ) : null}
+
         <textarea
           ref={field}
           value={text}
-          rows={1}
+          rows={2}
           disabled={disabled}
-          placeholder={busy ? "Add to the queue…" : "Message the agent"}
+          placeholder={busy ? "Queue a message for when the agent finishes…" : `Ask ${agentName} to change something…`}
           aria-label="Message"
           enterKeyHint="enter"
           onChange={(event) => {
@@ -113,33 +127,77 @@ export function Composer({
             event.target.style.height = `${Math.min(event.target.scrollHeight, 160)}px`;
           }}
           onKeyDown={(event) => {
-            // A keyboard attached to the phone: Ctrl or Cmd with Enter sends, as on the computer.
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
               event.preventDefault();
               void submit();
             }
           }}
-          className="max-h-40 min-h-11 flex-1 resize-none rounded-md border border-line-strong bg-canvas px-3 py-2.5 leading-snug placeholder:text-muted"
+          className="block max-h-40 min-h-[44px] w-full resize-none border-0 bg-transparent text-[15px] leading-snug text-ink outline-none placeholder:text-muted disabled:opacity-50"
         />
-        {busy && empty ? (
-          <button
-            type="button"
-            aria-label="Stop the agent"
-            onClick={onStop}
-            className="grid size-11 shrink-0 place-items-center rounded-md border border-line-strong text-red active:bg-del"
-          >
-            <Square aria-hidden className="size-4 fill-current" />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            aria-label={busy ? "Add to the queue" : "Send"}
-            disabled={empty || sending || disabled}
-            className="grid size-11 shrink-0 place-items-center rounded-md bg-primary text-on-primary active:opacity-80"
-          >
-            <ArrowUp aria-hidden className="size-5" />
-          </button>
-        )}
+
+        <div className="mt-2 flex min-h-9 flex-wrap items-center justify-between gap-2 text-[12.5px] text-muted">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {provider ? (
+              <div className="flex min-w-0 items-center gap-2">
+                <ProviderMark provider={provider} size={18} />
+                <span className="truncate font-semibold text-ink">{agentName}</span>
+              </div>
+            ) : null}
+            <StatusDot status={status} />
+            {models.length > 0 && onPickModel ? (
+              <label className="relative inline-flex min-w-0 max-w-[160px] items-center">
+                <span className="sr-only">Model</span>
+                <select
+                  aria-label="Model"
+                  disabled={busy || disabled}
+                  value={model ?? ""}
+                  onChange={(event) => onPickModel(event.target.value || null)}
+                  className="max-w-full appearance-none truncate rounded-sm bg-transparent py-1 pl-1.5 pr-5 text-[12.5px] text-muted-strong hover:bg-line hover:text-ink disabled:opacity-50"
+                >
+                  <option value="">Default</option>
+                  {models.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1 size-3 text-muted" />
+              </label>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <input ref={files} type="file" accept="image/*" multiple hidden onChange={(event) => void pick(event.target.files)} />
+            <button
+              type="button"
+              aria-label="Attach a picture"
+              disabled={disabled}
+              onClick={() => files.current?.click()}
+              className="grid size-10 place-items-center rounded-md text-muted-strong transition-colors hover:bg-line hover:text-ink active:bg-line disabled:opacity-40"
+            >
+              <ImagePlus aria-hidden="true" className="size-4" />
+            </button>
+            {busy && empty ? (
+              <button
+                type="button"
+                aria-label="Stop the agent"
+                onClick={onStop}
+                className="grid size-10 place-items-center rounded-md border border-line-strong bg-panel text-red transition-colors hover:bg-del active:opacity-80"
+              >
+                <Square aria-hidden="true" className="size-3.5 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                aria-label={busy ? "Add to the queue" : "Send"}
+                disabled={empty || sending || disabled}
+                className="grid size-10 place-items-center rounded-md bg-primary text-on-primary transition-colors hover:bg-primary-hover active:translate-y-px disabled:opacity-35 disabled:active:translate-y-0"
+              >
+                <ArrowUp aria-hidden="true" className="size-4" />
+              </button>
+            )}
+          </div>
+        </div>
       </div>
     </form>
   );
