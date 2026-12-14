@@ -96,7 +96,7 @@ takes effect on the next request. An unknown request is level 2.
 ```sh
 pnpm --filter @ataraxia/remote-core test   # the protocol, with a software passkey
 pnpm --filter @ataraxia/remote test        # the phone's app
-pnpm test:remote-e2e                       # pairing, signed requests and revocation over `wrangler dev`
+pnpm test:remote-e2e                       # pairing, signed requests and revocation over `wrangler dev`, and the desktop's hidden window
 E2E_SERVER=https://remote.useataraxia.com pnpm test:remote-e2e   # the same against the deployed Worker
 pnpm --filter @ataraxia/remote deploy      # build and `wrangler deploy`
 ```
