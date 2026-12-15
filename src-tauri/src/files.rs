@@ -167,7 +167,11 @@ impl FileServer {
     }
 
     /// Reads an offered file's bytes for Remote mode, up to `max_bytes`.
-    pub fn read_share(&self, id: &str, max_bytes: usize) -> Result<(String, &'static str, Vec<u8>)> {
+    pub fn read_share(
+        &self,
+        id: &str,
+        max_bytes: usize,
+    ) -> Result<(String, &'static str, Vec<u8>)> {
         let share = {
             let shares = self.inner.shares.lock();
             shares.iter().find(|entry| entry.id == id).cloned()
