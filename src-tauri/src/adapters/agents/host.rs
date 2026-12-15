@@ -58,6 +58,9 @@ struct Live {
     subagents: Vec<SubagentRecord>,
     context_usage: Option<crate::domain::chat::ContextUsage>,
     active_turn: Option<TurnId>,
+    /// When the turn began a stretch of reasoning with nothing else said since (a tool, an answer),
+    /// so the app can tell a model that has been thinking for too long.
+    thinking_since: Option<std::time::Instant>,
     pending: Option<PendingPermission>,
     api_question: Option<Sender<Option<String>>>,
     deferred_permission: Option<PendingPermission>,
@@ -574,6 +577,16 @@ impl Inner {
         let Some(live) = sessions.get_mut(&session_id) else {
             return;
         };
+        match &event {
+            BackendEvent::Reasoning { turn_id, .. } if live.active_turn == Some(*turn_id) => {
+                live.thinking_since
+                    .get_or_insert_with(std::time::Instant::now);
+            }
+            BackendEvent::Reasoning { .. }
+            | BackendEvent::ContextUsage { .. }
+            | BackendEvent::RateLimited { .. } => {}
+            _ => live.thinking_since = None,
+        }
         match event {
             BackendEvent::RateLimited { turn_id, resets_at } => {
                 if live.active_turn == Some(turn_id) {
@@ -2179,6 +2192,7 @@ impl AgentRuntime for AgentHost {
                 subagents: carried_subagents,
                 context_usage: None,
                 active_turn: None,
+                thinking_since: None,
                 pending: None,
                 api_question: None,
                 deferred_permission: None,
@@ -2804,6 +2818,23 @@ impl AgentRuntime for AgentHost {
                 ))
             }
         }
+    }
+
+    fn stuck_thinking(&self, longer_than: std::time::Duration) -> Vec<SessionId> {
+        let mut sessions = self.inner.sessions.lock();
+        let mut stuck = Vec::new();
+        for (id, live) in sessions.iter_mut() {
+            let Some(since) = live.thinking_since else {
+                continue;
+            };
+            if live.chat && live.status == SessionStatus::Working && since.elapsed() >= longer_than
+            {
+                // Once for each stretch: what stopped it starts the next one clean.
+                live.thinking_since = None;
+                stuck.push(*id);
+            }
+        }
+        stuck
     }
 
     fn live_statuses(&self) -> Vec<SessionStatus> {
