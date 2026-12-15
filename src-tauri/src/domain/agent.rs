@@ -217,6 +217,11 @@ pub fn ataraxia_commands() -> Vec<SlashCommand> {
             "Compact this conversation",
             Some("[instructions]"),
         ),
+        (
+            "handoff",
+            "Have this chat's model write a handoff of the conversation",
+            None,
+        ),
         ("stop", "Stop the current run", None),
         ("pet", "Show or hide the pet", None),
         (
