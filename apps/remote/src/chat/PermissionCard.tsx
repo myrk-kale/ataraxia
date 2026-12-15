@@ -178,12 +178,12 @@ export function PermissionCard({
               Request details
               <span className="mt-1 block truncate font-mono text-[12px] text-muted-strong">{detail.slice(0, 140)}…</span>
             </summary>
-            <pre className="mt-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-muted-strong [overflow-wrap:anywhere]">
+            <pre className="mt-2.5 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-muted-strong [overflow-wrap:anywhere]">
               {detail}
             </pre>
           </details>
         ) : (
-          <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-canvas px-3.5 py-3 font-mono text-[12px] leading-relaxed text-muted-strong [overflow-wrap:anywhere]">
+          <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap rounded-2xl border border-line bg-canvas px-3.5 py-3 font-mono text-[12px] leading-relaxed text-muted-strong [overflow-wrap:anywhere]">
             {detail}
           </pre>
         )}
