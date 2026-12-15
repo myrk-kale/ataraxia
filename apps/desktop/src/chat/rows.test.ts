@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "../lib/agent";
-import type { Decision } from "../lib/insights";
+import type { ChangeSummary, Decision } from "../lib/insights";
 import { estimateRow, GROUP_GAP, toRows, TURN_GAP, withDecisionRows } from "./rows";
 
 const user = (id: string, text = id): ChatItem => ({ kind: "message", id, role: "user", text, turnId: null });
@@ -73,6 +73,35 @@ describe("decision rows", () => {
     const transcript = toRows([user("request"), agent("answer"), report, agent("later")], -1);
     expect(withDecisionRows(transcript, [decision(2)], false).map(({ key }) => key))
       .toEqual(["request", "answer", "decisions:d2", "report", "later"]);
+  });
+});
+
+describe("changed-files rows", () => {
+  const summary = (id: string, turnId: string | null): ChangeSummary => ({
+    id, sessionId: "s", turnId, createdAt: "",
+    repositories: [{ repositoryId: "r", worktreeId: "w", name: "demo", baseRev: "a", headRev: "b", files: [] }],
+  });
+
+  it("places the list after the last item of its turn, before what came next", () => {
+    const transcript = toRows([user("u1"), agent("a1"), tool("c1"), user("u2")], -1);
+    const result = withDecisionRows(transcript, [], false, [summary("one", "t")]);
+    expect(result.map(({ key }) => key)).toEqual(["u1", "a1", "c1", "changes:one", "u2"]);
+    expect(result[3]).toMatchObject({ latest: true, after: TURN_GAP });
+    expect(result[2]).toMatchObject({ after: GROUP_GAP });
+  });
+
+  it("shows only the newest list open and drops an older one whose turn is gone", () => {
+    const transcript = toRows([user("u1"), agent("a1")], -1);
+    const result = withDecisionRows(transcript, [], false, [summary("old", "t"), summary("gone", "missing"), summary("new", "also-missing")]);
+    expect(result.map(({ key }) => key)).toEqual(["u1", "a1", "changes:old", "changes:new"]);
+    expect(result.filter((row) => "latest" in row).map((row) => "latest" in row && row.latest)).toEqual([false, true]);
+  });
+
+  it("puts the list before the decisions of the same turn", () => {
+    const transcript = toRows([user("u1"), agent("a1")], -1);
+    const decision = { id: "d1", turn_id: "t", seq: 1, state: "approved" } as unknown as Decision;
+    const result = withDecisionRows(transcript, [decision], false, [summary("one", "t")]);
+    expect(result.map(({ key }) => key)).toEqual(["u1", "a1", "changes:one", "decisions:t"]);
   });
 });
 

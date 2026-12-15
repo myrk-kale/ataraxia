@@ -124,6 +124,32 @@ pub struct ChangedFile {
     pub binary: bool,
 }
 
+/// What a chat's agent changed in one repository between two summaries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeRepo {
+    pub repository_id: RepositoryId,
+    pub worktree_id: WorktreeId,
+    pub name: String,
+    /// Snapshot of the working tree before the first turn of the range, and after the last.
+    pub base_rev: String,
+    pub head_rev: String,
+    pub files: Vec<ChangedFile>,
+}
+
+/// The list of files a chat's agent edited since the last time the chat showed one, kept so it
+/// can be shown again where it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeSummary {
+    pub id: String,
+    pub session_id: SessionId,
+    /// The turn it follows in the transcript.
+    pub turn_id: Option<String>,
+    pub created_at: String,
+    pub repositories: Vec<ChangeRepo>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CheckpointSource {
@@ -516,6 +542,9 @@ pub enum InsightEvent {
     },
     #[serde(rename_all = "camelCase")]
     Decisions { session_id: SessionId },
+    /// A chat has a new list of the files its agent changed.
+    #[serde(rename_all = "camelCase")]
+    ChangeSummary { session_id: SessionId },
     #[serde(rename_all = "camelCase")]
     DecisionThread { decision_id: DecisionId },
     #[serde(rename_all = "camelCase")]
