@@ -684,7 +684,13 @@ impl RemoteKeyVault {
         Ok(())
     }
 
-    pub fn save_push(&self, device_id: &str, endpoint: &str, p256dh: &str, auth: &str) -> Result<()> {
+    pub fn save_push(
+        &self,
+        device_id: &str,
+        endpoint: &str,
+        p256dh: &str,
+        auth: &str,
+    ) -> Result<()> {
         if device_id.is_empty() || device_id.len() > 64 {
             return Err(invalid("device id is not valid"));
         }
@@ -693,7 +699,9 @@ impl RemoteKeyVault {
             .decode(p256dh)
             .map_err(|_| invalid("push p256dh key is not valid base64url"))?;
         if pub_bytes.len() != 65 || pub_bytes[0] != 0x04 {
-            return Err(invalid("push p256dh key must be a 65-byte uncompressed P-256 point"));
+            return Err(invalid(
+                "push p256dh key must be a 65-byte uncompressed P-256 point",
+            ));
         }
         let auth_bytes = URL_SAFE_NO_PAD
             .decode(auth)
@@ -707,7 +715,9 @@ impl RemoteKeyVault {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        store.subscriptions.retain(|entry| entry.device_id != device_id);
+        store
+            .subscriptions
+            .retain(|entry| entry.device_id != device_id);
         store.subscriptions.push(StoredPushSubscription {
             device_id: device_id.to_string(),
             endpoint: endpoint.to_string(),
@@ -726,7 +736,9 @@ impl RemoteKeyVault {
         let _lock = self.registry_lock.lock();
         let mut store = self.load_push_store_locked()?;
         let before = store.subscriptions.len();
-        store.subscriptions.retain(|entry| entry.device_id != device_id);
+        store
+            .subscriptions
+            .retain(|entry| entry.device_id != device_id);
         if store.subscriptions.len() != before {
             self.save_push_store_locked(&store)?;
         }
@@ -736,7 +748,10 @@ impl RemoteKeyVault {
     pub fn has_push(&self, device_id: &str) -> Result<bool> {
         let _lock = self.registry_lock.lock();
         let store = self.load_push_store_locked()?;
-        Ok(store.subscriptions.iter().any(|entry| entry.device_id == device_id))
+        Ok(store
+            .subscriptions
+            .iter()
+            .any(|entry| entry.device_id == device_id))
     }
 
     pub fn list_pushes(&self) -> Result<Vec<StoredPushSubscription>> {
@@ -771,7 +786,11 @@ pub fn validate_push_endpoint(raw: &str) -> Result<String> {
             }
         }
         url::Host::Ipv6(ip) => {
-            if ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local() {
+            if ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+            {
                 return Err(invalid("push endpoint cannot target a private IP"));
             }
         }
