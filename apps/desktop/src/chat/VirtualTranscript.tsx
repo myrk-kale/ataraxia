@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { estimateRow, type DecisionRow, type Row } from "./rows";
+import { estimateRow, type ChangesRow, type DecisionRow, type Row } from "./rows";
 import { TranscriptRow } from "./TranscriptRow";
 import type { ConversationJump } from "../lib/search";
 
@@ -24,6 +24,7 @@ export function VirtualTranscript({
   sessionId,
   jumpTo,
   renderDecisions,
+  renderChanges,
   onFork,
 }: {
   rows: Row[];
@@ -32,6 +33,7 @@ export function VirtualTranscript({
   sessionId: string;
   jumpTo?: ConversationJump;
   renderDecisions?: (row: DecisionRow) => ReactNode;
+  renderChanges?: (row: ChangesRow) => ReactNode;
   /** Makes a new chat from a reply; without it, replies have no Fork button. */
   onFork?: (messageId: string) => void;
 }) {
@@ -87,7 +89,13 @@ export function VirtualTranscript({
               transform: `translateY(${virtual.start - margin}px)`,
             }}
           >
-            {"decisions" in row ? renderDecisions?.(row) : <TranscriptRow row={row} sessionId={sessionId} onFork={onFork} />}
+            {"decisions" in row ? (
+              renderDecisions?.(row)
+            ) : "changes" in row ? (
+              renderChanges?.(row)
+            ) : (
+              <TranscriptRow row={row} sessionId={sessionId} onFork={onFork} />
+            )}
           </div>
         );
       })}
