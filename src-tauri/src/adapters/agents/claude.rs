@@ -1226,9 +1226,27 @@ impl ClaudeShared {
 
     fn on_background_ended(&self, frame: &Value) {
         let text = |key: &str| frame.get(key).and_then(Value::as_str).unwrap_or_default();
-        let Some(title) = self.state.lock().background.remove(text("task_id")) else {
+        let ok = !matches!(text("status"), "failed" | "error" | "killed" | "stopped");
+        let mut state = self.state.lock();
+        let Some(title) = state.background.remove(text("task_id")) else {
+            // A background subagent: its transcript file never gets the final answer written to
+            // it, so this notice is the only sign that it ended.
+            let tool_use_id = text("tool_use_id");
+            let Some(title) = state.subagent_titles.get(tool_use_id).cloned() else {
+                return;
+            };
+            if let Some((_, stop)) = state.tails.get(tool_use_id) {
+                stop.store(true, Ordering::SeqCst);
+            }
+            drop(state);
+            (self.emit)(BackendEvent::Subagent {
+                id: tool_use_id.to_string(),
+                title,
+                update: SubagentUpdate::Done { ok },
+            });
             return;
         };
+        drop(state);
         let summary = text("summary");
         if !summary.is_empty() {
             (self.emit)(BackendEvent::Subagent {
@@ -1242,9 +1260,7 @@ impl ClaudeShared {
         (self.emit)(BackendEvent::Subagent {
             id: text("task_id").to_string(),
             title,
-            update: SubagentUpdate::Done {
-                ok: !matches!(text("status"), "failed" | "error" | "killed"),
-            },
+            update: SubagentUpdate::Done { ok },
         });
     }
 

@@ -105,6 +105,12 @@ impl Engine {
         let _ = self.monitors.shell.set(shell);
     }
 
+    /// Whether any monitor is running now: the machine must not sleep under it, or the command it
+    /// watches is cut and nothing wakes the chat when it would have ended.
+    pub(crate) fn monitors_running(&self) -> bool {
+        !self.monitors.cancels.lock().is_empty()
+    }
+
     /// Lets the monitors reach the engine from their own threads. `start_scheduler` does it.
     pub fn monitors_attach(self: &Arc<Self>) {
         let _ = self.monitors.engine.set(Arc::downgrade(self));

@@ -175,8 +175,13 @@ def run_background():
     entry("user", "Explore the repo")
     entry("assistant", [{"type": "tool_use", "id": "tb1", "name": "Grep", "input": {"pattern": "main"}}])
     entry("user", [{"type": "tool_result", "tool_use_id": "tb1", "content": "src/main.rs"}])
-    entry("assistant", [{"type": "text", "text": "Found 1 entry point."}], stop_reason="end_turn")
-    time.sleep(0.2)
+    # The real CLI does not write the subagent's final answer with end_turn to this file: the
+    # notification below is the only sign that it ended.
+    entry("assistant", [{"type": "text", "text": "Found 1 entry point."}])
+    # Long enough for the tail (polling every 150 ms) to have read the answer first.
+    time.sleep(0.5)
+    send({"type": "system", "subtype": "task_notification", "task_id": "a241b83d", "tool_use_id": agent_id,
+          "status": "completed", "output_file": path, "summary": "Agent \"Explorar a codebase\" completed"})
     # The notification wakes the main agent: a turn nobody asked for.
     stream_text(["The subagent finished."], "msg_late")
     send({"type": "assistant", "parent_tool_use_id": None,

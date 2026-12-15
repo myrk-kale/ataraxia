@@ -3507,6 +3507,32 @@ fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
 }
 
 #[test]
+fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
+    let (w, _) = monitor_world(|_| Script {
+        after: Some(Duration::from_secs(30)),
+        code: 0,
+        output: "",
+    });
+    w.host.start_session(&w.session).unwrap();
+    assert_eq!(w.engine.pending_work(), None);
+    let monitor = w
+        .engine
+        .monitor_add(w.session.id, spec("gh run watch 1", false, 600))
+        .unwrap();
+    assert_eq!(
+        w.engine.pending_work(),
+        Some("a monitor is waiting on a command")
+    );
+    w.engine
+        .monitor_cancel(w.session.id, monitor.short_id())
+        .unwrap();
+    wait_for("the cancelled monitor to stop holding the machine", || {
+        (!w.engine.monitors_running()).then_some(())
+    });
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
 fn a_monitor_that_fails_says_the_exit_code() {
     let (w, _) = monitor_world(|_| Script {
         after: Some(Duration::from_millis(10)),
