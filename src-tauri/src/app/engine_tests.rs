@@ -2353,6 +2353,68 @@ fn stopping_a_turn_holds_the_queue_until_the_user_decides() {
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
+/// The turn sits in reasoning, as far as the host can tell.
+fn ponder(w: &World) {
+    w.host.start_session(&w.session).unwrap();
+    w.host
+        .prompt(&w.session.id, "ATARAXIA_TASK:ponder what to do")
+        .unwrap();
+    wait_for("the model to start reasoning", || {
+        w.host
+            .snapshot(&w.session.id)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(m) if m.role == ChatRole::Reasoning))
+            .then_some(())
+    });
+}
+
+#[test]
+fn a_turn_that_thinks_too_long_is_stopped_and_told_to_continue() {
+    let w = world();
+    ponder(&w);
+    w.engine.enqueue(w.session.id, "later", Vec::new()).unwrap();
+
+    // Not yet: the limit is longer than it has been thinking.
+    w.engine.thinking_tick(std::time::Duration::from_secs(3600));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(user_texts(&w), ["ATARAXIA_TASK:ponder what to do"]);
+
+    w.engine.thinking_tick(std::time::Duration::ZERO);
+    // The fake agent's turn on the order asks for a permission; once it is given the turn ends
+    // well and the queue goes on.
+    approve(&w, next_request(&w, None));
+    let texts = wait_for("the order to continue and then the queued message", || {
+        let texts = user_texts(&w);
+        (texts.len() == 3).then_some(texts)
+    });
+    assert!(
+        texts[1].starts_with("Ataraxia stopped your last turn"),
+        "{texts:?}"
+    );
+    assert_eq!(texts[2], "later", "the queue went on behind it");
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn stopping_a_long_thought_leaves_a_queue_the_person_paused_paused() {
+    let w = world();
+    ponder(&w);
+    w.engine.enqueue(w.session.id, "later", Vec::new()).unwrap();
+    w.engine.queue_set_paused(w.session.id, true).unwrap();
+
+    w.engine.thinking_tick(std::time::Duration::ZERO);
+    wait_for("the order to continue", || {
+        (user_texts(&w).len() == 2).then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(user_texts(&w).len(), 2, "the paused queue did not go on");
+    assert_eq!(queued_texts(&w), ["later"]);
+    assert!(w.engine.queue(w.session.id).paused);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
 #[test]
 fn an_agent_that_left_something_undone_holds_the_queue_when_its_turn_ends() {
     let w = world();
