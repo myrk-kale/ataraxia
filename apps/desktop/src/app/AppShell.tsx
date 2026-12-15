@@ -103,7 +103,6 @@ import { SettingsDialog } from "./SettingsDialog";
 import { revealProject, setProjectRoot } from "./reveal";
 import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
-import { writeHandoffForSwitch } from "../lib/handoff";
 import { useUsageLimitStop } from "./UsageLimitGuard";
 import { RulesRuntime } from "../rules/RulesRuntime";
 import { UpdatePrompt } from "./UpdatePrompt";
@@ -826,12 +825,8 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      // The model the chat is leaving writes what the next one needs to know; if it cannot, the
-      // switch still goes through with the conversation saved for the new agent to read.
-      await writeHandoffForSwitch(
-        selectedSession,
-        `the user switched this chat from ${PROVIDER_LABELS[selectedSession.provider]} to ${PROVIDER_LABELS[next]}.`,
-      ).catch(() => undefined);
+      // Switching does not ask the model to write anything: the app saves the conversation for the
+      // new agent to read. A handoff written by the model is what /handoff is for.
       const updated = await agentSwitchProvider(selectedSession.id, next);
       setWorkspace((current) => ({
         ...current,

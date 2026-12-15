@@ -556,6 +556,7 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
           hint: capabilities?.compact_instructions ? "[instructions]" : null,
           source: "Ataraxia",
         },
+        { kind: "command", name: "handoff", description: "Have this chat's model write a handoff of the conversation", hint: null, source: "Ataraxia" },
         { kind: "command", name: "stop", description: "Stop the current run", hint: null, source: "Ataraxia" },
       ];
     }
