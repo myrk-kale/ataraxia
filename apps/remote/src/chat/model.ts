@@ -8,6 +8,7 @@
 import type {
   ChatView,
   RemoteAgentEvent,
+  RemoteImage,
   RemoteItem,
   RemotePermission,
   RemoteQueueState,
@@ -15,7 +16,12 @@ import type {
   RemoteStatus,
 } from "@ataraxia/remote-core";
 
-export type Item = RemoteItem & { pending?: boolean };
+/** A picture of a message: its id on the computer, or the one the phone made while the computer has not answered yet. */
+export type ItemImage = RemoteImage & { src?: string };
+
+export type Item =
+  | (Extract<RemoteItem, { kind: "tool" }> & { pending?: boolean })
+  | (Omit<Extract<RemoteItem, { kind: "message" }>, "images"> & { images?: ItemImage[]; pending?: boolean });
 
 export const EMPTY_QUEUE: RemoteQueueState = { items: [], paused: false, reason: null };
 
@@ -77,7 +83,7 @@ export const initialState: ChatState = {
 export type Action =
   | { type: "loaded"; view: ChatView }
   | { type: "event"; event: RemoteAgentEvent }
-  | { type: "optimistic"; id: string; text: string }
+  | { type: "optimistic"; id: string; text: string; images?: ItemImage[] }
   | { type: "rollback"; id: string }
   | { type: "queue"; queue: RemoteQueuedItem[] | RemoteQueueState }
   | { type: "resolved"; requestId: string }
@@ -86,14 +92,20 @@ export type Action =
 
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
-function appendDelta(items: Item[], role: string, turnId: string, text: string): Item[] {
+function imagesOf(value: unknown): ItemImage[] {
+  return Array.isArray(value)
+    ? value.filter((image): image is ItemImage => typeof image?.id === "string" && typeof image?.name === "string" && typeof image?.mime === "string")
+    : [];
+}
+
+function appendDelta(items: Item[], role: string, turnId: string, text: string, images: ItemImage[] = []): Item[] {
   const last = items[items.length - 1];
   if (last && last.kind === "message" && last.role === role && last.turnId === turnId) {
     return [...items.slice(0, -1), { ...last, text: last.text + text }];
   }
   return [
     ...items,
-    { kind: "message", id: `${turnId}:${items.length}`, role: role as "user", text, turnId },
+    { kind: "message", id: `${turnId}:${items.length}`, role: role as "user", text, turnId, ...(images.length > 0 ? { images } : {}) },
   ];
 }
 
@@ -122,7 +134,18 @@ export function reducer(state: ChatState, action: Action): ChatState {
         ...state,
         status: "working",
         error: null,
-        items: [...state.items, { kind: "message", id: action.id, role: "user", text: action.text, turnId: null, pending: true }],
+        items: [
+          ...state.items,
+          {
+            kind: "message",
+            id: action.id,
+            role: "user",
+            text: action.text,
+            turnId: null,
+            pending: true,
+            ...(action.images && action.images.length > 0 ? { images: action.images } : {}),
+          },
+        ],
       };
     case "rollback":
       return { ...state, status: "ready", items: state.items.filter((item) => !(item.kind === "message" && item.id === action.id)) };
@@ -151,16 +174,20 @@ export function reducer(state: ChatState, action: Action): ChatState {
             const shown = state.items.find(
               (item) => item.kind === "message" && item.pending && item.role === "user" && item.text.trim() === text.trim(),
             );
-            if (shown) {
+            if (shown && shown.kind === "message") {
+              // The pictures are the computer's now; the phone's copies keep showing until they load.
+              const sent = imagesOf(event.images).map((image, index) => ({ ...image, ...(shown.images?.[index]?.src ? { src: shown.images[index]!.src } : {}) }));
               return {
                 ...state,
                 items: state.items.map((item) =>
-                  item === shown ? ({ ...item, pending: false, turnId: str(event.turnId) } as Item) : item,
+                  item === shown
+                    ? ({ ...item, pending: false, turnId: str(event.turnId), ...(sent.length > 0 ? { images: sent } : {}) } as Item)
+                    : item,
                 ),
               };
             }
           }
-          return { ...state, items: appendDelta(state.items, role, str(event.turnId), text) };
+          return { ...state, items: appendDelta(state.items, role, str(event.turnId), text, role === "user" ? imagesOf(event.images) : []) };
         }
         case "tool":
           return {

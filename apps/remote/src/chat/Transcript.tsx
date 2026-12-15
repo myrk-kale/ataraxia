@@ -1,21 +1,22 @@
 import clsx from "clsx";
 import { Check, ChevronRight, Copy, Loader2, X } from "lucide-react";
 import { memo, useEffect, useState } from "react";
-import type { RemoteImage } from "@ataraxia/remote-core";
 import { summarizeTool } from "../lib/format";
 import { useConnection } from "../lib/connection";
 import { Loader } from "../ui/primitives";
 import { Markdown } from "./Markdown";
-import type { Item } from "./model";
+import type { Item, ItemImage } from "./model";
 
 const SAFE_DATA_IMAGE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i;
 
-function Photo({ sessionId, image }: { sessionId: string; image: RemoteImage }) {
+function Photo({ sessionId, image }: { sessionId: string; image: ItemImage }) {
   const { call, status } = useConnection();
-  const [src, setSrc] = useState<string | null>(null);
+  const [loaded, setSrc] = useState<string | null>(null);
+  // What the phone made of the picture is shown at once; the computer's copy replaces it once it arrives.
+  const src = loaded ?? image.src ?? null;
   const connected = status.kind === "connected";
   useEffect(() => {
-    if (!connected || src) {
+    if (!connected || loaded || image.src) {
       return;
     }
     let live = true;
@@ -30,7 +31,7 @@ function Photo({ sessionId, image }: { sessionId: string; image: RemoteImage }) 
     return () => {
       live = false;
     };
-  }, [call, connected, image.id, sessionId, src]);
+  }, [call, connected, image.id, image.src, loaded, sessionId]);
   return src ? (
     <img src={src} alt={image.name} className="max-h-60 rounded-2xl border border-line object-cover shadow-lift" />
   ) : (
