@@ -500,6 +500,12 @@ pub trait Git: Send + Sync {
     fn list_files(&self, _worktree: &Path) -> Result<Vec<String>> {
         unsupported("list_files")
     }
+
+    /// The hidden files (a name that starts with a dot, `.env` say) that git leaves out of
+    /// `list_files` because they are ignored. Only files: an ignored folder (`.venv`) is not walked.
+    fn list_ignored_hidden_files(&self, _worktree: &Path) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
