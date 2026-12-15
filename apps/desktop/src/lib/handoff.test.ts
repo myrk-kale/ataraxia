@@ -10,7 +10,7 @@ import {
   stopAllAndHandoff,
   isWritingHandoff,
   wasWorking,
-  writeHandoffForSwitch,
+  writeHandoffNow,
   type HandoffInput,
 } from "./handoff";
 
@@ -229,7 +229,7 @@ describe("stopAllAndHandoff", () => {
   });
 });
 
-describe("writeHandoffForSwitch", () => {
+describe("writeHandoffNow", () => {
   const chat = { id: "switching", title: "Switching" } as ChatSession;
 
   beforeEach(() => {
@@ -244,11 +244,11 @@ describe("writeHandoffForSwitch", () => {
       if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
       return Promise.resolve({ byModel: true });
     });
-    await writeHandoffForSwitch(chat, "the user switched this chat.");
+    expect(await writeHandoffNow(chat, "the user asked for a handoff.")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("agent_write_handoff", {
       sessionId: "switching",
-      reason: "the user switched this chat.",
-      summary: expect.stringContaining("Stopped: the user switched this chat."),
+      reason: "the user asked for a handoff.",
+      summary: expect.stringContaining("Stopped: the user asked for a handoff."),
     });
     expect(invoke.mock.calls.some(([command]) => command === "agent_cancel")).toBe(false);
   });
@@ -261,7 +261,7 @@ describe("writeHandoffForSwitch", () => {
       if (command === "agent_queue") return Promise.resolve({ items: [], paused: false });
       return Promise.resolve();
     });
-    await writeHandoffForSwitch(chat, "switched");
+    expect(await writeHandoffNow(chat, "asked")).toBe(false);
     expect(invoke.mock.calls.some(([command]) => command === "agent_write_handoff")).toBe(false);
   });
 });
