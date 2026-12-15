@@ -224,7 +224,7 @@ export const SLIDES: readonly Slide[] = [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
       "Pick a workspace, follow its chats, answer questions, stop agents, pin or hide sessions with Undo",
       "Grant full desktop access to a paired device to use windows, folders and the browser from your phone",
-      "No account: host keys stay in your OS keychain, encrypted end to end with post-quantum cryptography",
+      "No account: host keys stay on this computer in a file only you can read, encrypted end to end with post-quantum cryptography",
     ],
     visual: { scene: "remote-phone" },
   },

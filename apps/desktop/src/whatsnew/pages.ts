@@ -53,7 +53,7 @@ export const PAGES: readonly Slide[] = [
     points: [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
       "Follow every chat, answer a question, stop an agent or start a chat; allowing a command asks for face or fingerprint",
-      "No account. Host keys live in your OS keychain, with end-to-end post-quantum encryption straight to the computer",
+      "No account. Host keys stay on this computer in a file only you can read, with end-to-end post-quantum encryption straight to the computer",
     ],
     visual: { scene: "remote" },
   },
