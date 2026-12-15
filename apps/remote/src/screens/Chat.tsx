@@ -407,7 +407,6 @@ export function Chat({
           profile={chat?.profile ?? null}
           agents={agents}
           onPickAgent={(provider, profile) => void handlePickAgent(provider, profile)}
-          status={state.status}
           model={chat?.model ?? null}
           models={state.options?.models ?? []}
           effort={chat?.effort ?? null}

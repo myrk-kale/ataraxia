@@ -1,7 +1,11 @@
 import type { Overview, RemoteChat, RemoteProvider } from "@ataraxia/remote-core";
 import { PROVIDER_LABELS } from "../lib/format";
 
-/** One thing a chat can run on: a harness, with the profile (usually an account) it starts under. */
+/**
+ * One thing a chat can run on: a harness, with the profile (usually an account) it starts under.
+ * `display` is what the trigger says: nothing for a harness (its mark says it, and the header names
+ * it), the profile's name for a profile. A phone has no room for more.
+ */
 export type AgentChoice = { value: string; provider: RemoteProvider; profile: string | null; label: string; display: string };
 
 const SEPARATOR = "|";
@@ -25,7 +29,7 @@ export function agentChoices(overview: Overview | null, chat: Pick<RemoteChat, "
   for (const provider of overview?.providers ?? []) {
     if (!provider.available || provider.kind === "fake") continue;
     const name = PROVIDER_LABELS[provider.kind];
-    choices.push({ value: agentValue(provider.kind, null), provider: provider.kind, profile: null, label: name, display: name });
+    choices.push({ value: agentValue(provider.kind, null), provider: provider.kind, profile: null, label: name, display: "" });
     for (const profile of profiles.filter((item) => item.provider === provider.kind)) {
       choices.push({
         value: agentValue(provider.kind, profile.id),
@@ -38,7 +42,7 @@ export function agentChoices(overview: Overview | null, chat: Pick<RemoteChat, "
   }
   if (chat && !choices.some((item) => item.value === agentValue(chat.provider, chat.profile ?? null))) {
     const name = PROVIDER_LABELS[chat.provider];
-    choices.push({ value: agentValue(chat.provider, chat.profile ?? null), provider: chat.provider, profile: chat.profile ?? null, label: name, display: name });
+    choices.push({ value: agentValue(chat.provider, chat.profile ?? null), provider: chat.provider, profile: chat.profile ?? null, label: name, display: "" });
   }
   return choices;
 }
