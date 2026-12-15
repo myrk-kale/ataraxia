@@ -1,7 +1,7 @@
 //! Keeps the machine awake while there is work the app has to see through.
 //!
 //! The operating system decides when to sleep from its own idle clock, which knows nothing about
-//! agents. Here the app says when it is not idle: an agent working, a message waiting in a queue, a schedule that will fire, a background command it waits on, a wait for a usage limit to lift.
+//! agents. Here the app says when it is not idle: an agent working, a message waiting in a queue, a schedule that will fire, a background command it waits on, a monitor watching a command, a wait for a usage limit to lift.
 //! It counts every chat of every workspace, not only the one on screen.
 
 use std::sync::{Arc, Weak};
@@ -52,6 +52,11 @@ impl Engine {
         // back when it ends.
         if self.runtime.has_background_work() {
             return Some("an agent is waiting on a background task");
+        }
+        // A monitor runs outside the agent's turn, so the chat can be idle while it watches a CI
+        // run or a deploy; the agent is woken only when it ends.
+        if self.monitors_running() {
+            return Some("a monitor is waiting on a command");
         }
         if !self.rate_waits.lock().is_empty() {
             return Some("waiting for a usage limit to lift");
