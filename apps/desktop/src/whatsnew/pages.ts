@@ -9,6 +9,54 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "chat-changes",
+    eyebrow: "New in 0.47",
+    title: "What the agent changed, right in the chat",
+    problem: "When an agent finished, you had to open the Code tab to learn which files it had touched.",
+    points: [
+      "When the work ends and nothing is queued, the chat lists the files changed since the last list it showed",
+      "Click a file to see its hunks, before and after side by side; a big change opens in a window that scrolls",
+      "The first list covers the whole chat; your own edits between turns are left out",
+    ],
+    visual: { scene: "chat-changes" },
+  },
+  {
+    id: "handoff-command",
+    eyebrow: "New in 0.47",
+    title: "A handoff when you ask for it",
+    problem: "Changing agent used to make the model you were leaving stop and write a note, whether you wanted one or not.",
+    points: [
+      "Switching a chat to another agent now just saves the conversation for the new one to read",
+      "Type /handoff, like /compact, to have the chat's own model write the handoff on demand",
+      "The note goes in front of the chat's next message, or of the first one the next agent gets",
+    ],
+    visual: { scene: "handoff-command" },
+  },
+  {
+    id: "thinking-limit",
+    eyebrow: "New in 0.47",
+    title: "No more endless thinking",
+    problem: "A model could sit in reasoning for many minutes while you waited on something that might never come out.",
+    points: [
+      "After five minutes of reasoning with nothing else said, Ataraxia stops the turn",
+      "It then tells the agent to continue and keep further reasoning short",
+      "The order goes ahead of your queue, and a queue you paused stays paused",
+    ],
+    visual: { scene: "thinking-limit" },
+  },
+  {
+    id: "remote-push",
+    eyebrow: "New in 0.47",
+    title: "Your phone taps you on the shoulder",
+    problem: "A phone app that only shows the chat when you open it misses the moment an agent needs you.",
+    points: [
+      "Notifications for permissions, questions, a paused queue and decisions to review, end to end encrypted",
+      "The phone chat now shows rich blocks, thinking, pickers, branches and the queue, as the desktop does",
+      "The computer keeps its host keys in a private file instead of asking for your password after each update",
+    ],
+    visual: { scene: "remote-push" },
+  },
+  {
     id: "remote-phone",
     eyebrow: "New in 0.46",
     title: "A phone app that feels like one",
