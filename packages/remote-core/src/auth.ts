@@ -46,6 +46,8 @@ const LEVELS: Record<string, Level> = {
   "chat.queueSendNow": 1,
   "chat.cancel": 1,
   "chat.configure": 1,
+  "chat.setProfile": 1,
+  "chat.switchProvider": 1,
   "git.fetch": 1,
   "git.switch": 1,
   "git.createWorktree": 1,

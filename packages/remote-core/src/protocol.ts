@@ -23,6 +23,8 @@ export type RemoteChat = {
   status: RemoteStatus;
   model: string | null;
   effort?: string | null;
+  /** The launch profile (usually an account) the chat's harness starts with; null is the default. */
+  profile?: string | null;
   workspaceId: string | null;
   repositoryId: string;
   worktreeId: string;
@@ -34,6 +36,9 @@ export type RemoteRepository = { id: string; name: string };
 export type RemoteWorkspace = { id: string; name: string; repositoryIds: string[] };
 export type RemoteWorktree = { id: string; repositoryId: string; branch: string | null };
 
+/** A way of starting a harness the person set up on the computer. The command it runs stays there. */
+export type RemoteProfile = { id: string; provider: RemoteProvider; name: string; color: string };
+
 export type Overview = {
   host: { name: string; version: string };
   repositories: RemoteRepository[];
@@ -41,6 +46,7 @@ export type Overview = {
   worktrees: RemoteWorktree[];
   chats: RemoteChat[];
   providers: { kind: RemoteProvider; name: string; available: boolean }[];
+  profiles?: RemoteProfile[];
 };
 
 export type RemoteImage = { id: string; name: string; mime: string };
@@ -203,6 +209,10 @@ export type Methods = {
   "chat.queuePause": { params: { sessionId: string; paused: boolean }; result: RemoteQueueState };
   "chat.queueSendNow": { params: { sessionId: string; id: string }; result: RemoteQueueState };
   "chat.configure": { params: { sessionId: string; model: string | null; effort: string | null }; result: null };
+  /** The profile the chat's harness starts with from its next message on (null: the default). */
+  "chat.setProfile": { params: { sessionId: string; profile: string | null }; result: null };
+  /** Moves the chat to another harness; the computer saves the conversation for the new one to read. */
+  "chat.switchProvider": { params: { sessionId: string; provider: RemoteProvider }; result: null };
   "chat.attachment": { params: { sessionId: string; id: string }; result: string };
   /** Commands, skills, MCP items, files, and conversations for `/` and `@` pickers. */
   "chat.picker": {
