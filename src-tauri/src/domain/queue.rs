@@ -22,4 +22,8 @@ pub struct MessageQueue {
     /// What the agent said was pending when it asked for the pause.
     #[serde(default)]
     pub reason: Option<String>,
+    /// Rises with every change: of two copies of a queue, the one with the higher number is the
+    /// current one.
+    #[serde(default)]
+    pub revision: u64,
 }

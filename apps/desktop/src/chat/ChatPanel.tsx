@@ -68,7 +68,7 @@ import { ComposerPicker } from "./ComposerPicker";
 import { ModeSelect, type ChatMode } from "./ModeSelect";
 import { useBackground } from "./background";
 import { Hero } from "./Hero";
-import { useWritingHandoff } from "../lib/handoff";
+import { useWritingHandoff, writeHandoffNow } from "../lib/handoff";
 import { Loader } from "./Loader";
 import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
@@ -615,6 +615,7 @@ export function ChatPanel({
           `/workspace — switch to the previous workspace (${onPreviousWorkspace ? "available" : "unavailable here"})`,
           `/new — create a new chat and keep this one (${onNewSession ? "available" : "unavailable here"})`,
           `/compact${provider?.capabilities.compact_instructions ? " [instructions]" : ""} — compact this conversation (${provider?.capabilities.compact ? "available" : "unavailable"})`,
+          `/handoff — have this chat's model write a handoff of the conversation (${busy ? "wait for the run or /stop it" : "available"})`,
           `/stop — stop the current run (${busy ? "available" : "no run active"})`,
           "/pet — show or hide the pet (available)",
         ].join("\n"),
@@ -663,6 +664,26 @@ export function ChatPanel({
         setAttachNotice(`${provider.display_name} does not accept instructions for compaction.`);
         return;
       }
+    }
+    if (commandName === "handoff") {
+      if (text !== "/handoff") {
+        setAttachNotice("Use /handoff without arguments.");
+        return;
+      }
+      if (busy || writingHandoff) {
+        setAttachNotice(busy ? "Wait for the run to finish, or /stop it, before writing a handoff." : "A handoff is already being written.");
+        return;
+      }
+      setDraft("");
+      setAttachNotice(null);
+      try {
+        if (!(await writeHandoffNow(session, "the user asked for a handoff of this conversation."))) {
+          setAttachNotice("There is nothing to hand off yet.");
+        }
+      } catch (err) {
+        dispatch({ type: "failed", message: errorText(err) });
+      }
+      return;
     }
     if (commandName === "stop" && text !== "/stop") {
       setAttachNotice("Use /stop without arguments.");

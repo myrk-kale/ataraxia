@@ -159,16 +159,16 @@ async function writeWithModel(sessionId: SessionId, reason: string, note: string
 }
 
 /**
- * The handoff of a chat that is not being stopped, for when it changes harness: written by the
- * model it is leaving, and kept for the first message after the change. A chat with nothing said
- * has nothing to hand off.
+ * The handoff of a chat that is not being stopped, for /handoff: written by the chat's own model,
+ * and kept for the next message of the chat (or for the agent that takes it over after a change of
+ * harness). Resolves to false when nothing was said, so there is nothing to hand off.
  */
-export async function writeHandoffForSwitch(session: ChatSession, reason: string): Promise<void> {
+export async function writeHandoffNow(session: ChatSession, reason: string): Promise<boolean> {
   const [snapshot, queue] = await Promise.all([
     agentGetSnapshot(session.id).catch(() => null),
     agentQueue(session.id).catch(() => EMPTY_QUEUE),
   ]);
-  if (!snapshot || snapshot.items.length === 0) return;
+  if (!snapshot || snapshot.items.length === 0) return false;
   const note = buildHandoff({
     title: session.title,
     status: snapshot.status,
@@ -180,6 +180,7 @@ export async function writeHandoffForSwitch(session: ChatSession, reason: string
     resetsAt: null,
   });
   await writeWithModel(session.id, reason, note);
+  return true;
 }
 
 const stopping = new Map<SessionId, Promise<StoppedChat | null>>();
