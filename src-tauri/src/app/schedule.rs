@@ -166,6 +166,7 @@ impl Engine {
                 engine.monitors_deliver();
                 engine.automations_tick();
                 engine.rate_limit_tick(now);
+                engine.thinking_tick(super::thinking::THINKING_LIMIT);
             }
         });
     }

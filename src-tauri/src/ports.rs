@@ -191,6 +191,12 @@ pub trait AgentRuntime: Send + Sync {
     fn status(&self, session_id: &SessionId) -> Result<SessionStatus> {
         Ok(self.snapshot(session_id)?.status)
     }
+    /// The chats whose model has been reasoning for longer than `longer_than` without saying or
+    /// doing anything else. Each is reported once for the stretch it is in.
+    fn stuck_thinking(&self, longer_than: std::time::Duration) -> Vec<SessionId> {
+        let _ = longer_than;
+        Vec::new()
+    }
     /// The status of every agent process that is alive, helpers included.
     fn live_statuses(&self) -> Vec<SessionStatus> {
         Vec::new()

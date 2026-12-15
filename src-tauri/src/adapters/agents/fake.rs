@@ -178,6 +178,23 @@ impl BackendSession for FakeSession {
     }
 
     fn prompt(&self, turn_id: TurnId, text: &str) -> Result<()> {
+        // A turn that reasons and never finishes, until it is cancelled (tests).
+        if text.contains("ATARAXIA_TASK:ponder") {
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.state.lock().cancel = Some(Arc::clone(&cancel));
+            let emit = Arc::clone(&self.emit);
+            thread::spawn(move || {
+                emit(BackendEvent::Reasoning {
+                    turn_id,
+                    text: "Let me think about this carefully.".into(),
+                });
+                while !cancel.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                emit(BackendEvent::TurnDone { turn_id, ok: false });
+            });
+            return Ok(());
+        }
         // A subagent task (tests): the answer says which mode it was started in and what it was told.
         if let Some((kind, body)) = subagent_task(text) {
             let cancel = Arc::new(AtomicBool::new(false));
