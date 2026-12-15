@@ -42,7 +42,11 @@ A phone whose authenticator has no PRF seals the seed with a non-extractable bro
 computer is told, and Settings shows it.
 
 The computer has an ECDSA P-256 identity and an ML-DSA-65 key managed exclusively in Rust and
-stored in the OS credential store (macOS Keychain, Windows DPAPI, or a `0600` file on Linux).
+stored on the computer: a `0600` file in a `0700` folder, left out of Time Machine, on macOS and
+Linux, and under Windows DPAPI on Windows. macOS used the Keychain until its item turned out to name each
+build of the app (Ataraxia has no Developer ID, so every update asked for the login password again); keys
+found there are moved to the file once, and a Keychain read that is refused never makes new keys. The file
+is read only if it is a regular file (never a link), and one that others could read is closed to them first.
 Private keys never enter the webview; phones pin both public keys.
 
 ## A session
@@ -86,8 +90,7 @@ takes effect on the next request. An unknown request is level 2.
   tampering, not against the NIST vectors.
 - A synced passkey (iCloud Keychain, Google Password Manager) is not "this phone only". The ML-DSA
   seed is, because the encrypted copy lives only in that phone's storage.
-- The computer's host keys are managed in Rust (macOS Keychain, Windows DPAPI, or a `0600` file on
-  Linux), and the signaling/WebRTC transport runs in a non-throttled hidden webview with macOS App
+- The computer's host keys are managed in Rust (a private `0600` file on macOS and Linux, Windows DPAPI), and the signaling/WebRTC transport runs in a non-throttled hidden webview with macOS App
   Nap inhibited so phones can connect even when no chat is running.
 - There is no TURN server: behind a network that blocks every direct path the sealed frames go
   through the Worker, which can only see their size and timing.
