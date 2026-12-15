@@ -456,7 +456,38 @@ impl Git for GitCli {
         files.dedup();
         Ok(files)
     }
+
+    fn list_ignored_hidden_files(&self, worktree: &Path) -> Result<Vec<String>> {
+        // `--directory` lists an ignored folder as one entry instead of walking it, so `.venv`
+        // or `node_modules` cost nothing; what is left are the ignored files.
+        let out = git_output(
+            &[
+                "ls-files",
+                "-o",
+                "-i",
+                "--exclude-standard",
+                "--directory",
+                "-z",
+            ],
+            Some(worktree),
+        )?;
+        let mut files: Vec<String> = out
+            .split('\0')
+            .filter(|item| !item.is_empty() && !item.ends_with('/'))
+            .filter(|item| {
+                let name = item.rsplit('/').next().unwrap_or(item);
+                name.starts_with('.') && !NOISE_HIDDEN.contains(&name)
+            })
+            .map(str::to_string)
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    }
 }
+
+/// Hidden files the system makes, not the project: never worth a row in the tree.
+const NOISE_HIDDEN: &[&str] = &[".DS_Store", ".localized", ".AppleDouble", "Thumbs.db"];
 
 /// The tree with nothing in it. Git knows it without having it stored.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -896,6 +927,32 @@ mod tests {
         );
         let listed = git.list_files(&repo).expect("list");
         assert!(listed.contains(&"new.txt".to_string()));
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn hidden_files_that_git_ignores_can_still_be_listed() {
+        let repo = temp_repo();
+        let git = GitCli;
+        std::fs::write(repo.join(".gitignore"), ".env*\n.venv/\n*.log\n.DS_Store\n").unwrap();
+        std::fs::write(repo.join(".env"), "TOKEN=1\n").unwrap();
+        std::fs::create_dir_all(repo.join("app")).unwrap();
+        std::fs::write(repo.join("app/.env.local"), "X=1\n").unwrap();
+        std::fs::write(repo.join("build.log"), "log\n").unwrap();
+        std::fs::write(repo.join(".DS_Store"), "x").unwrap();
+        std::fs::create_dir_all(repo.join(".venv/lib")).unwrap();
+        std::fs::write(repo.join(".venv/lib/x.py"), "x\n").unwrap();
+
+        let listed = git.list_files(&repo).unwrap();
+        assert!(
+            !listed.iter().any(|path| path.contains(".env")),
+            "git leaves them out"
+        );
+        assert_eq!(
+            git.list_ignored_hidden_files(&repo).unwrap(),
+            [".env", "app/.env.local"],
+            "ignored hidden files, not other ignored files, noise or the insides of ignored folders"
+        );
         let _ = std::fs::remove_dir_all(&repo);
     }
 
