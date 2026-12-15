@@ -6,6 +6,19 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- On the phone (Remote), an existing chat can move to another agent or to another profile of the same agent from
+  the composer. Moving to another agent saves the conversation for it to read, as on the computer. The change
+  waits for the current turn to end.
+
+### Fixed
+
+- Remote no longer drops after a few seconds in another app. For five minutes away, a lost connection is retried
+  at once and shown as connecting, never as offline; coming back checks the link immediately and reconnects.
+- The computer waits five minutes, not 70 seconds, before it drops a phone that stopped answering (a phone in the
+  background does not send its pings).
+
 ## [0.47.0] - 2026-12-15
 
 ### Added

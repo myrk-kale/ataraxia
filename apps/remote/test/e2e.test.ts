@@ -260,4 +260,32 @@ describe("remote mode, end to end", () => {
     phone.client.disconnect();
     again.host.stop();
   });
+
+  it("while the page is away a lost connection is only a pause, and coming back reconnects at once", async () => {
+    const pc = makeHost();
+    await pc.host.start();
+    await pc.host.startPairing();
+    const seen: string[] = [];
+    const phone = makePhone();
+    const { client } = phone;
+    const { pairing } = await pairPhone(pc, phone, "Pixel");
+    await pc.host.approvePairing();
+    await pairing;
+
+    await client.connect();
+    await until(() => phone.status().kind === "connected", "the first session", 12_000);
+    const watch = setInterval(() => seen.push(phone.status().kind), 5);
+    client.away();
+    pc.host.stop();
+    await until(() => phone.status().kind !== "connected", "the phone to notice");
+    // The computer is back while the page is still away.
+    const again = makeHost(pc.saved());
+    await again.host.start();
+    client.back();
+    await until(() => phone.status().kind === "connected", "the phone to come back", 30_000);
+    clearInterval(watch);
+    expect(seen).not.toContain("offline");
+    client.disconnect();
+    again.host.stop();
+  });
 });

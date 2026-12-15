@@ -6,6 +6,7 @@ import { PROVIDER_LABELS, prepareImage } from "../lib/format";
 import { ProviderMark } from "../ui/ProviderMark";
 import { StatusDot } from "../ui/primitives";
 import { QuietSelect } from "../ui/Select";
+import { agentValue, parseAgentValue, type AgentChoice } from "./agents";
 import { PickerList } from "./PickerList";
 import { useRemotePicker } from "./useRemotePicker";
 
@@ -38,6 +39,8 @@ function effortCopy(effort: string): { full: string; short: string } {
 export function Composer({
   sessionId,
   provider,
+  profile = null,
+  agents = [],
   status,
   model,
   models,
@@ -49,9 +52,13 @@ export function Composer({
   onStop,
   onPickModel,
   onPickEffort,
+  onPickAgent,
 }: {
   sessionId: string;
   provider: RemoteProvider | null;
+  profile?: string | null;
+  /** The harnesses and profiles the chat can move to. */
+  agents?: AgentChoice[];
   status: RemoteStatus;
   model: string | null;
   models: { id: string; label: string; efforts?: string[] }[];
@@ -63,6 +70,7 @@ export function Composer({
   onStop: () => void;
   onPickModel?: (model: string | null) => void;
   onPickEffort?: (effort: string | null) => void;
+  onPickAgent?: (provider: RemoteProvider, profile: string | null) => void;
 }) {
   const [draftState, setDraftState] = useState(() => ({ id: sessionId, text: loadDraft(sessionId) }));
   const text = draftState.id === sessionId ? draftState.text : loadDraft(sessionId);
@@ -256,6 +264,20 @@ export function Composer({
 
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             {provider ? <ProviderMark provider={provider} size={17} /> : null}
+            {provider && onPickAgent && agents.length > 1 ? (
+              <QuietSelect
+                aria-label="Agent and profile"
+                disabled={busy || disabled}
+                title={busy ? "Wait for the current turn to finish" : "Move this chat to another agent or profile"}
+                value={agentValue(provider, profile)}
+                onChange={(value) => {
+                  const next = parseAgentValue(value);
+                  onPickAgent(next.provider, next.profile);
+                }}
+                options={agents.map((item) => ({ value: item.value, label: item.label, display: item.display }))}
+                className="min-h-11 max-w-[42%] shrink-0 px-1 text-[13px] font-semibold text-ink"
+              />
+            ) : null}
             <StatusDot status={status} />
             {models.length > 0 && onPickModel ? (
               <QuietSelect

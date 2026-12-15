@@ -39,6 +39,10 @@ const overview = {
     { kind: "claude", name: "Claude Code", available: true },
     { kind: "codex", name: "Codex", available: true },
   ],
+  profiles: [
+    { id: "00000000-0000-4000-8000-000000000001", provider: "claude", name: "Work", color: "#3b82f6" },
+    { id: "00000000-0000-4000-8000-000000000002", provider: "claude", name: "Personal", color: "#22c55e" },
+  ],
 } as unknown as Overview;
 
 const items: RemoteItem[] = [
@@ -130,6 +134,9 @@ export async function startDemo(): Promise<void> {
           return { worktreeId: "t1", branch: String(p.branch ?? p.name ?? "main") };
         case "push.status":
           return { vapidPublicKey: "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U", subscribed: false };
+        case "chat.setProfile":
+        case "chat.switchProvider":
+          return null;
         case "push.subscribe":
         case "push.unsubscribe":
           return null;

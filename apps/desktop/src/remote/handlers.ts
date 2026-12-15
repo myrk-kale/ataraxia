@@ -15,6 +15,7 @@ import type {
   RemoteItem,
   RemoteMentionChat,
   RemoteMentionPath,
+  RemoteProfile,
   RemoteProvider,
   RemotePushStatus,
   RemoteQueueState,
@@ -97,6 +98,7 @@ type Session = {
   provider: RemoteProvider;
   model: string | null;
   effort?: string | null;
+  profile?: string | null;
   agent: string | null;
   workspace_id?: string | null;
   repository_id: string;
@@ -193,12 +195,14 @@ export function createHandler(context: Context) {
   return async (method: string, raw: unknown): Promise<unknown> => {
     switch (method as MethodName) {
       case "overview": {
-        const [overview, providers] = await Promise.all([
-          invoke<Omit<Overview, "providers">>("remote_overview"),
+        const [overview, providers, profiles] = await Promise.all([
+          invoke<Omit<Overview, "providers" | "profiles">>("remote_overview"),
           invoke<{ kind: RemoteProvider; display_name: string; available: boolean }[]>("agent_list_providers"),
+          invoke<{ profiles: (RemoteProfile & { command?: string })[] }>("profiles_list").catch(() => null),
         ]);
         return {
           ...overview,
+          profiles: (profiles?.profiles ?? []).map(({ id, provider, name, color }) => ({ id, provider, name, color })),
           providers: providers.map((provider) => ({
             kind: provider.kind,
             name: provider.display_name,
@@ -273,6 +277,7 @@ export function createHandler(context: Context) {
           status: snapshot.status,
           model: session.model,
           effort: session.effort ?? null,
+          profile: session.profile ?? null,
           workspaceId: session.workspace_id ?? null,
           repositoryId: session.repository_id,
           worktreeId: session.worktree_id,
@@ -427,6 +432,24 @@ export function createHandler(context: Context) {
           effort: typeof params.effort === "string" ? params.effort.slice(0, 128) : null,
           agent: session.agent,
         });
+        return null;
+      }
+
+      case "chat.setProfile": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        const profile = params.profile === null ? null : uuid(params.profile, "The profile");
+        await invoke("agent_set_profile", { sessionId, profile });
+        return null;
+      }
+
+      case "chat.switchProvider": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        if (typeof params.provider !== "string" || !PROVIDERS.includes(params.provider as RemoteProvider)) {
+          throw new Error("That agent is not valid.");
+        }
+        await invoke("agent_switch_provider", { sessionId, provider: params.provider });
         return null;
       }
 
