@@ -29,6 +29,7 @@ pub mod rules;
 pub mod schedule;
 pub mod subagents;
 pub mod tasks;
+pub mod thinking;
 pub mod titles;
 pub mod triage;
 pub mod units;
