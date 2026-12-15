@@ -153,7 +153,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s1"
             provider="claude"
-            status="ready"
             model="opus"
             models={[{ id: "opus", label: "Opus" }]}
             effort="high"
@@ -183,7 +182,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s1"
             provider="claude"
-            status="ready"
             model="opus"
             models={[{ id: "opus", label: "Opus" }]}
             effort="high"
@@ -221,7 +219,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s2"
             provider="claude"
-            status="ready"
             model="opus"
             models={[{ id: "opus", label: "Opus" }]}
             effort="medium"
@@ -275,7 +272,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
             provider="claude"
             profile={null}
             agents={agents}
-            status="ready"
             model={null}
             models={[]}
             busy={false}
@@ -287,7 +283,7 @@ describe("composer drafts, thinking level and / @ pickers", () => {
         ),
       );
       const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Agent and profile"]')!;
-      expect(trigger.textContent).toContain("Claude Code");
+      expect(trigger.textContent).toBe("");
       [...host.querySelectorAll<HTMLElement>("[popover]")].forEach((m) => {
         m.showPopover = vi.fn();
         m.hidePopover = vi.fn();
@@ -331,7 +327,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s3"
             provider="claude"
-            status="ready"
             model={null}
             models={[]}
             busy={false}
