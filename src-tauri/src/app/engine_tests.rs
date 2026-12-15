@@ -182,6 +182,111 @@ fn agent_turn_editing(world: &World, file: &str, contents: &str) {
     });
 }
 
+// ---------------------------------------------------------------- changed files in the chat
+
+fn change_paths(w: &World) -> Vec<Vec<String>> {
+    w.engine
+        .change_summaries(w.session.id)
+        .unwrap()
+        .iter()
+        .map(|summary| {
+            summary
+                .repositories
+                .iter()
+                .flat_map(|repo| repo.files.iter().map(|file| file.path.clone()))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_end_of_the_work_lists_the_files_changed_since_the_last_list() {
+    let w = world();
+    agent_turn_editing(&w, "README.md", "# demo\nline two changed\nline three\n");
+    wait_for("the first list", || {
+        (change_paths(&w).len() == 1).then_some(())
+    });
+    assert_eq!(change_paths(&w), [["README.md"]]);
+
+    // The next list has only what the agent did after the one before, not the whole chat.
+    agent_turn_editing(&w, "notes.txt", "hello\n");
+    wait_for("the second list", || {
+        (change_paths(&w).len() == 2).then_some(())
+    });
+    assert_eq!(change_paths(&w), [vec!["README.md"], vec!["notes.txt"]]);
+
+    // A turn that changed nothing adds none.
+    w.engine.turn_started(w.session.id);
+    w.engine.on_agent_event(&AgentEvent::TurnDone {
+        session_id: w.session.id,
+        turn_id: TurnId::new(),
+        ok: true,
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(change_paths(&w).len(), 2);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn the_first_list_of_a_chat_covers_all_of_its_turns_and_its_diff_can_be_read() {
+    let w = world();
+    agent_turn_editing(&w, "README.md", "# demo\nline two changed\nline three\n");
+    agent_turn_editing(&w, "notes.txt", "hello\n");
+    wait_for("both lists", || (change_paths(&w).len() == 2).then_some(()));
+
+    // As if the chat had never shown one: the first list is the special case, everything.
+    w.db.set_preference(&format!("changes:{}", w.session.id.0), "[]")
+        .unwrap();
+    w.db.set_preference(&format!("changes-seq:{}", w.session.id.0), "0")
+        .unwrap();
+    w.engine.summarize_changes(w.session.id, "t").unwrap();
+    let all = w.engine.change_summaries(w.session.id).unwrap();
+    assert_eq!(all.len(), 1);
+    let repo = &all[0].repositories[0];
+    let mut paths: Vec<_> = repo.files.iter().map(|file| file.path.as_str()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["README.md", "notes.txt"]);
+
+    let diff = w
+        .engine
+        .change_diff(
+            w.session.id,
+            repo.worktree_id,
+            &repo.base_rev,
+            &repo.head_rev,
+            "README.md",
+        )
+        .unwrap();
+    assert!(
+        diff.contains("@@") && diff.contains("+line two changed"),
+        "{diff}"
+    );
+    // Revisions and paths the chat never listed are refused.
+    assert!(
+        w.engine
+            .change_diff(
+                w.session.id,
+                repo.worktree_id,
+                &repo.base_rev,
+                &repo.head_rev,
+                ".env"
+            )
+            .is_err()
+    );
+    assert!(
+        w.engine
+            .change_diff(
+                w.session.id,
+                repo.worktree_id,
+                "HEAD",
+                &repo.head_rev,
+                "README.md"
+            )
+            .is_err()
+    );
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
 #[test]
 fn a_finished_turn_becomes_a_checkpoint_with_a_review_queue_and_decisions_wait_to_be_asked_for() {
     let w = world();
