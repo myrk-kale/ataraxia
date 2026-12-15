@@ -30,6 +30,8 @@ const HOST_SIG_TAG: &[u8] = b"ataraxia/host-sig/v3";
 const HOST_PQ_CONTEXT: &[u8] = b"ataraxia/remote/host/v1";
 const MAX_DEVICES: usize = 32;
 const MAX_REVOKED: usize = 8;
+/// After keys fail to load, the next try waits this long.
+const LOAD_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 const REVOKED_KEEP_MS: u64 = 30 * 24 * 3600 * 1000;
 
 /// DER SubjectPublicKeyInfo prefix for an uncompressed NIST P-256 public key (65 bytes).
@@ -142,6 +144,9 @@ struct LoadedKeys {
 pub struct RemoteKeyVault {
     data_dir: PathBuf,
     keys: Mutex<Option<LoadedKeys>>,
+    /// When the keys last failed to load, and why: a refused keychain prompt is not raised again
+    /// at once by every call that needs the keys.
+    load_failure: Mutex<Option<(std::time::Instant, Error)>>,
     vapid: Mutex<Option<LoadedVapid>>,
     registry_lock: Mutex<()>,
 }
@@ -278,20 +283,23 @@ mod store_impl {
     const ACCOUNT: &str = "host-keys-v1";
 
     pub fn load(data_dir: &Path) -> Result<Option<(Zeroizing<Vec<u8>>, KeyStorageKind)>> {
+        let fallback = data_dir.join("remote-host-keys.bin");
         if !cfg!(test) {
             match security_framework::passwords::get_generic_password(SERVICE, ACCOUNT) {
                 Ok(bytes) => return Ok(Some((Zeroizing::new(bytes), KeyStorageKind::Keychain))),
-                Err(err) => {
-                    // errSecItemNotFound (-25300) is expected on first run; anything else falls through.
-                    if err.code() != -25300 {
-                        eprintln!(
-                            "ataraxia: could not read remote keys from macOS Keychain: {err}"
-                        );
-                    }
+                // errSecItemNotFound: first run, nothing stored yet.
+                Err(err) if err.code() == -25300 => {}
+                // Denied, cancelled or locked. Carrying on would end in brand-new keys, which
+                // silently unpairs every phone, so the file is used only if one is there.
+                Err(err) if !fallback.exists() => {
+                    return Err(io_err(format!(
+                        "could not read Remote's keys from the macOS Keychain ({err}); \
+                         allow Ataraxia to use them and try again"
+                    )));
                 }
+                Err(_) => {}
             }
         }
-        let fallback = data_dir.join("remote-host-keys.bin");
         if fallback.exists() {
             let bytes = std::fs::read(&fallback).map_err(io_err)?;
             return Ok(Some((Zeroizing::new(bytes), KeyStorageKind::File)));
@@ -440,6 +448,7 @@ impl RemoteKeyVault {
         Self {
             data_dir,
             keys: Mutex::new(None),
+            load_failure: Mutex::new(None),
             vapid: Mutex::new(None),
             registry_lock: Mutex::new(()),
         }
@@ -447,6 +456,21 @@ impl RemoteKeyVault {
 
     fn ensure_loaded<'a>(&self, guard: &'a mut Option<LoadedKeys>) -> Result<&'a LoadedKeys> {
         if guard.is_none() {
+            if let Some((at, err)) = &*self.load_failure.lock()
+                && at.elapsed() < LOAD_RETRY_AFTER
+            {
+                return Err(err.clone());
+            }
+            let loaded = self.load_or_create().inspect_err(|err| {
+                *self.load_failure.lock() = Some((std::time::Instant::now(), err.clone()));
+            })?;
+            *guard = Some(loaded);
+        }
+        Ok(guard.as_ref().expect("keys loaded"))
+    }
+
+    fn load_or_create(&self) -> Result<LoadedKeys> {
+        {
             let loaded = match store_impl::load(&self.data_dir)? {
                 Some((blob, storage)) => {
                     let (ec_pkcs8, pq_seed, room_secret) = decode_bundle(&blob)?;
@@ -468,9 +492,8 @@ impl RemoteKeyVault {
                     build_loaded_keys(pkcs8.as_ref(), &pq_seed, room_secret, storage)?
                 }
             };
-            *guard = Some(loaded);
+            Ok(loaded)
         }
-        Ok(guard.as_ref().expect("keys loaded"))
     }
 
     /// Returns the computer's public keys and where the private keys live.
@@ -862,5 +885,25 @@ mod push_tests {
         // Saving an empty device registry prunes subscriptions for revoked devices.
         vault.save_registry(DeviceRegistry::default()).unwrap();
         assert!(!vault.has_push("dev-1").unwrap());
+    }
+}
+
+#[cfg(test)]
+mod load_failure_tests {
+    use super::*;
+
+    #[test]
+    fn keys_that_fail_to_load_are_not_replaced_or_retried_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("remote-host-keys.bin");
+        std::fs::write(&file, b"not a key bundle").unwrap();
+        let vault = RemoteKeyVault::new(dir.path().to_path_buf());
+        let first = vault.public_keys().unwrap_err();
+
+        // Even with the file gone (which would make new keys), the failure stands for a while.
+        std::fs::remove_file(&file).unwrap();
+        let second = vault.public_keys().unwrap_err();
+        assert_eq!(first, second);
+        assert!(!file.exists(), "no new keys were made over the failure");
     }
 }
