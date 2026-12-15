@@ -31,6 +31,9 @@ pub(crate) struct QueueState {
     /// The first message was asked for by name: it goes out when the running turn ends, however
     /// that turn ends.
     force: bool,
+    /// What the queue was before the app put a message of its own first: it is as it was once that
+    /// message is sent, instead of the clean state "send now" leaves.
+    restore: Option<(bool, bool, Option<String>)>,
 }
 
 /// A queued message with its pictures, which the window sent once and does not hold.
@@ -345,6 +348,48 @@ impl Engine {
         Ok(self.queue(session_id))
     }
 
+    /// Stops the running turn and sends `text` next, ahead of the queue, as the app's own message.
+    /// Unlike "send now" the queue stays as the person had it: a queue they paused is still paused.
+    pub(crate) fn interrupt_and_continue(&self, session_id: SessionId, text: &str) -> Result<()> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let view = {
+            let mut queues = self.queues.lock();
+            let state = queues.entry(session_id).or_default();
+            if state.restore.is_none() {
+                state.restore = Some((state.paused, state.user_hold, state.reason.clone()));
+            }
+            state.items.push_front(Entry {
+                id: id.clone(),
+                text: text.to_string(),
+                images: Vec::new(),
+                human: false,
+            });
+            state.force = true;
+            state.view()
+        };
+        self.emit_queue(session_id, view);
+        if let Err(error) = self.runtime.cancel(&session_id, None) {
+            let view = {
+                let mut queues = self.queues.lock();
+                queues.get_mut(&session_id).map(|state| {
+                    state.items.retain(|item| item.id != id);
+                    state.force = false;
+                    state.restore = None;
+                    state.view()
+                })
+            };
+            if let Some(view) = view {
+                self.emit_queue(session_id, view);
+            }
+            return Err(error);
+        }
+        // The turn may have ended between the check and the stop, and then no end is coming.
+        if !self.is_working(session_id) {
+            self.queue_send_next(session_id)?;
+        }
+        Ok(())
+    }
+
     /// A chat's turn ended: send the next message, or hold the queue if the turn did not end
     /// well.
     pub(crate) fn queue_advance(&self, session_id: SessionId, ok: bool) {
@@ -417,11 +462,17 @@ impl Engine {
                         return Ok(());
                     };
                     state.items.retain(|queued| queued.id != item.id);
+                    let restore = state.restore.take();
                     state.force = false;
                     state.paused = false;
                     state.hold = false;
                     state.user_hold = false;
                     state.reason = None;
+                    if let Some((paused, user_hold, reason)) = restore {
+                        state.paused = paused;
+                        state.user_hold = user_hold;
+                        state.reason = reason;
+                    }
                     if state.items.is_empty() {
                         queues.remove(&session_id);
                         MessageQueue::default()
