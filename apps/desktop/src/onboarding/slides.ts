@@ -59,6 +59,28 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "chat-branches" },
   },
   {
+    id: "chat-changes",
+    eyebrow: "Chat",
+    title: "What the agent changed, right in the chat",
+    problem: "When an agent finishes, you want to know which files it touched without leaving the conversation.",
+    points: [
+      "When the work ends and nothing is queued, the chat lists the files changed since the last list it showed",
+      "Click a file to see its hunks, before and after side by side; a big change opens in a window that scrolls",
+    ],
+    visual: { scene: "chat-changes" },
+  },
+  {
+    id: "chat-handoff",
+    eyebrow: "Chat",
+    title: "A handoff when you ask, no endless thinking",
+    problem: "Changing agent should not cost a model call, and a model should not think forever.",
+    points: [
+      "Switching agent only saves the conversation for the new one; type /handoff, like /compact, to have the model write a note",
+      "A model that reasons for five minutes with nothing else said is stopped, and told to continue",
+    ],
+    visual: { scene: "handoff-command" },
+  },
+  {
     id: "antigravity-review",
     eyebrow: "Antigravity",
     title: "Automatic permission review in Antigravity",
@@ -222,8 +244,8 @@ export const SLIDES: readonly Slide[] = [
     problem: "An agent that stops to ask for permission waits until you are back at the computer.",
     points: [
       "Settings > Remote: scan the QR code or open the link, confirm six digits here, and reach chats even while idle",
-      "Pick a workspace, follow its chats, answer questions, stop agents, pin or hide sessions with Undo",
-      "Grant full desktop access to a paired device to use windows, folders and the browser from your phone",
+      "Pick a workspace, follow its chats, answer questions, stop agents; grant full desktop access to use windows and the browser",
+      "Get a notification when an agent needs you: a permission, a question or a paused queue, end to end encrypted",
       "No account: host keys stay on this computer in a file only you can read, encrypted end to end with post-quantum cryptography",
     ],
     visual: { scene: "remote-phone" },
