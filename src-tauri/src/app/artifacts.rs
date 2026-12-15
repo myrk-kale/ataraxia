@@ -395,7 +395,14 @@ impl Engine {
             .db
             .get_worktree(worktree_id)?
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?;
-        let files = self.git.list_files(&worktree.path)?;
+        let mut files = self.git.list_files(&worktree.path)?;
+        // A project's hidden files are the ones people look for first (`.env`), and most are
+        // ignored by git, so its list leaves them out.
+        files.extend(
+            self.git
+                .list_ignored_hidden_files(&worktree.path)
+                .unwrap_or_default(),
+        );
         self.fs.project_paths(&worktree.path, files)
     }
 
