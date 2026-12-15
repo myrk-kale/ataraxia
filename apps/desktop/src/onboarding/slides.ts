@@ -251,6 +251,17 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "remote-phone" },
   },
   {
+    id: "remote-switch",
+    eyebrow: "Remote",
+    title: "Change agent or profile from the phone",
+    problem: "A chat on the phone should not be stuck with the agent and account it started with.",
+    points: [
+      "In an existing chat, pick another agent or profile from the composer, once the current turn has ended",
+      "Leave the app and come back within five minutes: the connection is picked up again, not shown as offline",
+    ],
+    visual: { scene: "remote-agent" },
+  },
+  {
     id: "yours",
     eyebrow: "Make it yours",
     title: "Quick to move, easy on the eyes",

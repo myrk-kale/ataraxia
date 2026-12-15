@@ -1,7 +1,8 @@
-import type { Overview } from "@ataraxia/remote-core";
+import type { Overview, RemoteProvider } from "@ataraxia/remote-core";
 import { ArrowDown, ChevronLeft, Copy, GitBranch, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AsciiMark } from "../../../desktop/src/chat/AsciiMark";
+import { agentChoices } from "../chat/agents";
 import { Composer } from "../chat/Composer";
 import { PermissionCard } from "../chat/PermissionCard";
 import { QueuedMessages } from "../chat/QueuedMessages";
@@ -116,6 +117,30 @@ export function Chat({
       void configure(chat?.model ?? null, nextEffort).catch(() => undefined);
     },
     [chat?.model, configure],
+  );
+
+  const agents = useMemo(() => agentChoices(overview, chat), [overview, chat]);
+
+  const handlePickAgent = useCallback(
+    async (provider: RemoteProvider, profile: string | null) => {
+      if (!chat) return;
+      try {
+        // A new harness starts with no profile, so the profile is chosen after it.
+        if (provider !== chat.provider) {
+          await call("chat.switchProvider", { sessionId: id, provider });
+        }
+        if (profile !== (provider === chat.provider ? (chat.profile ?? null) : null)) {
+          await call("chat.setProfile", { sessionId: id, profile });
+        }
+        await reload();
+        if (onReloadOverview) void onReloadOverview();
+        snackbar.show(provider === chat.provider ? "Profile changed" : `Moved to ${PROVIDER_LABELS[provider]}`);
+      } catch (reason) {
+        const raw = reason instanceof Error ? reason.message : "Could not change the agent.";
+        snackbar.show(/Unknown request/i.test(raw) ? "Update Ataraxia on your computer to change the agent from here." : raw);
+      }
+    },
+    [call, chat, id, onReloadOverview, reload, snackbar],
   );
 
   const handleSelectWorktree = useCallback(
@@ -379,7 +404,9 @@ export function Chat({
         <Composer
           sessionId={id}
           provider={chat?.provider ?? null}
-          status={state.status}
+          profile={chat?.profile ?? null}
+          agents={agents}
+          onPickAgent={(provider, profile) => void handlePickAgent(provider, profile)}
           model={chat?.model ?? null}
           models={state.options?.models ?? []}
           effort={chat?.effort ?? null}

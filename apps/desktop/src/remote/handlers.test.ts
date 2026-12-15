@@ -43,6 +43,22 @@ describe("what a phone may ask", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("changes a chat's profile and harness only for a chat the phone opened, and checks what it is told", async () => {
+    const { handle, connection } = setup();
+    await expect(handle("chat.setProfile", { sessionId: CHAT, profile: null })).rejects.toThrow(/Open the chat first/);
+    await expect(handle("chat.switchProvider", { sessionId: CHAT, provider: "codex" })).rejects.toThrow(/Open the chat first/);
+    connection.open.add(CHAT);
+    await expect(handle("chat.setProfile", { sessionId: CHAT, profile: "../x" })).rejects.toThrow(/not valid/);
+    await expect(handle("chat.switchProvider", { sessionId: CHAT, provider: "fake" })).rejects.toThrow(/not valid/);
+    expect(invoke).not.toHaveBeenCalled();
+    await handle("chat.setProfile", { sessionId: CHAT, profile: OTHER });
+    expect(invoke).toHaveBeenLastCalledWith("agent_set_profile", { sessionId: CHAT, profile: OTHER });
+    await handle("chat.setProfile", { sessionId: CHAT, profile: null });
+    expect(invoke).toHaveBeenLastCalledWith("agent_set_profile", { sessionId: CHAT, profile: null });
+    await handle("chat.switchProvider", { sessionId: CHAT, provider: "codex" });
+    expect(invoke).toHaveBeenLastCalledWith("agent_switch_provider", { sessionId: CHAT, provider: "codex" });
+  });
+
   it("tells the phone the provider limits without needing an open chat", async () => {
     const usage = [{ provider: "codex", profile: null, plan: "pro", windows: [], updatedAt: 1 }];
     invoke.mockResolvedValueOnce(usage);

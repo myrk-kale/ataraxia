@@ -147,7 +147,8 @@ export type HostOptions = {
 };
 
 const MAX_SESSIONS = 4;
-const IDLE_MS = 70_000;
+/** A phone in the background stops pinging (the browser freezes it), so the session waits this long for it. */
+const IDLE_MS = 5 * 60_000;
 /** A pairing link works once and for this long: long enough to add the app to an iPhone's home screen. */
 export const LINK_TTL_MS = 300_000;
 const MAX_PAIRING_FAILURES = 3;

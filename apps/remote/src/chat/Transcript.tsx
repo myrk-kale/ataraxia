@@ -1,21 +1,22 @@
 import clsx from "clsx";
 import { Check, ChevronRight, Copy, Loader2, X } from "lucide-react";
 import { memo, useEffect, useState } from "react";
-import type { RemoteImage } from "@ataraxia/remote-core";
 import { summarizeTool } from "../lib/format";
 import { useConnection } from "../lib/connection";
 import { Loader } from "../ui/primitives";
 import { Markdown } from "./Markdown";
-import type { Item } from "./model";
+import type { Item, ItemImage } from "./model";
 
 const SAFE_DATA_IMAGE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i;
 
-function Photo({ sessionId, image }: { sessionId: string; image: RemoteImage }) {
+function Photo({ sessionId, image }: { sessionId: string; image: ItemImage }) {
   const { call, status } = useConnection();
-  const [src, setSrc] = useState<string | null>(null);
+  const [loaded, setSrc] = useState<string | null>(null);
+  // What the phone made of the picture is shown at once; the computer's copy replaces it once it arrives.
+  const src = loaded ?? image.src ?? null;
   const connected = status.kind === "connected";
   useEffect(() => {
-    if (!connected || src) {
+    if (!connected || loaded || image.src) {
       return;
     }
     let live = true;
@@ -30,7 +31,7 @@ function Photo({ sessionId, image }: { sessionId: string; image: RemoteImage }) 
     return () => {
       live = false;
     };
-  }, [call, connected, image.id, sessionId, src]);
+  }, [call, connected, image.id, image.src, loaded, sessionId]);
   return src ? (
     <img src={src} alt={image.name} className="max-h-60 rounded-2xl border border-line object-cover shadow-lift" />
   ) : (
@@ -64,7 +65,7 @@ function DiffBlock({ lines }: { lines: DiffLine[] }) {
         <div
           key={index}
           className={clsx(
-            "whitespace-pre-wrap break-words px-3 [overflow-wrap:anywhere]",
+            "whitespace-pre-wrap px-3 [overflow-wrap:anywhere]",
             line.kind === "add" && "bg-add text-add-fg",
             line.kind === "remove" && "bg-del text-del-fg",
             line.kind === "context" && "text-muted-strong",
@@ -122,7 +123,7 @@ function ToolInputView({ input }: { input: string }) {
                 <div key={key}>
                   <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-[0.03em] text-muted">{key}</div>
                   {long ? (
-                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]">
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]">
                       {text}
                     </pre>
                   ) : (
@@ -150,7 +151,7 @@ function ToolInputView({ input }: { input: string }) {
     // Plain text tool input.
   }
   return (
-    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 text-muted-strong [overflow-wrap:anywhere]">
+    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 text-muted-strong [overflow-wrap:anywhere]">
       {input}
     </pre>
   );
@@ -207,7 +208,7 @@ const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 
               </div>
               <pre
                 className={clsx(
-                  "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]",
+                  "max-h-64 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]",
                   item.status === "failed" && "text-del-fg",
                 )}
               >
@@ -238,7 +239,7 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
           </div>
         ) : null}
         {item.text ? (
-          <div className="min-w-0 whitespace-pre-wrap break-words rounded-[20px] rounded-br-md border border-line/70 bg-bubble px-4 py-3 text-[15px] leading-[1.6] text-ink shadow-lift [overflow-wrap:anywhere]">
+          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-[20px] rounded-br-md border border-line/70 bg-bubble px-4 py-3 text-[15px] leading-[1.6] text-ink shadow-lift [overflow-wrap:anywhere]">
             {item.text}
           </div>
         ) : null}
@@ -255,7 +256,7 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
           />
           <span>Thinking</span>
         </summary>
-        <div className="mt-1 whitespace-pre-wrap break-words rounded-r-xl border-l-2 border-line-strong bg-tint/45 py-2 pl-3.5 pr-3 leading-relaxed [overflow-wrap:anywhere]">
+        <div className="mt-1 whitespace-pre-wrap rounded-r-xl border-l-2 border-line-strong bg-tint/45 py-2 pl-3.5 pr-3 leading-relaxed [overflow-wrap:anywhere]">
           {item.text}
         </div>
       </details>

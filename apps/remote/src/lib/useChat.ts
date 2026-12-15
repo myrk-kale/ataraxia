@@ -77,7 +77,12 @@ export function useChat(sessionId: string) {
         return;
       }
       const id = `local-${Date.now()}`;
-      dispatch({ type: "optimistic", id, text: trimmed });
+      dispatch({
+        type: "optimistic",
+        id,
+        text: trimmed,
+        images: images.map((image, index) => ({ id: `${id}:${index}`, name: image.name, mime: image.mime, src: `data:${image.mime};base64,${image.data}` })),
+      });
       try {
         await call("chat.prompt", { sessionId, text: trimmed, images });
       } catch (reason) {
