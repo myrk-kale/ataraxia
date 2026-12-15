@@ -5,9 +5,11 @@
 //! - ML-DSA-65 32-byte seed (pure-Rust FIPS 204 in [`ml_dsa65`])
 //! - 32-byte signaling room HMAC secret (`ring::hmac`)
 //!
-//! At rest they are kept in the OS credential store (macOS Keychain via `security-framework`,
-//! Windows DPAPI via `CryptProtectData`, or a `0600` file in the app data directory on Linux /
-//! headless fallback). The webview only receives public keys, domain-separated handshake
+//! At rest they are kept in a `0600` file in a private (`0700`) folder of the app data directory,
+//! out of Time Machine, on macOS and Linux, and under Windows DPAPI (`CryptProtectData`) on Windows.
+//! macOS used the Keychain until the item turned out to name each build of the app (it is not
+//! signed with a Developer ID), which asked for the login password after every update; keys found
+//! there are moved to the file once. The webview only receives public keys, domain-separated handshake
 //! signatures over a 32-byte transcript hash, and per-room HMAC tokens.
 
 pub mod ml_dsa65;
@@ -30,6 +32,8 @@ const HOST_SIG_TAG: &[u8] = b"ataraxia/host-sig/v3";
 const HOST_PQ_CONTEXT: &[u8] = b"ataraxia/remote/host/v1";
 const MAX_DEVICES: usize = 32;
 const MAX_REVOKED: usize = 8;
+/// After keys fail to load, the next try waits this long.
+const LOAD_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
 const REVOKED_KEEP_MS: u64 = 30 * 24 * 3600 * 1000;
 
 /// DER SubjectPublicKeyInfo prefix for an uncompressed NIST P-256 public key (65 bytes).
@@ -142,6 +146,9 @@ struct LoadedKeys {
 pub struct RemoteKeyVault {
     data_dir: PathBuf,
     keys: Mutex<Option<LoadedKeys>>,
+    /// When the keys last failed to load, and why: a refused keychain prompt is not raised again
+    /// at once by every call that needs the keys.
+    load_failure: Mutex<Option<(std::time::Instant, Error)>>,
     vapid: Mutex<Option<LoadedVapid>>,
     registry_lock: Mutex<()>,
 }
@@ -270,52 +277,117 @@ fn write_secret_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Name of the file that holds the host keys where the OS has no credential store for them.
+#[cfg(unix)]
+const KEY_FILE: &str = "remote-host-keys.bin";
+
+/// Makes `dir` readable by this user alone (the keys' folder is created or tightened).
+#[cfg(unix)]
+fn private_dir(dir: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(dir).map_err(io_err)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(io_err)
+}
+
+/// Reads a secret file, or `None` when it is not there. It must be a regular file (never a link
+/// that sends the read somewhere else), and one that others can read is closed to them first.
+#[cfg(unix)]
+fn read_secret_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(io_err(err)),
+    };
+    if !meta.file_type().is_file() {
+        return Err(invalid(
+            "Remote's key file is not a regular file; remove it and pair again",
+        ));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(io_err)?;
+        eprintln!("ataraxia: closed Remote's key file to other users (it was readable by them)");
+    }
+    Ok(Some(Zeroizing::new(std::fs::read(path).map_err(io_err)?)))
+}
+
+/// Keeps a file out of Time Machine, so a secret is not copied to a backup disk. Best effort.
+fn exclude_from_backup(path: &Path) {
+    #[cfg(target_os = "macos")]
+    if !cfg!(test) {
+        let _ = std::process::Command::new("/usr/bin/tmutil")
+            .arg("addexclusion")
+            .arg(path)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = path;
+}
+
+/// Writes the host keys where only this user can read them: a private folder, a `0600` file made
+/// whole and renamed into place, and out of the backups.
+#[cfg(unix)]
+fn write_key_file(data_dir: &Path, bundle: &[u8]) -> Result<()> {
+    private_dir(data_dir)?;
+    let path = data_dir.join(KEY_FILE);
+    write_secret_file(&path, bundle)?;
+    exclude_from_backup(&path);
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
 mod store_impl {
     use super::*;
 
+    /// Where the keys were kept until the Keychain item turned out to name each build of the app:
+    /// Ataraxia has no Developer ID, so every update asked for the login password again.
     const SERVICE: &str = "app.ataraxia.desktop.remote";
     const ACCOUNT: &str = "host-keys-v1";
+    /// errSecItemNotFound.
+    const NOT_FOUND: i32 = -25300;
 
     pub fn load(data_dir: &Path) -> Result<Option<(Zeroizing<Vec<u8>>, KeyStorageKind)>> {
-        if !cfg!(test) {
-            match security_framework::passwords::get_generic_password(SERVICE, ACCOUNT) {
-                Ok(bytes) => return Ok(Some((Zeroizing::new(bytes), KeyStorageKind::Keychain))),
-                Err(err) => {
-                    // errSecItemNotFound (-25300) is expected on first run; anything else falls through.
-                    if err.code() != -25300 {
-                        eprintln!(
-                            "ataraxia: could not read remote keys from macOS Keychain: {err}"
+        if let Some(bytes) = read_secret_file(&data_dir.join(KEY_FILE))? {
+            return Ok(Some((bytes, KeyStorageKind::File)));
+        }
+        if cfg!(test) {
+            return Ok(None);
+        }
+        // Keys from an earlier version are in the Keychain: read them once (the last prompt there
+        // will be), keep them in the file and let the Keychain copy go.
+        match security_framework::passwords::get_generic_password(SERVICE, ACCOUNT) {
+            Ok(bytes) => {
+                let bytes = Zeroizing::new(bytes);
+                match write_key_file(data_dir, &bytes) {
+                    Ok(()) => {
+                        let _ = security_framework::passwords::delete_generic_password(
+                            SERVICE, ACCOUNT,
                         );
+                        Ok(Some((bytes, KeyStorageKind::File)))
+                    }
+                    Err(err) => {
+                        // The keys are in hand but not safe in a file: use them, and try again at
+                        // the next start (the Keychain copy is still there).
+                        eprintln!("ataraxia: could not move Remote's keys to a file: {err}");
+                        Ok(Some((bytes, KeyStorageKind::Keychain)))
                     }
                 }
             }
+            Err(err) if err.code() == NOT_FOUND => Ok(None),
+            // Denied, cancelled or locked. Carrying on would end in brand-new keys, which silently
+            // unpairs every phone.
+            Err(err) => Err(io_err(format!(
+                "could not read Remote's keys from the macOS Keychain ({err}); \
+                 allow Ataraxia to use them and try again"
+            ))),
         }
-        let fallback = data_dir.join("remote-host-keys.bin");
-        if fallback.exists() {
-            let bytes = std::fs::read(&fallback).map_err(io_err)?;
-            return Ok(Some((Zeroizing::new(bytes), KeyStorageKind::File)));
-        }
-        Ok(None)
     }
 
     pub fn save(data_dir: &Path, bundle: &[u8]) -> Result<KeyStorageKind> {
-        if !cfg!(test) {
-            match security_framework::passwords::set_generic_password(SERVICE, ACCOUNT, bundle) {
-                Ok(()) => {
-                    let fallback = data_dir.join("remote-host-keys.bin");
-                    let _ = std::fs::remove_file(fallback);
-                    return Ok(KeyStorageKind::Keychain);
-                }
-                Err(err) => {
-                    eprintln!(
-                        "ataraxia: could not save remote keys to macOS Keychain ({err}); falling back to 0600 file"
-                    );
-                }
-            }
-        }
-        let fallback = data_dir.join("remote-host-keys.bin");
-        write_secret_file(&fallback, bundle)?;
+        write_key_file(data_dir, bundle)?;
         Ok(KeyStorageKind::File)
     }
 }
@@ -418,17 +490,11 @@ mod store_impl {
     use super::*;
 
     pub fn load(data_dir: &Path) -> Result<Option<(Zeroizing<Vec<u8>>, KeyStorageKind)>> {
-        let path = data_dir.join("remote-host-keys.bin");
-        if !path.exists() {
-            return Ok(None);
-        }
-        let bytes = std::fs::read(&path).map_err(io_err)?;
-        Ok(Some((Zeroizing::new(bytes), KeyStorageKind::File)))
+        Ok(read_secret_file(&data_dir.join(KEY_FILE))?.map(|bytes| (bytes, KeyStorageKind::File)))
     }
 
     pub fn save(data_dir: &Path, bundle: &[u8]) -> Result<KeyStorageKind> {
-        let path = data_dir.join("remote-host-keys.bin");
-        write_secret_file(&path, bundle)?;
+        write_key_file(data_dir, bundle)?;
         Ok(KeyStorageKind::File)
     }
 }
@@ -440,6 +506,7 @@ impl RemoteKeyVault {
         Self {
             data_dir,
             keys: Mutex::new(None),
+            load_failure: Mutex::new(None),
             vapid: Mutex::new(None),
             registry_lock: Mutex::new(()),
         }
@@ -447,6 +514,21 @@ impl RemoteKeyVault {
 
     fn ensure_loaded<'a>(&self, guard: &'a mut Option<LoadedKeys>) -> Result<&'a LoadedKeys> {
         if guard.is_none() {
+            if let Some((at, err)) = &*self.load_failure.lock()
+                && at.elapsed() < LOAD_RETRY_AFTER
+            {
+                return Err(err.clone());
+            }
+            let loaded = self.load_or_create().inspect_err(|err| {
+                *self.load_failure.lock() = Some((std::time::Instant::now(), err.clone()));
+            })?;
+            *guard = Some(loaded);
+        }
+        Ok(guard.as_ref().expect("keys loaded"))
+    }
+
+    fn load_or_create(&self) -> Result<LoadedKeys> {
+        {
             let loaded = match store_impl::load(&self.data_dir)? {
                 Some((blob, storage)) => {
                     let (ec_pkcs8, pq_seed, room_secret) = decode_bundle(&blob)?;
@@ -468,9 +550,8 @@ impl RemoteKeyVault {
                     build_loaded_keys(pkcs8.as_ref(), &pq_seed, room_secret, storage)?
                 }
             };
-            *guard = Some(loaded);
+            Ok(loaded)
         }
-        Ok(guard.as_ref().expect("keys loaded"))
     }
 
     /// Returns the computer's public keys and where the private keys live.
@@ -606,6 +687,7 @@ impl RemoteKeyVault {
                     EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
                         .map_err(|_| io_err("could not generate VAPID key"))?;
                 write_secret_file(&path, generated.as_ref())?;
+                exclude_from_backup(&path);
                 Zeroizing::new(generated.as_ref().to_vec())
             };
             let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8, &rng)
@@ -862,5 +944,76 @@ mod push_tests {
         // Saving an empty device registry prunes subscriptions for revoked devices.
         vault.save_registry(DeviceRegistry::default()).unwrap();
         assert!(!vault.has_push("dev-1").unwrap());
+    }
+}
+
+#[cfg(test)]
+mod load_failure_tests {
+    use super::*;
+
+    #[test]
+    fn keys_that_fail_to_load_are_not_replaced_or_retried_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("remote-host-keys.bin");
+        std::fs::write(&file, b"not a key bundle").unwrap();
+        let vault = RemoteKeyVault::new(dir.path().to_path_buf());
+        let first = vault.public_keys().unwrap_err();
+
+        // Even with the file gone (which would make new keys), the failure stands for a while.
+        std::fs::remove_file(&file).unwrap();
+        let second = vault.public_keys().unwrap_err();
+        assert_eq!(first, second);
+        assert!(!file.exists(), "no new keys were made over the failure");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod key_file_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn mode(path: &Path) -> u32 {
+        std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn the_keys_are_kept_in_a_private_file_and_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let vault = RemoteKeyVault::new(data.clone());
+        let keys = vault.public_keys().unwrap();
+        assert_eq!(keys.storage, KeyStorageKind::File);
+        assert_eq!(mode(&data), 0o700, "the folder is closed to other users");
+        assert_eq!(mode(&data.join(KEY_FILE)), 0o600);
+
+        let again = RemoteKeyVault::new(data).public_keys().unwrap();
+        assert_eq!((keys.ec, keys.pq), (again.ec, again.pq));
+    }
+
+    #[test]
+    fn a_key_file_others_can_read_is_closed_to_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(KEY_FILE);
+        std::fs::write(&path, b"secret").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let read = read_secret_file(&path).unwrap().unwrap();
+        assert_eq!(&read[..], b"secret");
+        assert_eq!(mode(&path), 0o600);
+        assert!(
+            read_secret_file(&dir.path().join("missing"))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_key_file_that_is_a_link_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("elsewhere");
+        std::fs::write(&target, b"not the keys").unwrap();
+        let link = dir.path().join(KEY_FILE);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(read_secret_file(&link).is_err());
     }
 }

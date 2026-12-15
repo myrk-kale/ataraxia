@@ -211,7 +211,7 @@ export function RemoteSettings() {
       : state?.keyStorage === "dpapi"
         ? "Host keys protected by Windows DPAPI."
         : state?.keyStorage === "file"
-          ? "Host keys stored in a private local key file."
+          ? "Host keys kept in a private file only you can read, left out of backups."
           : null;
 
   const line = !enabled
