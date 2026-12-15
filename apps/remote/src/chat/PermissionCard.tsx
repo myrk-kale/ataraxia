@@ -1,17 +1,25 @@
+import { Check, HelpCircle, MessageSquare, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
 import type { RemotePermission } from "@ataraxia/remote-core";
 import { Button } from "../ui/primitives";
 
-const ROW =
-  "flex min-h-11 w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left text-[14px] text-ink transition-colors hover:bg-line active:bg-line focus-visible:bg-line disabled:opacity-40";
-
-function Digit({ n }: { n: number }) {
-  return <span className="w-4 flex-none text-right font-mono text-[13px] text-muted tabular-nums">{n}.</span>;
+function Keycap({ n, primary = false }: { n: number; primary?: boolean }) {
+  return (
+    <span
+      className={
+        primary
+          ? "grid size-6 shrink-0 place-items-center rounded-lg bg-on-primary/15 font-mono text-[12px] font-semibold text-on-primary tabular-nums"
+          : "grid size-6 shrink-0 place-items-center rounded-lg bg-tint font-mono text-[12px] font-semibold text-muted-strong tabular-nums"
+      }
+    >
+      {n}
+    </span>
+  );
 }
 
 /**
- * Mirrors Ataraxia desktop's `PermissionPrompt.tsx`: sits in the composer's place as a calm
- * `.cg-field` tint card with numbered rows (Yes, No, No + give instructions, Always allow).
+ * High-trust thumb-zone approval & agent-question dock.
+ * Preserves full keyboard shortcuts (1, 2, 3, 4, Escape) while giving clear mobile visual hierarchy.
  */
 export function PermissionCard({
   request,
@@ -70,20 +78,25 @@ export function PermissionCard({
     return (
       <section
         aria-label="The agent has a question"
-        className="mx-auto w-full max-w-[840px] px-4 pb-4 pt-2 sm:px-8 safe-bottom"
+        className="mx-auto w-full max-w-[800px] px-3 pb-4 pt-2 sm:px-8 safe-bottom"
       >
-        <div className="cg-field rounded-lg bg-tint px-4 py-3.5">
-          <p className="text-[12.5px] font-semibold text-muted-strong">Question from agent</p>
-          <div className="mt-2.5 space-y-4">
+        <div className="cg-rise rounded-[24px] border border-accent/25 bg-panel p-5 shadow-pop">
+          <div className="flex items-center gap-2.5">
+            <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-xl bg-accent-bg text-accent">
+              <HelpCircle className="size-4" />
+            </span>
+            <p className="text-[14px] font-semibold text-ink">Question from agent</p>
+          </div>
+          <div className="mt-4 max-h-[42dvh] space-y-4 overflow-y-auto pr-0.5">
             {questions.map((question) => (
-              <fieldset key={question.question} className="space-y-1.5">
-                <legend className="text-[14px] font-medium text-ink">{question.question}</legend>
+              <fieldset key={question.question} className="space-y-2">
+                <legend className="text-[14.5px] font-semibold leading-snug text-ink">{question.question}</legend>
                 {question.options.map((option) => {
                   const chosen = (picked[question.question] ?? []).includes(option.label);
                   return (
                     <label
                       key={option.label}
-                      className="flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-line bg-panel px-3 py-2.5 transition-colors has-[:checked]:border-accent has-[:checked]:bg-accent-bg"
+                      className="flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl border border-line bg-canvas px-3.5 py-3 transition-colors has-[:checked]:border-accent has-[:checked]:bg-accent-bg"
                     >
                       <input
                         type={question.multiSelect ? "checkbox" : "radio"}
@@ -103,9 +116,9 @@ export function PermissionCard({
                         className="mt-0.5 size-4 accent-[var(--cg-accent)]"
                       />
                       <span className="min-w-0 flex-1">
-                        <span className="block text-[14px] font-medium text-ink">{option.label}</span>
+                        <span className="block text-[14px] font-semibold text-ink">{option.label}</span>
                         {option.description ? (
-                          <span className="mt-0.5 block text-[12.5px] text-muted">{option.description}</span>
+                          <span className="mt-0.5 block text-[12.5px] leading-snug text-muted">{option.description}</span>
                         ) : null}
                       </span>
                     </label>
@@ -115,15 +128,15 @@ export function PermissionCard({
             ))}
           </div>
           {error ? (
-            <p role="alert" className="mt-2.5 text-[13px] text-del-fg">
+            <p role="alert" className="mt-3 text-[13px] font-medium text-del-fg">
               {error}
             </p>
           ) : null}
-          <div className="mt-3.5 flex items-center gap-2">
+          <div className="mt-4 flex items-center gap-2.5">
             <Button
               variant="primary"
-              size="sm"
-              className="min-h-11 flex-1 sm:flex-none"
+              size="md"
+              className="flex-1 sm:flex-none"
               disabled={!complete || busy}
               onClick={() =>
                 void run(true, {
@@ -133,7 +146,7 @@ export function PermissionCard({
             >
               Send answer
             </Button>
-            <Button variant="quiet" size="sm" className="min-h-11" disabled={busy} onClick={() => void run(false)}>
+            <Button variant="quiet" size="md" disabled={busy} onClick={() => void run(false)}>
               Skip
             </Button>
           </div>
@@ -149,34 +162,40 @@ export function PermissionCard({
     <section
       aria-label="Permission needed"
       onKeyDown={onKeyDown}
-      className="mx-auto w-full max-w-[840px] px-4 pb-4 pt-2 sm:px-8 safe-bottom"
+      className="mx-auto w-full max-w-[800px] px-3 pb-4 pt-2 sm:px-8 safe-bottom"
     >
-      <div className="cg-field rounded-lg bg-tint px-4 py-3.5">
-        <p className="text-[12.5px] font-semibold text-muted-strong">Permission needed</p>
+      <div className="cg-rise rounded-[24px] border border-amber-line bg-panel p-5 shadow-pop">
+        <div className="flex items-center gap-2.5">
+          <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-xl bg-amber-bg text-amber-text">
+            <ShieldAlert className="size-4" />
+          </span>
+          <p className="text-[14.5px] font-semibold text-ink">Permission needed</p>
+        </div>
+
         {longDetail ? (
-          <details className="mt-2 rounded-md bg-panel px-3 py-2">
-            <summary className="cursor-pointer text-[12.5px] text-ink">
+          <details className="mt-3 rounded-2xl border border-line bg-canvas px-3.5 py-2.5">
+            <summary className="cursor-pointer text-[13px] font-medium text-ink">
               Request details
               <span className="mt-1 block truncate font-mono text-[12px] text-muted-strong">{detail.slice(0, 140)}…</span>
             </summary>
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-muted-strong [overflow-wrap:anywhere]">
+            <pre className="mt-2.5 max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-muted-strong [overflow-wrap:anywhere]">
               {detail}
             </pre>
           </details>
         ) : (
-          <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-panel px-3 py-2 font-mono text-[12px] text-muted-strong [overflow-wrap:anywhere]">
+          <pre className="mt-3 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-2xl border border-line bg-canvas px-3.5 py-3 font-mono text-[12px] leading-relaxed text-muted-strong [overflow-wrap:anywhere]">
             {detail}
           </pre>
         )}
 
         {error ? (
-          <p role="alert" className="mt-2 text-[13px] text-del-fg">
+          <p role="alert" className="mt-2.5 text-[13px] font-medium text-del-fg">
             {error}
           </p>
         ) : null}
 
         {editing ? (
-          <div className="mt-3 space-y-2.5">
+          <div className="mt-4 space-y-3">
             <label className="block">
               <span className="sr-only">Instructions for the agent</span>
               <textarea
@@ -185,42 +204,74 @@ export function PermissionCard({
                 value={instruction}
                 onChange={(event) => setInstruction(event.target.value)}
                 placeholder="Tell the agent what to do instead…"
-                className="block w-full resize-none rounded-md border border-line-strong bg-panel px-3 py-2 text-[14px] text-ink placeholder:text-muted"
+                className="block w-full resize-none rounded-2xl border border-line-strong bg-canvas px-3.5 py-3 text-[15px] text-ink placeholder:text-muted"
               />
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <Button
                 variant="primary"
-                size="sm"
-                className="min-h-11"
+                size="md"
+                className="flex-1 sm:flex-none"
                 disabled={busy || !instruction.trim()}
                 onClick={() => void run(false, { instruction: instruction.trim() })}
               >
                 Send instructions
               </Button>
-              <Button variant="quiet" size="sm" className="min-h-11" disabled={busy} onClick={() => setEditing(false)}>
+              <Button variant="quiet" size="md" disabled={busy} onClick={() => setEditing(false)}>
                 Back
               </Button>
             </div>
           </div>
         ) : (
-          <div className="mt-2.5 space-y-0.5">
-            <button type="button" disabled={busy} className={ROW} onClick={() => void run(true)}>
-              <Digit n={1} />
-              <span className="font-medium">Yes</span>
+          <div className="mt-4 space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(true)}
+                className="cg-btn-primary flex min-h-12 items-center justify-between gap-2 rounded-2xl border border-primary bg-primary px-3.5 py-2.5 text-left text-[15px] font-semibold text-on-primary transition-[opacity,transform] hover:bg-primary-hover active:scale-[0.98] disabled:opacity-40"
+              >
+                <span className="flex items-center gap-2">
+                  <Check aria-hidden="true" className="size-4" strokeWidth={2.5} />
+                  <span>Yes</span>
+                </span>
+                <Keycap n={1} primary />
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(false)}
+                className="flex min-h-12 items-center justify-between gap-2 rounded-2xl border border-line-strong bg-canvas px-3.5 py-2.5 text-left text-[15px] font-medium text-ink transition-[background-color,transform] hover:bg-tint active:scale-[0.98] disabled:opacity-40"
+              >
+                <span className="flex items-center gap-2">
+                  <X aria-hidden="true" className="size-4 text-muted-strong" />
+                  <span>No</span>
+                </span>
+                <Keycap n={2} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setEditing(true)}
+              className="flex min-h-12 w-full items-center gap-3 rounded-2xl border border-line bg-canvas px-3.5 py-2.5 text-left text-[14.5px] font-medium text-ink transition-[background-color,transform] hover:bg-tint active:scale-[0.99] disabled:opacity-40"
+            >
+              <MessageSquare aria-hidden="true" className="size-4 shrink-0 text-muted-strong" />
+              <span className="min-w-0 flex-1">No, give instructions</span>
+              <Keycap n={3} />
             </button>
-            <button type="button" disabled={busy} className={ROW} onClick={() => void run(false)}>
-              <Digit n={2} />
-              <span className="font-medium">No</span>
-            </button>
-            <button type="button" disabled={busy} className={ROW} onClick={() => setEditing(true)}>
-              <Digit n={3} />
-              <span className="font-medium">No, give instructions</span>
-            </button>
+
             {request.allowAlways ? (
-              <button type="button" disabled={busy} className={ROW} onClick={() => void run(true, { remember: true })}>
-                <Digit n={4} />
-                <span className="line-clamp-2 min-w-0 font-medium [overflow-wrap:anywhere]">{request.allowAlways}</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void run(true, { remember: true })}
+                className="cg-btn-accent-soft flex min-h-12 w-full items-center gap-3 rounded-2xl border px-3.5 py-2.5 text-left text-[14.5px] font-medium text-ink transition-[background-color,transform] hover:bg-accent-bg active:scale-[0.99] disabled:opacity-40"
+              >
+                <ShieldCheck aria-hidden="true" className="size-4 shrink-0 text-accent" />
+                <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">{request.allowAlways}</span>
+                <Keycap n={4} />
               </button>
             ) : null}
           </div>

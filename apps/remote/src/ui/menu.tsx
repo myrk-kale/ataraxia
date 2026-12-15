@@ -251,6 +251,7 @@ export function MenuProvider({ children, enabled = true }: { children: ReactNode
       >
         {opened ? (
           <div className="cg-menu-body">
+            {opened.sheet ? <div aria-hidden="true" className="cg-sheet-handle" /> : null}
             {opened.sheet && opened.title ? <p className="cg-menu-title">{opened.title}</p> : null}
             {opened.items.map((item) =>
               item.kind === "separator" ? (

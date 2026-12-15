@@ -40,7 +40,7 @@ export function findTrigger(text: string, caret: number, commands: boolean): Tri
     return { kind: "command", query: upto.slice(1), start: 0, end: caret };
   }
   let start = caret;
-  while (start > 0 && !/\s/.test(text[start - 1])) {
+  while (start > 0 && !/\s/.test(text.charAt(start - 1))) {
     start -= 1;
   }
   const word = text.slice(start, caret);
@@ -60,7 +60,7 @@ export function score(text: string, query: string): number | null {
   if (/[*?]/.test(query)) {
     let pattern = "";
     for (let i = 0; i < query.length; i++) {
-      const char = query[i];
+      const char = query.charAt(i);
       if (char === "*" && query[i + 1] === "*") {
         if (query[i + 2] === "/") {
           pattern += "(?:.*/)?";
@@ -249,7 +249,7 @@ export function chatItems(chats: MentionChat[], query: string): PickerItem[] {
 function matchingGlobFiles(pattern: string, files: string[]): string[] {
   let source = "";
   for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index];
+    const char = pattern.charAt(index);
     if (char === "*" && pattern[index + 1] === "*") {
       if (pattern[index + 2] === "/") {
         source += "(?:.*/)?";
@@ -285,7 +285,7 @@ export function expandGlobMentions(text: string, paths: MentionPath[]): string {
       if (matches.length === 0 && bare !== undefined) {
         const punctuation = new Set([".", ",", ";", ":", "!", "?", ")", "]", "}"]);
         let end = pattern.length;
-        while (end > 0 && punctuation.has(pattern[end - 1])) {
+        while (end > 0 && punctuation.has(pattern.charAt(end - 1))) {
           end -= 1;
           const candidate = pattern.slice(0, end);
           if (/[*?]/.test(candidate)) {

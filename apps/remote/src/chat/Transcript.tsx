@@ -32,9 +32,11 @@ function Photo({ sessionId, image }: { sessionId: string; image: RemoteImage }) 
     };
   }, [call, connected, image.id, sessionId, src]);
   return src ? (
-    <img src={src} alt={image.name} className="max-h-56 rounded-md border border-line object-cover" />
+    <img src={src} alt={image.name} className="max-h-60 rounded-2xl border border-line object-cover shadow-lift" />
   ) : (
-    <span className="rounded-sm border border-line bg-panel px-2 py-1 text-[12px] text-muted">{image.name}</span>
+    <span className="rounded-xl border border-line bg-panel px-3 py-1.5 text-[12px] font-medium text-muted shadow-lift">
+      {image.name}
+    </span>
   );
 }
 
@@ -57,12 +59,12 @@ function unifiedDiff(raw: string): DiffLine[] {
 
 function DiffBlock({ lines }: { lines: DiffLine[] }) {
   return (
-    <pre className="max-h-60 overflow-auto rounded-md bg-tint py-1.5 font-mono text-[12px] leading-5">
+    <pre className="max-h-64 overflow-auto rounded-xl border border-line bg-tint py-2 font-mono text-[12px] leading-5">
       {lines.map((line, index) => (
         <div
           key={index}
           className={clsx(
-            "whitespace-pre-wrap break-words px-2.5 [overflow-wrap:anywhere]",
+            "whitespace-pre-wrap break-words px-3 [overflow-wrap:anywhere]",
             line.kind === "add" && "bg-add text-add-fg",
             line.kind === "remove" && "bg-del text-del-fg",
             line.kind === "context" && "text-muted-strong",
@@ -91,9 +93,9 @@ function CopyOutputButton({ text }: { text: string }) {
       type="button"
       aria-label={copied ? "Copied output" : "Copy output"}
       onClick={() => void copy()}
-      className="rounded-sm p-1 text-muted hover:bg-tint hover:text-ink"
+      className="grid size-8 place-items-center rounded-lg text-muted transition-colors hover:bg-tint hover:text-ink active:scale-95"
     >
-      {copied ? <Check aria-hidden="true" className="size-3 text-green" /> : <Copy aria-hidden="true" className="size-3" />}
+      {copied ? <Check aria-hidden="true" className="size-3.5 text-green" /> : <Copy aria-hidden="true" className="size-3.5" />}
     </button>
   );
 }
@@ -110,7 +112,7 @@ function ToolInputView({ input }: { input: string }) {
       const hasPair = typeof oldStr === "string" && typeof newStr === "string";
       const diff = map.get("diff");
       return (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {entries
             .filter(([k]) => !(hasPair && (k === "old_string" || k === "new_string")) && k !== "diff")
             .map(([key, value]) => {
@@ -118,26 +120,26 @@ function ToolInputView({ input }: { input: string }) {
               const long = text.includes("\n") || text.length > 80;
               return (
                 <div key={key}>
-                  <div className="mb-1 text-[12px] font-semibold text-muted">{key}</div>
+                  <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-[0.03em] text-muted">{key}</div>
                   {long ? (
-                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-tint p-2.5 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]">
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]">
                       {text}
                     </pre>
                   ) : (
-                    <div className="break-all font-mono text-[12px] text-ink">{text}</div>
+                    <div className="break-all font-mono text-[12.5px] text-ink">{text}</div>
                   )}
                 </div>
               );
             })}
           {hasPair ? (
             <div>
-              <div className="mb-1 text-[12px] font-semibold text-muted">change</div>
+              <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-[0.03em] text-muted">change</div>
               <DiffBlock lines={pairDiff(oldStr, newStr)} />
             </div>
           ) : null}
           {typeof diff === "string" ? (
             <div>
-              <div className="mb-1 text-[12px] font-semibold text-muted">diff</div>
+              <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-[0.03em] text-muted">diff</div>
               <DiffBlock lines={unifiedDiff(diff)} />
             </div>
           ) : null}
@@ -148,13 +150,13 @@ function ToolInputView({ input }: { input: string }) {
     // Plain text tool input.
   }
   return (
-    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-tint p-2.5 font-mono text-[12px] leading-5 text-muted-strong [overflow-wrap:anywhere]">
+    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 text-muted-strong [overflow-wrap:anywhere]">
       {input}
     </pre>
   );
 }
 
-/** Matches Ataraxia desktop's `ToolCard.tsx`: chevron left, mono label + summary, status icon right. */
+/** Tactile collapsible tool execution card with color-coded status badge. */
 const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: "tool" }> }) {
   const [open, setOpen] = useState(false);
   const summary = summarizeTool(item.name, item.input);
@@ -164,38 +166,48 @@ const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 
     <details
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="group max-w-[680px] min-w-0 overflow-hidden rounded-md border border-line bg-panel text-[12.5px] transition-colors hover:bg-sidebar open:bg-panel"
+      className="group max-w-[660px] min-w-0 overflow-hidden rounded-2xl border border-line bg-panel text-[13px] shadow-lift transition-colors hover:border-line-strong open:border-line-strong"
     >
-      <summary className="flex min-h-11 min-w-0 cursor-pointer list-none items-center gap-2 px-3.5 py-2 [&::-webkit-details-marker]:hidden">
-        <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-muted transition-transform group-open:rotate-90" />
-        <span className="max-w-[45%] min-w-0 truncate font-mono font-semibold text-ink">{item.name}</span>
+      <summary className="flex min-h-12 min-w-0 cursor-pointer list-none items-center gap-2.5 px-3.5 py-2.5 [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted transition-transform duration-200 group-open:rotate-90"
+        />
+        <span className="max-w-[45%] min-w-0 truncate font-mono text-[12.5px] font-semibold text-ink">{item.name}</span>
         {shownSummary ? (
-          <span className="min-w-0 flex-1 truncate font-mono text-muted">{shownSummary}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted">{shownSummary}</span>
         ) : (
           <span className="flex-1" />
         )}
-        <span className="ml-auto shrink-0 pl-1">
+        <span
+          className={clsx(
+            "ml-auto grid size-6 shrink-0 place-items-center rounded-full",
+            item.status === "running" && "bg-accent-bg text-accent",
+            item.status === "done" && "bg-green-bg text-green",
+            item.status === "failed" && "bg-del text-red",
+          )}
+        >
           {item.status === "running" ? (
-            <Loader2 aria-label="running" className="size-3.5 animate-spin text-muted" />
+            <Loader2 aria-label="running" className="size-3.5 animate-spin" />
           ) : item.status === "done" ? (
-            <Check aria-label="done" className="size-3.5 text-green" />
+            <Check aria-label="done" className="size-3.5" strokeWidth={2.5} />
           ) : (
-            <X aria-label="failed" className="size-3.5 text-red" />
+            <X aria-label="failed" className="size-3.5" strokeWidth={2.5} />
           )}
         </span>
       </summary>
       {open ? (
-        <div className="space-y-3 border-t border-line px-3.5 py-3">
+        <div className="space-y-3 border-t border-line bg-canvas/50 px-4 py-3.5">
           <ToolInputView input={item.input} />
           {item.output !== null && item.output.length > 0 ? (
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <span className="text-[12px] font-semibold text-muted">Output</span>
+                <span className="text-[11.5px] font-semibold uppercase tracking-[0.03em] text-muted">Output</span>
                 <CopyOutputButton text={item.output} />
               </div>
               <pre
                 className={clsx(
-                  "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-tint p-2.5 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]",
+                  "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]",
                   item.status === "failed" && "text-del-fg",
                 )}
               >
@@ -206,7 +218,7 @@ const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 
             </div>
           ) : null}
           {item.status === "running" && item.output === null ? (
-            <p className="text-[12px] text-muted">Waiting for the result…</p>
+            <p className="text-[12.5px] text-muted">Waiting for the result…</p>
           ) : null}
         </div>
       ) : null}
@@ -217,16 +229,16 @@ const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 
 const Message = memo(function Message({ item, sessionId }: { item: Extract<Item, { kind: "message" }>; sessionId: string }) {
   if (item.role === "user") {
     return (
-      <div className={clsx("ml-auto flex max-w-[min(85%,600px)] min-w-0 flex-col items-end gap-1.5", item.pending && "opacity-70")}>
+      <div className={clsx("ml-auto flex max-w-[min(86%,560px)] min-w-0 flex-col items-end gap-2", item.pending && "opacity-70")}>
         {item.images?.length ? (
-          <div className="flex flex-wrap justify-end gap-1.5">
+          <div className="flex flex-wrap justify-end gap-2">
             {item.images.map((image) => (
               <Photo key={image.id} sessionId={sessionId} image={image} />
             ))}
           </div>
         ) : null}
         {item.text ? (
-          <div className="min-w-0 whitespace-pre-wrap break-words rounded-lg bg-bubble px-4 py-3 text-[15px] leading-[1.65] text-ink [overflow-wrap:anywhere]">
+          <div className="min-w-0 whitespace-pre-wrap break-words rounded-[20px] rounded-br-md border border-line/70 bg-bubble px-4 py-3 text-[15px] leading-[1.6] text-ink shadow-lift [overflow-wrap:anywhere]">
             {item.text}
           </div>
         ) : null}
@@ -235,9 +247,15 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
   }
   if (item.role === "reasoning") {
     return (
-      <details className="max-w-[680px] min-w-0 text-[13px] text-muted-strong">
-        <summary className="flex min-h-11 cursor-pointer select-none items-center font-medium">Thinking</summary>
-        <div className="mt-1.5 whitespace-pre-wrap break-words border-l border-line-strong pl-3 leading-relaxed [overflow-wrap:anywhere]">
+      <details className="group max-w-[660px] min-w-0 text-[13px] text-muted-strong">
+        <summary className="inline-flex min-h-11 cursor-pointer list-none select-none items-center gap-1.5 rounded-full px-1 font-medium text-muted transition-colors hover:text-ink [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            aria-hidden="true"
+            className="size-3.5 transition-transform duration-200 group-open:rotate-90"
+          />
+          <span>Thinking</span>
+        </summary>
+        <div className="mt-1 whitespace-pre-wrap break-words rounded-r-xl border-l-2 border-line-strong bg-tint/45 py-2 pl-3.5 pr-3 leading-relaxed [overflow-wrap:anywhere]">
           {item.text}
         </div>
       </details>
@@ -247,13 +265,13 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
     return (
       <div className="flex items-center gap-3 text-[12px] text-muted" role="note">
         <span className="h-px flex-1 bg-line" />
-        <span>{item.text}</span>
+        <span className="rounded-full bg-tint px-3 py-0.5 font-medium">{item.text}</span>
         <span className="h-px flex-1 bg-line" />
       </div>
     );
   }
   return (
-    <div className="max-w-[680px] min-w-0">
+    <div className="w-full max-w-[640px] min-w-0">
       <Markdown text={item.text} />
     </div>
   );
@@ -277,22 +295,27 @@ export function Transcript({
       {hiddenEarlier > 0 ? (
         <li className="flex items-center gap-3 text-[12px] text-muted" role="note">
           <span className="h-px flex-1 bg-line" />
-          <span>{hiddenEarlier} earlier items on your computer</span>
+          <span className="rounded-full border border-line bg-tint px-3 py-1 font-medium">
+            {hiddenEarlier} earlier items on your computer
+          </span>
           <span className="h-px flex-1 bg-line" />
         </li>
       ) : null}
       {items.map((item) => (
         <li
           key={item.kind === "tool" ? `tool-${item.callId}` : `msg-${item.id}`}
-          className="flex flex-col"
+          className="flex min-w-0 flex-col"
           data-menu={item.kind === "message" && (item.role === "user" || item.role === "assistant") ? `message:${item.id}` : undefined}
         >
           {item.kind === "tool" ? <ToolCard item={item} /> : <Message item={item} sessionId={sessionId} />}
         </li>
       ))}
       {working || waitingPermission ? (
-        <li className="-mt-1">
+        <li className="-mt-1 flex items-center gap-2.5">
           <Loader label={waitingPermission ? "Waiting for approval" : "Working"} />
+          <span className="text-[12.5px] font-medium text-muted">
+            {waitingPermission ? "Waiting for your approval…" : "Working…"}
+          </span>
         </li>
       ) : null}
     </ol>

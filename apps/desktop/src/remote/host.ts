@@ -12,6 +12,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { HostService, type HostState } from "@ataraxia/remote-core";
 import { createHandler, type Connection } from "./handlers";
+import { createPushDispatcher } from "./push";
 import { purgeLegacyBrowserKeys, rustHostVault } from "./rustVault";
 import { COMMAND_EVENT, SERVER, SERVER_WS, STATE_EVENT, type RemoteCommand } from "./shared";
 
@@ -32,6 +33,7 @@ async function iceServers(room: string): Promise<RTCIceServer[]> {
 
 export async function startRemoteHost(): Promise<void> {
   const connections = new Map<string, Connection>();
+  const push = createPushDispatcher();
   let lastSeq = 0;
   let hostName = "This computer";
   let service!: HostService;
@@ -50,7 +52,7 @@ export async function startRemoteHost(): Promise<void> {
     connect: (device) => {
       const connection: Connection = { open: new Set(), synced: new Map() };
       connections.set(device.id, connection);
-      const chat = createHandler({ connection, lastSeq: () => lastSeq });
+      const chat = createHandler({ connection, deviceId: device.id, lastSeq: () => lastSeq });
       return (method, params) => {
         if (method === "desktop.available") return service.canUseDesktop(device.id);
         if (method !== "desktop.invoke") return chat(method, params);
@@ -147,12 +149,40 @@ export async function startRemoteHost(): Promise<void> {
     if (LIST_EVENTS.has(payload.type)) {
       listChanged();
     }
+    push.onAgentEvent(payload);
   });
-  await listen<string>("insight://event", ({ payload }) => {
+  await listen<Record<string, unknown>>("insight://event", ({ payload }) => {
     // A chat was made, renamed or removed somewhere.
-    if (typeof payload === "object" && payload !== null && ["sessions", "sessionTitle"].includes((payload as { type?: string }).type ?? "")) {
-      listChanged();
+    if (typeof payload === "object" && payload !== null) {
+      const kind = (payload as { type?: string }).type ?? "";
+      if (["sessions", "sessionTitle"].includes(kind)) {
+        listChanged();
+      }
+      if (kind === "queue" && typeof payload.sessionId === "string" && payload.queue && typeof payload.queue === "object") {
+        const sessionId = payload.sessionId;
+        const raw = payload.queue as { items?: { id: string; text: string; images?: string[] }[]; paused?: boolean; reason?: string | null };
+        const queue = {
+          items: Array.isArray(raw.items)
+            ? raw.items.map(({ id, text, images }) => ({
+                id,
+                text,
+                ...(Array.isArray(images) && images.length > 0 ? { images } : {}),
+              }))
+            : [],
+          paused: raw.paused === true,
+          reason: typeof raw.reason === "string" ? raw.reason : null,
+        };
+        service.broadcast(
+          "queue",
+          { sessionId, queue },
+          (device) => connections.get(device.id)?.open.has(sessionId) === true,
+        );
+      }
+      push.onInsightEvent(payload);
     }
+  });
+  await listen("workspace://changed", () => {
+    listChanged();
   });
 
   await listen("remote://keepalive", () => {

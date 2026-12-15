@@ -1,6 +1,30 @@
 import type { Overview, RemoteChat } from "@ataraxia/remote-core";
 import clsx from "clsx";
-import { ArrowUpRight, Circle, CircleCheck, Eye, EyeOff, Link2, Pin, PinOff, Plus, Search, Settings, Square, SquareCheckBig } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  CircleX,
+  Eye,
+  EyeOff,
+  GitBranch,
+  Layers,
+  Link2,
+  Loader2,
+  MessagesSquare,
+  Pin,
+  PinOff,
+  Plus,
+  Radio,
+  Search,
+  Settings,
+  ShieldAlert,
+  Square,
+  SquareCheckBig,
+  WifiOff,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useConnection } from "../lib/connection";
 import { PROVIDER_LABELS, ago, statusLabel } from "../lib/format";
@@ -8,11 +32,12 @@ import { go } from "../lib/route";
 import { setMembers, useHidden, usePinned } from "../lib/prefs";
 import { useSelection } from "../lib/selection";
 import { copyText, sessionLink } from "../lib/share";
+import { BranchSheet, type WorktreeChoice } from "./BranchSheet";
 import { ConnectionPill } from "./ConnectionBar";
 import { LargeTitleScreen } from "./LargeTitle";
 import { useMenuSource, type MenuItem } from "./menu";
 import { ProviderMark } from "./ProviderMark";
-import { Button, Notice, RowMark } from "./primitives";
+import { Button, Loader, Notice } from "./primitives";
 import { QuietSelect } from "./Select";
 import { useSnackbar } from "./snackbar";
 
@@ -55,6 +80,34 @@ export function arrange(
   };
 }
 
+function StatusBadge({ status }: { status: RemoteChat["status"] }) {
+  if (status === "waiting-permission") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-bg px-2 py-0.5 text-[11px] font-semibold text-amber-text">
+        <ShieldAlert aria-hidden="true" className="size-3" />
+        Needs approval
+      </span>
+    );
+  }
+  if (status === "working" || status === "starting") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-accent-bg px-2 py-0.5 text-[11px] font-semibold text-accent">
+        <Loader2 aria-hidden="true" className="size-3 animate-spin" />
+        Working
+      </span>
+    );
+  }
+  if (status === "failed") {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-del px-2 py-0.5 text-[11px] font-semibold text-del-fg">
+        <CircleX aria-hidden="true" className="size-3" />
+        Failed
+      </span>
+    );
+  }
+  return null;
+}
+
 function SessionRow({
   chat,
   data,
@@ -80,51 +133,89 @@ function SessionRow({
 }) {
   const live = isLive(chat);
   const when = live ? "" : ago(sortKey(chat));
-  const stateWord =
-    chat.status === "waiting-permission"
-      ? "needs approval"
-      : chat.status === "working" || chat.status === "starting"
-        ? "working"
-        : chat.status === "failed"
-          ? "failed"
-          : null;
-  const meta = [PROVIDER_LABELS[chat.provider], stateWord, placeOf(data, chat)].filter(Boolean).join(" · ");
+  const place = placeOf(data, chat);
+  const subtitle = [PROVIDER_LABELS[chat.provider], place].filter(Boolean).join(" · ");
+  const waiting = chat.status === "waiting-permission";
+  const working = chat.status === "working" || chat.status === "starting" || chat.status === "stopping";
+  const failed = chat.status === "failed";
+
   const className = clsx(
-    "cg-row flex min-h-[60px] w-full items-start gap-2.5 px-3.5 py-2.5 text-left",
-    !grouped && "rounded-md",
+    "cg-row flex min-h-[68px] w-full items-center gap-3 px-4 py-3 text-left",
+    !grouped && "min-h-[60px] rounded-xl px-3 py-2.5",
     checked ? "bg-accent-bg" : selected && "bg-tint",
-    hidden && "opacity-60",
+    hidden && "opacity-55",
   );
+
   const body = (
     <>
       {selecting ? (
-        checked ? (
-          <CircleCheck aria-hidden="true" className="mt-0.5 size-[18px] shrink-0 text-accent" />
-        ) : (
-          <Circle aria-hidden="true" className="mt-0.5 size-[18px] shrink-0 text-control" />
-        )
+        <span className="grid size-10 shrink-0 place-items-center">
+          {checked ? (
+            <CircleCheck aria-hidden="true" className="size-6 text-accent" />
+          ) : (
+            <Circle aria-hidden="true" className="size-6 text-control" />
+          )}
+        </span>
       ) : (
-        <RowMark status={chat.status} selected={selected} />
+        <span
+          className={clsx(
+            "relative grid shrink-0 place-items-center rounded-xl border transition-colors",
+            grouped ? "size-10" : "size-9",
+            waiting
+              ? "border-amber-line bg-amber-bg"
+              : selected
+                ? "border-accent/35 bg-accent-bg"
+                : "border-line bg-tint",
+          )}
+        >
+          <ProviderMark provider={chat.provider} size={grouped ? 19 : 17} />
+          {working ? (
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-1 -right-1 grid size-4 place-items-center rounded-full bg-panel shadow-lift ring-1 ring-line"
+            >
+              <Loader2 className="size-2.5 animate-spin text-accent" />
+            </span>
+          ) : waiting ? (
+            <span
+              aria-hidden="true"
+              className="cg-live-pulse absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-amber text-amber ring-2 ring-panel"
+            />
+          ) : failed ? (
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full bg-red ring-2 ring-panel"
+            />
+          ) : null}
+        </span>
       )}
+
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <strong className="block min-w-0 flex-1 truncate text-[15px] font-semibold text-ink">{chat.title || "Untitled chat"}</strong>
-          {pinned ? <Pin aria-label="Pinned" className="size-3 shrink-0 translate-y-0.5 text-muted" /> : null}
+        <span className="flex items-center gap-2">
+          <strong className="block min-w-0 flex-1 truncate text-[15px] font-semibold leading-snug tracking-[-0.01em] text-ink">
+            {chat.title || "Untitled chat"}
+          </strong>
+          {pinned ? <Pin aria-label="Pinned" className="size-3.5 shrink-0 text-accent" /> : null}
           {when ? (
-            <time className="shrink-0 text-[12.5px] text-muted tabular-nums" dateTime={chat.updatedAt}>
+            <time className="shrink-0 font-mono text-[11.5px] text-muted tabular-nums" dateTime={chat.updatedAt}>
               {when}
             </time>
           ) : (
             <span className="sr-only">{statusLabel(chat.status)}</span>
           )}
         </span>
-        <span className="mt-1 flex items-center gap-1.5 text-[12.5px] text-muted">
-          <ProviderMark provider={chat.provider} size={12} />
-          <span className="min-w-0 truncate">{meta}</span>
+        <span className="mt-1 flex items-center gap-2 text-[12.5px] text-muted">
+          <StatusBadge status={chat.status} />
+          <span className="min-w-0 truncate">{subtitle}</span>
         </span>
       </span>
+
+      {grouped && !selecting ? (
+        <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-control/80" />
+      ) : null}
     </>
   );
+
   return (
     <li data-menu={`session:${chat.id}`} className="cg-rise" style={{ ["--i" as string]: Math.min(index, 10) }}>
       {selecting ? (
@@ -163,6 +254,7 @@ export function SessionsList({
   selectedId = null,
   workspaceId,
   onSelectWorkspace,
+  onSelectWorktree,
   variant = "sidebar",
   onSelectingChange,
 }: {
@@ -174,6 +266,7 @@ export function SessionsList({
   selectedId?: string | null;
   workspaceId: string | null;
   onSelectWorkspace: (id: string) => void;
+  onSelectWorktree?: (choice: WorktreeChoice) => void;
   variant?: "screen" | "sidebar";
   onSelectingChange?: (selecting: boolean) => void;
 }) {
@@ -183,6 +276,7 @@ export function SessionsList({
   const hidden = useHidden();
   const [query, setQuery] = useState("");
   const [showHidden, setShowHidden] = useState(false);
+  const [branchesOpen, setBranchesOpen] = useState(false);
   const view = useMemo(() => (data ? arrange(data, query, workspaceId, pinned, hidden, showHidden) : null), [data, query, workspaceId, pinned, hidden, showHidden]);
   const ordered = useMemo(() => (view ? [...view.waiting, ...view.pinned, ...view.rest] : []), [view]);
   const ids = useMemo(() => ordered.map((chat) => chat.id), [ordered]);
@@ -284,11 +378,11 @@ export function SessionsList({
   const allSelected = ids.length > 0 && selection.selected.size === ids.length;
 
   const selectionBar = (
-    <div className="flex min-h-11 items-center px-2">
+    <div className="flex min-h-12 items-center px-2">
       <button type="button" className="cg-bar-button" onClick={selection.exit}>
         Cancel
       </button>
-      <p className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold text-ink" aria-live="polite">
+      <p className="min-w-0 flex-1 truncate text-center text-[15px] font-semibold text-ink tabular-nums" aria-live="polite">
         {selection.selected.size} selected
       </p>
       <button type="button" className="cg-bar-button" onClick={allSelected ? selection.selectNone : selection.selectAll}>
@@ -300,7 +394,7 @@ export function SessionsList({
   const actionBar = selection.active ? (
     <div className="cg-actionbar" role="toolbar" aria-label="Actions for the selected sessions">
       <button type="button" className="cg-action" onClick={() => pin([...selection.selected], !allPinned)}>
-        {allPinned ? <PinOff aria-hidden="true" className="size-5" /> : <Pin aria-hidden="true" className="size-5" />}
+        {allPinned ? <PinOff aria-hidden="true" className="size-[18px]" /> : <Pin aria-hidden="true" className="size-[18px]" />}
         {allPinned ? "Unpin" : "Pin"}
       </button>
       <button
@@ -312,7 +406,7 @@ export function SessionsList({
           hide(list);
         }}
       >
-        <EyeOff aria-hidden="true" className="size-5" />
+        <EyeOff aria-hidden="true" className="size-[18px]" />
         Hide
       </button>
       <button
@@ -325,7 +419,7 @@ export function SessionsList({
           void stop(list);
         }}
       >
-        <Square aria-hidden="true" className="size-5" />
+        <Square aria-hidden="true" className="size-[18px]" />
         Stop
       </button>
     </div>
@@ -353,8 +447,8 @@ export function SessionsList({
   const workspaceChats = data?.chats.filter((chat) => chat.workspaceId === workspaceId) ?? [];
   const search =
     workspaceChats.length > 6 ? (
-      <div className={clsx("pb-3", screen ? "px-4" : "px-3")}>
-        <div className="cg-field relative flex items-center rounded-lg bg-tint px-2.5">
+      <div className={clsx("pb-4", screen ? "px-4" : "px-3")}>
+        <div className="cg-field relative flex items-center rounded-2xl bg-panel px-3">
           <Search aria-hidden="true" className="size-4 shrink-0 text-muted" />
           <input
             type="search"
@@ -362,80 +456,194 @@ export function SessionsList({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search sessions"
             aria-label="Search sessions"
-            className="min-h-11 w-full border-0 bg-transparent px-2 text-[16px] text-ink outline-none placeholder:text-muted"
+            className="min-h-11 w-full border-0 bg-transparent px-2.5 text-[15px] text-ink outline-none placeholder:text-muted"
           />
+          {query ? (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery("")}
+              className="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-tint hover:text-ink"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null}
         </div>
       </div>
     ) : null;
+
+  const handleWorktreeSelected = useCallback(
+    (choice: WorktreeChoice) => {
+      if (onSelectWorktree) {
+        onSelectWorktree(choice);
+        return;
+      }
+      const existing = data?.chats
+        .filter((chat) => chat.worktreeId === choice.worktreeId && (!workspaceId || chat.workspaceId === workspaceId))
+        .sort(byRecent)[0];
+      if (existing && !choice.created) {
+        snackbar.show(`Switched to ${choice.branch ?? "worktree"}`);
+        go(`/chat/${existing.id}`);
+      } else {
+        snackbar.show(choice.created ? `Created worktree ${choice.branch ?? ""}`.trim() : `Selected ${choice.branch ?? "worktree"}`);
+        go("/new");
+      }
+    },
+    [data?.chats, onSelectWorktree, snackbar, workspaceId],
+  );
+
+  const hasRepos = Boolean(
+    data &&
+      data.worktrees.some((tree) => {
+        const ws = data.workspaces.find((item) => item.id === workspaceId);
+        return !ws || ws.repositoryIds.includes(tree.repositoryId);
+      }),
+  );
+
+  const branchButton = hasRepos ? (
+    <button
+      type="button"
+      aria-label="Branches & worktrees"
+      onClick={() => setBranchesOpen(true)}
+      className={clsx(
+        "grid shrink-0 place-items-center text-muted-strong transition-colors hover:text-ink active:scale-95",
+        screen
+          ? "size-11 rounded-2xl border border-line bg-panel shadow-lift hover:bg-tint"
+          : "size-11 rounded-xl hover:bg-tint active:bg-line",
+      )}
+    >
+      <GitBranch aria-hidden="true" className="size-[18px]" />
+    </button>
+  ) : null;
+
+  const branchSheet = (
+    <BranchSheet
+      open={branchesOpen}
+      overview={data}
+      workspaceId={workspaceId}
+      onClose={() => setBranchesOpen(false)}
+      onReloadOverview={reload}
+      onSelected={handleWorktreeSelected}
+    />
+  );
 
   const workspacePicker =
     data && data.workspaces.length > 0 ? (
       <QuietSelect
         aria-label="Workspace"
+        icon={<Layers className="size-4 text-accent" />}
         value={workspaceId ?? ""}
         onChange={onSelectWorkspace}
         options={data.workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))}
-        className={clsx("min-h-11 min-w-0 text-[14px] font-semibold text-cg-ink", !screen && "flex-1")}
+        className={clsx(
+          "min-h-11 min-w-0 text-[14px] font-semibold text-cg-ink",
+          screen ? "flex-1 rounded-2xl border border-line bg-panel px-3.5 shadow-lift" : "flex-1",
+        )}
       />
     ) : (
       <span className="min-w-0 flex-1 text-[14px] font-semibold text-ink">Ataraxia</span>
     );
 
   const content = !connected && !data ? (
-    <div className="px-4">
-      <Notice title={status.kind === "offline" ? "Computer not reachable" : "Connecting to your computer…"}>
-        {status.kind === "offline"
-          ? `${status.reason} Keep Ataraxia open on your computer with Remote turned on in Settings.`
-          : "Establishing an end-to-end encrypted channel."}
-      </Notice>
+    <div className="px-4 py-6">
+      <div className="rounded-3xl border border-line bg-panel px-6 py-8 text-center shadow-lift">
+        <div
+          aria-hidden="true"
+          className={clsx(
+            "mx-auto mb-4 grid size-14 place-items-center rounded-2xl border",
+            status.kind === "offline"
+              ? "border-red/25 bg-del text-del-fg"
+              : "border-accent/25 bg-accent-bg text-accent",
+          )}
+        >
+          {status.kind === "offline" ? <WifiOff className="size-6" /> : <Radio className="size-6" />}
+        </div>
+        <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-ink">
+          {status.kind === "offline" ? "Computer not reachable" : "Connecting to your computer…"}
+        </h2>
+        <p className="mx-auto mt-2 max-w-[300px] text-[13.5px] leading-relaxed text-muted-strong">
+          {status.kind === "offline"
+            ? `${status.reason} Keep Ataraxia open on your computer with Remote turned on in Settings.`
+            : "Establishing an end-to-end encrypted channel."}
+        </p>
+        {status.kind !== "offline" ? (
+          <div className="mt-5 flex justify-center">
+            <Loader label="Connecting" />
+          </div>
+        ) : null}
+      </div>
     </div>
   ) : error && !data ? (
-    <div className="px-4">
+    <div className="px-4 py-4">
       <Notice tone="error" title="Could not load sessions" action={<Button size="sm" onClick={() => void reload()}>Try again</Button>}>
         {error}
       </Notice>
     </div>
   ) : !data || !view ? (
-    <p role="status" className="px-4 py-4 text-[14px] text-muted">
-      Loading sessions…
-    </p>
+    <div role="status" className="flex flex-col items-center justify-center gap-3 px-4 py-12 text-center">
+      <Loader label="Loading sessions" />
+      <p className="text-[13.5px] text-muted">Loading sessions…</p>
+    </div>
   ) : workspaceChats.length === 0 ? (
-    <div className="px-4">
-      <Notice title="No sessions in this workspace" action={<Button variant="primary" size="sm" onClick={() => go("/new")}>Start a session</Button>}>
-        Chats in this workspace appear here.
-      </Notice>
+    <div className="px-4 py-6">
+      <div className="cg-ambient-glow rounded-3xl border border-line bg-panel px-6 py-9 text-center shadow-lift">
+        <div
+          aria-hidden="true"
+          className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl border border-accent/20 bg-accent-bg text-accent"
+        >
+          <MessagesSquare className="size-6" />
+        </div>
+        <h2 className="text-[18px] font-semibold tracking-[-0.015em] text-ink">No sessions in this workspace</h2>
+        <p className="mx-auto mt-2 max-w-[280px] text-[13.5px] leading-relaxed text-muted-strong">
+          Chats in this workspace appear here. Start a new one to steer an agent from your phone.
+        </p>
+        <div className="mt-6 flex justify-center">
+          <Button variant="primary" size="md" onClick={() => go("/new")}>
+            <Plus aria-hidden="true" className="size-4" /> Start a session
+          </Button>
+        </div>
+      </div>
     </div>
   ) : (
-    <div className="space-y-5 pb-6">
+    <div className="space-y-6 pb-8">
       {view.waiting.length > 0 ? (
         <section aria-label="Needs approval">
-          <h2 className="cg-section-title text-amber-text">Needs approval</h2>
-          <ul className={clsx(screen ? "cg-group" : "space-y-0.5 px-2")}>{rows(view.waiting, 0)}</ul>
+          <div className="mb-2 flex items-center gap-2 px-6">
+            <h2 className="text-[12.5px] font-semibold tracking-[0.015em] text-amber-text">Needs approval</h2>
+            <span className="rounded-full bg-amber-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-text tabular-nums">
+              {view.waiting.length}
+            </span>
+          </div>
+          <ul className={clsx(screen ? "cg-group cg-group-attention" : "space-y-1 px-2")}>{rows(view.waiting, 0)}</ul>
         </section>
       ) : null}
       {view.pinned.length > 0 ? (
         <section aria-label="Pinned">
           <h2 className="cg-section-title">Pinned</h2>
-          <ul className={clsx(screen ? "cg-group" : "space-y-0.5 px-2")}>{rows(view.pinned, view.waiting.length)}</ul>
+          <ul className={clsx(screen ? "cg-group" : "space-y-1 px-2")}>{rows(view.pinned, view.waiting.length)}</ul>
         </section>
       ) : null}
       {view.rest.length > 0 ? (
         <section aria-label="Sessions">
           {view.pinned.length > 0 || view.waiting.length > 0 ? <h2 className="cg-section-title">Sessions</h2> : <h2 className="sr-only">Sessions</h2>}
-          <ul className={clsx(screen ? "cg-group" : "space-y-0.5 px-2")}>{rows(view.rest, view.waiting.length + view.pinned.length)}</ul>
+          <ul className={clsx(screen ? "cg-group" : "space-y-1 px-2")}>{rows(view.rest, view.waiting.length + view.pinned.length)}</ul>
         </section>
       ) : null}
       {view.total > 0 && ids.length === 0 && view.hiddenCount === 0 ? (
-        <p className="px-4 py-2 text-[14px] text-muted">No session matches “{query}”.</p>
+        <div className="px-4 py-6 text-center">
+          <p className="text-[14px] text-muted">No session matches “{query}”.</p>
+        </div>
       ) : null}
       {view.hiddenCount > 0 ? (
-        <button type="button" className="cg-hidden-toggle" onClick={() => setShowHidden((value) => !value)} aria-pressed={showHidden}>
-          {showHidden ? <EyeOff aria-hidden="true" className="size-4" /> : <Eye aria-hidden="true" className="size-4" />}
-          {showHidden ? "Hide the hidden again" : `${view.hiddenCount} hidden on this phone · Show`}
-        </button>
+        <div className="flex justify-center pt-1">
+          <button type="button" className="cg-hidden-toggle" onClick={() => setShowHidden((value) => !value)} aria-pressed={showHidden}>
+            {showHidden ? <EyeOff aria-hidden="true" className="size-4" /> : <Eye aria-hidden="true" className="size-4" />}
+            {showHidden ? "Hide the hidden again" : `${view.hiddenCount} hidden on this phone · Show`}
+          </button>
+        </div>
       ) : null}
       {loading ? (
-        <p role="status" className="px-4 py-1 text-[12px] text-muted">
+        <p role="status" className="px-6 py-1 text-center text-[12px] text-muted">
           Updating…
         </p>
       ) : null}
@@ -461,7 +669,10 @@ export function SessionsList({
             refreshDisabled={selection.active}
             below={
               <>
-                <div className="px-4 pb-2">{workspacePicker}</div>
+                <div className="flex items-center gap-2 px-4 pb-3">
+                  {workspacePicker}
+                  {branchButton}
+                </div>
                 {search}
               </>
             }
@@ -470,6 +681,7 @@ export function SessionsList({
           </LargeTitleScreen>
         </div>
         {actionBar}
+        {branchSheet}
       </div>
     );
   }
@@ -480,32 +692,38 @@ export function SessionsList({
         {selection.active ? (
           selectionBar
         ) : (
-          <div className="flex min-h-14 items-center gap-2 px-4">
+          <div className="flex min-h-14 items-center gap-1.5 px-4">
             {workspacePicker}
+            {branchButton}
             <ConnectionPill />
-            <a href="#/settings" aria-label="Settings" className="grid size-11 shrink-0 place-items-center rounded-md text-muted-strong transition-colors hover:bg-tint hover:text-ink active:bg-line">
-              <Settings aria-hidden="true" className="size-4" />
+            <a
+              href="#/settings"
+              aria-label="Settings"
+              className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-strong transition-colors hover:bg-tint hover:text-ink active:scale-95 active:bg-line"
+            >
+              <Settings aria-hidden="true" className="size-[18px]" />
             </a>
           </div>
         )}
         {search}
       </header>
-      <div className="flex h-[55px] flex-none items-center justify-between border-b border-line px-5 text-[12px] font-semibold text-muted-strong">
+      <div className="flex h-12 flex-none items-center justify-between border-b border-line px-5 text-[12.5px] font-semibold text-muted-strong">
         <h1>Sessions</h1>
         {!selection.active && ids.length > 0 ? (
-          <button type="button" className="min-h-11 px-1 text-[12px] font-semibold text-accent" onClick={() => selection.begin()}>
+          <button type="button" className="min-h-11 px-2 text-[12.5px] font-semibold text-accent" onClick={() => selection.begin()}>
             Select
           </button>
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3">{content}</div>
       {actionBar ?? (
-        <div className="safe-bottom flex-none border-t border-line p-3">
+        <div className="safe-bottom flex-none border-t border-line bg-panel/70 p-3">
           <Button variant="primary" className="w-full" disabled={!data} onClick={() => go("/new")}>
             <Plus aria-hidden="true" className="size-4" /> New chat
           </Button>
         </div>
       )}
+      {branchSheet}
     </div>
   );
 }
@@ -513,5 +731,3 @@ export function SessionsList({
 function count(n: number) {
   return n === 1 ? "1 session" : `${n} sessions`;
 }
-
-

@@ -12,3 +12,4 @@ export * from "./rpc";
 export * from "./signaling";
 export * from "./vault";
 export * from "./webauthn";
+export * from "./webpush";

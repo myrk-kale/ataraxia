@@ -338,6 +338,7 @@ pub fn remote_overview(
                 "provider": session.provider,
                 "status": status_name(status),
                 "model": session.model,
+                "effort": session.effort,
                 "workspaceId": session.workspace_id,
                 "repositoryId": session.repository_id,
                 "worktreeId": session.worktree_id,
@@ -531,5 +532,139 @@ pub fn remote_folders(
         "parent": path.parent(),
         "separator": std::path::MAIN_SEPARATOR_STR,
         "folders": folders,
+    }))
+}
+
+const MAX_REMOTE_SHARE_BYTES: usize = 10 * 1024 * 1024;
+
+#[tauri::command(async)]
+pub fn remote_read_share(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    id: String,
+) -> std::result::Result<Value, String> {
+    use base64::Engine as _;
+    require_remote_window(&window)?;
+    if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("That file reference is not valid.".into());
+    }
+    let files = state
+        .files
+        .as_ref()
+        .ok_or_else(|| "The local file server is not running.".to_string())?;
+    let (name, mime, bytes) = files
+        .read_share(&id, MAX_REMOTE_SHARE_BYTES)
+        .map_err(map_error)?;
+    Ok(json!({
+        "name": name,
+        "mime": mime,
+        "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+    }))
+}
+
+#[tauri::command]
+pub fn remote_push_vapid_public(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<String, String> {
+    require_remote_window(&window)?;
+    state.remote_keys.vapid_public_key().map_err(map_error)
+}
+
+#[tauri::command]
+pub fn remote_push_has(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    device_id: String,
+) -> std::result::Result<bool, String> {
+    require_remote_window(&window)?;
+    state.remote_keys.has_push(&device_id).map_err(map_error)
+}
+
+#[tauri::command]
+pub fn remote_push_save(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    device_id: String,
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+) -> std::result::Result<(), String> {
+    require_remote_window(&window)?;
+    state
+        .remote_keys
+        .save_push(&device_id, &endpoint, &p256dh, &auth)
+        .map_err(map_error)
+}
+
+#[tauri::command]
+pub fn remote_push_remove(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    device_id: String,
+) -> std::result::Result<(), String> {
+    require_remote_window(&window)?;
+    state.remote_keys.remove_push(&device_id).map_err(map_error)
+}
+
+#[tauri::command]
+pub fn remote_push_list(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+) -> std::result::Result<Vec<crate::adapters::remote_keys::StoredPushSubscription>, String> {
+    require_remote_window(&window)?;
+    state.remote_keys.list_pushes().map_err(map_error)
+}
+
+#[tauri::command(async)]
+pub fn remote_push_send(
+    window: tauri::Window,
+    state: tauri::State<'_, AppState>,
+    device_id: String,
+    endpoint: String,
+    body_base64: String,
+    ttl: Option<u32>,
+    urgency: Option<String>,
+) -> std::result::Result<Value, String> {
+    use base64::Engine as _;
+    require_remote_window(&window)?;
+    let origin =
+        crate::adapters::remote_keys::validate_push_endpoint(&endpoint).map_err(map_error)?;
+    let auth_header = state
+        .remote_keys
+        .vapid_authorization(&origin)
+        .map_err(map_error)?;
+    let body = base64::engine::general_purpose::STANDARD
+        .decode(body_base64.as_bytes())
+        .map_err(|_| "Push body is not valid base64.".to_string())?;
+    if body.len() > 8192 {
+        return Err("Push body is too large.".into());
+    }
+    let urgency_value = match urgency.as_deref() {
+        Some("very-low" | "low" | "normal" | "high") => urgency.unwrap_or_else(|| "high".into()),
+        _ => "high".to_string(),
+    };
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into();
+    let response = agent
+        .post(&endpoint)
+        .header("Authorization", &auth_header)
+        .header("Content-Encoding", "aes128gcm")
+        .header("Content-Type", "application/octet-stream")
+        .header("TTL", &ttl.unwrap_or(86_400).min(2_419_200).to_string())
+        .header("Urgency", &urgency_value)
+        .send(&body[..])
+        .map_err(|e| format!("Could not reach push service: {e}"))?;
+    let status = response.status().as_u16();
+    if status == 404 || status == 410 {
+        let _ = state.remote_keys.remove_push(&device_id);
+    }
+    Ok(json!({
+        "ok": (200..300).contains(&status),
+        "status": status,
     }))
 }

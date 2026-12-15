@@ -30,7 +30,8 @@ export function Sheet({ open, title, onClose, children }: { open: boolean; title
     >
       {open ? (
         <div className="cg-sheet-body">
-          <h2 id="sheet-title" className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
+          <div aria-hidden="true" className="cg-sheet-handle" />
+          <h2 id="sheet-title" className="text-[19px] font-semibold tracking-[-0.02em] text-ink">
             {title}
           </h2>
           {children}

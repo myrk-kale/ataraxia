@@ -25,8 +25,8 @@ export function TabBar({ route, waiting }: { route: Route; waiting: number }) {
             }}
             className={clsx("cg-tab", current && "is-current")}
           >
-            <span className="relative">
-              <Icon aria-hidden="true" className="size-[22px]" strokeWidth={current ? 2.2 : 1.8} />
+            <span className="cg-tab-icon">
+              <Icon aria-hidden="true" className="size-[20px]" strokeWidth={current ? 2.2 : 1.75} />
               {name === "home" && waiting > 0 ? (
                 <span className="cg-badge" aria-label={`${waiting} need approval`}>
                   {waiting}

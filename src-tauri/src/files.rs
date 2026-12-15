@@ -165,6 +165,67 @@ impl FileServer {
         shares.retain(|share| share.id != id);
         shares.len() != before
     }
+
+    /// Reads an offered file's bytes for Remote mode, up to `max_bytes`.
+    pub fn read_share(
+        &self,
+        id: &str,
+        max_bytes: usize,
+    ) -> Result<(String, &'static str, Vec<u8>)> {
+        let share = {
+            let shares = self.inner.shares.lock();
+            shares.iter().find(|entry| entry.id == id).cloned()
+        }
+        .ok_or_else(|| {
+            Error::new(
+                ErrorCode::NotFound,
+                "this file is no longer available on the file server",
+            )
+        })?;
+        let canonical = std::fs::canonicalize(&share.path).map_err(|error| {
+            Error::new(
+                ErrorCode::NotFound,
+                format!("this file is no longer available: {error}"),
+            )
+        })?;
+        if canonical != share.path {
+            return Err(Error::new(
+                ErrorCode::NotFound,
+                "this file is no longer available on the file server",
+            ));
+        }
+        let metadata = std::fs::metadata(&share.path).map_err(|error| {
+            Error::new(
+                ErrorCode::NotFound,
+                format!("this file is no longer available: {error}"),
+            )
+        })?;
+        if !metadata.is_file() {
+            return Err(Error::new(ErrorCode::NotFound, "file not found"));
+        }
+        if metadata.len() > max_bytes as u64 {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "this file is too large to stream over remote",
+            ));
+        }
+        let file = File::open(&share.path).map_err(|error| {
+            Error::new(ErrorCode::Io, format!("could not read that file: {error}"))
+        })?;
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take((max_bytes as u64) + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| {
+                Error::new(ErrorCode::Io, format!("could not read that file: {error}"))
+            })?;
+        if bytes.len() > max_bytes {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "this file is too large to stream over remote",
+            ));
+        }
+        Ok((share.name, share.mime, bytes))
+    }
 }
 
 impl Drop for FileServer {

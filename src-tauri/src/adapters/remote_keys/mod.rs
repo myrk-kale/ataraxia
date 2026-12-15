@@ -107,6 +107,28 @@ pub struct DeviceRegistry {
     pub revoked: Vec<RevokedEntry>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredPushSubscription {
+    pub device_id: String,
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushStore {
+    #[serde(default)]
+    subscriptions: Vec<StoredPushSubscription>,
+}
+
+struct LoadedVapid {
+    key: EcdsaKeyPair,
+    public_b64u: String,
+}
+
 struct LoadedKeys {
     ec: EcdsaKeyPair,
     ec_spki: [u8; 91],
@@ -120,6 +142,7 @@ struct LoadedKeys {
 pub struct RemoteKeyVault {
     data_dir: PathBuf,
     keys: Mutex<Option<LoadedKeys>>,
+    vapid: Mutex<Option<LoadedVapid>>,
     registry_lock: Mutex<()>,
 }
 
@@ -417,6 +440,7 @@ impl RemoteKeyVault {
         Self {
             data_dir,
             keys: Mutex::new(None),
+            vapid: Mutex::new(None),
             registry_lock: Mutex::new(()),
         }
     }
@@ -556,6 +580,287 @@ impl RemoteKeyVault {
             registry.revoked = registry.revoked.split_off(start);
         }
         let json = serde_json::to_vec_pretty(&registry).map_err(io_err)?;
-        write_secret_file(&self.registry_path(), &json)
+        write_secret_file(&self.registry_path(), &json)?;
+        let active: std::collections::HashSet<&str> =
+            registry.devices.iter().map(|d| d.id.as_str()).collect();
+        let _ = self.prune_pushes_locked(&active);
+        Ok(())
+    }
+
+    fn vapid_path(&self) -> PathBuf {
+        self.data_dir.join("remote-vapid.pkcs8")
+    }
+
+    fn push_path(&self) -> PathBuf {
+        self.data_dir.join("remote-push.json")
+    }
+
+    fn ensure_vapid<'a>(&self, guard: &'a mut Option<LoadedVapid>) -> Result<&'a LoadedVapid> {
+        if guard.is_none() {
+            let rng = SystemRandom::new();
+            let path = self.vapid_path();
+            let pkcs8 = if path.exists() {
+                Zeroizing::new(std::fs::read(&path).map_err(io_err)?)
+            } else {
+                let generated =
+                    EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
+                        .map_err(|_| io_err("could not generate VAPID key"))?;
+                write_secret_file(&path, generated.as_ref())?;
+                Zeroizing::new(generated.as_ref().to_vec())
+            };
+            let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &pkcs8, &rng)
+                .map_err(|_| invalid("stored VAPID key could not be loaded"))?;
+            let pub_bytes = key.public_key().as_ref();
+            if pub_bytes.len() != 65 || pub_bytes[0] != 0x04 {
+                return Err(invalid("unexpected VAPID P-256 public key format"));
+            }
+            *guard = Some(LoadedVapid {
+                public_b64u: URL_SAFE_NO_PAD.encode(pub_bytes),
+                key,
+            });
+        }
+        Ok(guard.as_ref().expect("vapid loaded"))
+    }
+
+    /// Returns this host's VAPID P-256 uncompressed public key (base64url) for `PushManager.subscribe`.
+    pub fn vapid_public_key(&self) -> Result<String> {
+        let mut guard = self.vapid.lock();
+        Ok(self.ensure_vapid(&mut guard)?.public_b64u.clone())
+    }
+
+    /// Builds an RFC 8292 `Authorization: vapid t=..., k=...` header for `audience` (endpoint origin).
+    pub fn vapid_authorization(&self, audience: &str) -> Result<String> {
+        let mut guard = self.vapid.lock();
+        let vapid = self.ensure_vapid(&mut guard)?;
+        let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
+        let exp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            .saturating_add(12 * 3600);
+        let payload_json = serde_json::json!({
+            "aud": audience,
+            "exp": exp,
+            "sub": "https://remote.useataraxia.com",
+        })
+        .to_string();
+        let payload = URL_SAFE_NO_PAD.encode(payload_json.as_bytes());
+        let signing_input = format!("{header}.{payload}");
+        let rng = SystemRandom::new();
+        let sig = vapid
+            .key
+            .sign(&rng, signing_input.as_bytes())
+            .map_err(|_| io_err("VAPID signing failed"))?;
+        let sig_b64 = URL_SAFE_NO_PAD.encode(sig.as_ref());
+        Ok(format!(
+            "vapid t={signing_input}.{sig_b64}, k={}",
+            vapid.public_b64u
+        ))
+    }
+
+    fn load_push_store_locked(&self) -> Result<PushStore> {
+        let path = self.push_path();
+        if !path.exists() {
+            return Ok(PushStore::default());
+        }
+        let raw = std::fs::read_to_string(&path).map_err(io_err)?;
+        serde_json::from_str(&raw).map_err(invalid)
+    }
+
+    fn save_push_store_locked(&self, store: &PushStore) -> Result<()> {
+        let json = serde_json::to_vec_pretty(store).map_err(io_err)?;
+        write_secret_file(&self.push_path(), &json)
+    }
+
+    fn prune_pushes_locked(&self, active_ids: &std::collections::HashSet<&str>) -> Result<()> {
+        let mut store = self.load_push_store_locked()?;
+        let before = store.subscriptions.len();
+        store
+            .subscriptions
+            .retain(|entry| active_ids.contains(entry.device_id.as_str()));
+        if store.subscriptions.len() != before {
+            self.save_push_store_locked(&store)?;
+        }
+        Ok(())
+    }
+
+    pub fn save_push(
+        &self,
+        device_id: &str,
+        endpoint: &str,
+        p256dh: &str,
+        auth: &str,
+    ) -> Result<()> {
+        if device_id.is_empty() || device_id.len() > 64 {
+            return Err(invalid("device id is not valid"));
+        }
+        validate_push_endpoint(endpoint)?;
+        let pub_bytes = URL_SAFE_NO_PAD
+            .decode(p256dh)
+            .map_err(|_| invalid("push p256dh key is not valid base64url"))?;
+        if pub_bytes.len() != 65 || pub_bytes[0] != 0x04 {
+            return Err(invalid(
+                "push p256dh key must be a 65-byte uncompressed P-256 point",
+            ));
+        }
+        let auth_bytes = URL_SAFE_NO_PAD
+            .decode(auth)
+            .map_err(|_| invalid("push auth secret is not valid base64url"))?;
+        if auth_bytes.len() != 16 {
+            return Err(invalid("push auth secret must be 16 bytes"));
+        }
+        let _lock = self.registry_lock.lock();
+        let mut store = self.load_push_store_locked()?;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        store
+            .subscriptions
+            .retain(|entry| entry.device_id != device_id);
+        store.subscriptions.push(StoredPushSubscription {
+            device_id: device_id.to_string(),
+            endpoint: endpoint.to_string(),
+            p256dh: p256dh.to_string(),
+            auth: auth.to_string(),
+            updated_at: now_ms,
+        });
+        if store.subscriptions.len() > MAX_DEVICES {
+            let start = store.subscriptions.len() - MAX_DEVICES;
+            store.subscriptions = store.subscriptions.split_off(start);
+        }
+        self.save_push_store_locked(&store)
+    }
+
+    pub fn remove_push(&self, device_id: &str) -> Result<()> {
+        let _lock = self.registry_lock.lock();
+        let mut store = self.load_push_store_locked()?;
+        let before = store.subscriptions.len();
+        store
+            .subscriptions
+            .retain(|entry| entry.device_id != device_id);
+        if store.subscriptions.len() != before {
+            self.save_push_store_locked(&store)?;
+        }
+        Ok(())
+    }
+
+    pub fn has_push(&self, device_id: &str) -> Result<bool> {
+        let _lock = self.registry_lock.lock();
+        let store = self.load_push_store_locked()?;
+        Ok(store
+            .subscriptions
+            .iter()
+            .any(|entry| entry.device_id == device_id))
+    }
+
+    pub fn list_pushes(&self) -> Result<Vec<StoredPushSubscription>> {
+        let _lock = self.registry_lock.lock();
+        Ok(self.load_push_store_locked()?.subscriptions)
+    }
+}
+
+/// Validates a Web Push endpoint URL (`https://`, public host, no loopback/private IPs) and
+/// returns its origin (`https://host[:port]`) for the VAPID `aud` claim.
+pub fn validate_push_endpoint(raw: &str) -> Result<String> {
+    if raw.len() > 2048 {
+        return Err(invalid("push endpoint is too long"));
+    }
+    let url = url::Url::parse(raw).map_err(|_| invalid("push endpoint is not a valid URL"))?;
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid("push endpoint must be a plain https URL"));
+    }
+    let host = url
+        .host()
+        .ok_or_else(|| invalid("push endpoint is missing a host"))?;
+    match host {
+        url::Host::Domain(domain) => {
+            let lower = domain.to_ascii_lowercase();
+            if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+                return Err(invalid("push endpoint cannot target a local address"));
+            }
+        }
+        url::Host::Ipv4(ip) => {
+            if ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified() {
+                return Err(invalid("push endpoint cannot target a private IP"));
+            }
+        }
+        url::Host::Ipv6(ip) => {
+            if ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+            {
+                return Err(invalid("push endpoint cannot target a private IP"));
+            }
+        }
+    }
+    Ok(url.origin().ascii_serialization())
+}
+
+#[cfg(test)]
+mod push_tests {
+    use super::*;
+
+    #[test]
+    fn vapid_key_persists_and_signs_es256_jwt() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = RemoteKeyVault::new(dir.path().to_path_buf());
+        let pub1 = vault.vapid_public_key().unwrap();
+        assert_eq!(URL_SAFE_NO_PAD.decode(&pub1).unwrap().len(), 65);
+        let auth = vault
+            .vapid_authorization("https://fcm.googleapis.com")
+            .unwrap();
+        assert!(auth.starts_with("vapid t="));
+        assert!(auth.ends_with(&format!(", k={pub1}")));
+        let token = auth
+            .strip_prefix("vapid t=")
+            .unwrap()
+            .split(", k=")
+            .next()
+            .unwrap();
+        assert_eq!(token.split('.').count(), 3);
+
+        // Reloading from disk keeps the exact same VAPID public key.
+        let vault2 = RemoteKeyVault::new(dir.path().to_path_buf());
+        assert_eq!(vault2.vapid_public_key().unwrap(), pub1);
+    }
+
+    #[test]
+    fn push_endpoint_validation_blocks_ssrf() {
+        assert_eq!(
+            validate_push_endpoint("https://fcm.googleapis.com/fcm/send/abc").unwrap(),
+            "https://fcm.googleapis.com"
+        );
+        assert!(validate_push_endpoint("http://fcm.googleapis.com/fcm/send/abc").is_err());
+        assert!(validate_push_endpoint("https://localhost/push").is_err());
+        assert!(validate_push_endpoint("https://127.0.0.1/push").is_err());
+        assert!(validate_push_endpoint("https://192.168.1.5/push").is_err());
+        assert!(validate_push_endpoint("https://169.254.169.254/latest/meta-data").is_err());
+    }
+
+    #[test]
+    fn push_subscriptions_save_remove_and_prune() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = RemoteKeyVault::new(dir.path().to_path_buf());
+        let mut p256dh = [0u8; 65];
+        p256dh[0] = 0x04;
+        let p256dh_b64 = URL_SAFE_NO_PAD.encode(p256dh);
+        let auth_b64 = URL_SAFE_NO_PAD.encode([7u8; 16]);
+
+        vault
+            .save_push(
+                "dev-1",
+                "https://fcm.googleapis.com/fcm/send/xyz",
+                &p256dh_b64,
+                &auth_b64,
+            )
+            .unwrap();
+        assert!(vault.has_push("dev-1").unwrap());
+        assert_eq!(vault.list_pushes().unwrap().len(), 1);
+
+        // Saving an empty device registry prunes subscriptions for revoked devices.
+        vault.save_registry(DeviceRegistry::default()).unwrap();
+        assert!(!vault.has_push("dev-1").unwrap());
     }
 }
