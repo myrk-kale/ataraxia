@@ -861,6 +861,22 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
       return null;
     }
     case "agent_queue": return queueOf((args?.sessionId as string) ?? "s1");
+    case "chat_change_summaries":
+      return [{
+        id: "changes-1", sessionId: (args?.sessionId as string) ?? "s1", turnId: "t1", createdAt: "2026-01-01T00:00:00Z",
+        repositories: [{
+          repositoryId: "r1", worktreeId: "w1", name: "studio", baseRev: "a".repeat(40), headRev: "b".repeat(40),
+          files: [
+            { path: "src/studio/documents/repositories.py", old_path: null, change: "modified", additions: 3, deletions: 1, binary: false },
+            { path: "src/studio/documents/worker.py", old_path: null, change: "added", additions: 4, deletions: 0, binary: false },
+            { path: "tests/documents/test_async.py", old_path: null, change: "added", additions: 2, deletions: 0, binary: false },
+          ],
+        }],
+      }];
+    case "chat_change_diff":
+      return args?.path === "src/studio/documents/worker.py"
+        ? "@@ -0,0 +1,4 @@\n+async def dispatch(job_id: int) -> None:\n+    await worker.enqueue(job_id)\n+\n+# progress is persisted by the worker\n"
+        : "@@ -10,5 +10,7 @@ class Repository:\n     async def status(self, job_id: int):\n         result = await self.session.execute(query)\n-        return result.scalar()\n+        row = result.scalar_one_or_none()\n+        if row is None:\n+            raise NotFound(job_id)\n+        return row\n \n";
     case "agent_enqueue": {
       const sessionId = (args?.sessionId as string) ?? "s1";
       const queue = stateOf(sessionId);

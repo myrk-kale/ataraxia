@@ -317,6 +317,7 @@ export type InsightEvent =
       status: ArtifactStatus;
     }
   | { type: "decisions"; sessionId: SessionId }
+  | { type: "changeSummary"; sessionId: SessionId }
   | { type: "cleared"; sessionId: SessionId }
   | { type: "queue"; sessionId: SessionId; queue: MessageQueue }
   | { type: "schedules"; sessionId: SessionId; schedules: Schedule[] }
@@ -327,6 +328,39 @@ export type InsightEvent =
   | { type: "sessionTitle"; sessionId: SessionId; title: string }
   | { type: "decisionThread"; decisionId: DecisionId }
   | { type: "btw"; taskId: BtwTaskId; parentSessionId: SessionId; status: ArtifactStatus };
+
+/** What the agent changed in one repository between two lists of changed files. */
+export type ChangeRepo = {
+  repositoryId: RepositoryId;
+  worktreeId: WorktreeId;
+  name: string;
+  baseRev: string;
+  headRev: string;
+  files: ChangedFile[];
+};
+
+/** The list of files a chat's agent changed since the last list the chat showed. */
+export type ChangeSummary = {
+  id: string;
+  sessionId: SessionId;
+  /** The turn it follows in the transcript. */
+  turnId: string | null;
+  createdAt: string;
+  repositories: ChangeRepo[];
+};
+
+export const chatChangeSummaries = (sessionId: SessionId) =>
+  invoke<ChangeSummary[]>("chat_change_summaries", { sessionId });
+
+/** The unified diff (hunks with context) of one file of a list. */
+export const chatChangeDiff = (sessionId: SessionId, repo: ChangeRepo, path: string) =>
+  invoke<string>("chat_change_diff", {
+    sessionId,
+    worktreeId: repo.worktreeId,
+    baseRev: repo.baseRev,
+    headRev: repo.headRev,
+    path,
+  });
 
 export function listenInsightEvents(handler: (event: InsightEvent) => void): Promise<UnlistenFn> {
   return listen<InsightEvent>("insight://event", (event) => handler(event.payload));

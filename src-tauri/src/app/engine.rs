@@ -317,8 +317,17 @@ impl Engine {
                         waits.remove(&session_id);
                     }
                 }
+                // With nothing queued behind it, the end of the work is where the list of the
+                // files it changed goes (a limit that will continue the work is not the end).
+                let last_of_the_work = self.queue(session_id).items.is_empty()
+                    && !self.rate_waits.lock().contains_key(&session_id);
                 // The next message waits behind a continuation when a limit stopped this turn.
                 self.queue_advance(session_id, ok);
+                if last_of_the_work {
+                    if let Err(error) = self.summarize_changes(session_id, turn_id) {
+                        eprintln!("ataraxia: could not list the files the agent changed: {error}");
+                    }
+                }
                 // On a multitask run, what came for this agent while it worked reaches it now.
                 self.workbench_turn_finished(session_id, ok);
                 if ok {

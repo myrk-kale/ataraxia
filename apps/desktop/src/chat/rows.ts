@@ -1,5 +1,5 @@
 import type { ChatItem } from "../lib/agent";
-import type { Decision } from "../lib/insights";
+import type { ChangeSummary, Decision } from "../lib/insights";
 import { toBlocks } from "./blocks";
 
 /** The space between two things said by the same side of the conversation, and between turns. */
@@ -26,7 +26,16 @@ export type DecisionRow = {
   after: number;
 };
 
-export type Row = MessageRow | DecisionRow;
+/** The list of files the agent changed, after the turn it followed. */
+export type ChangesRow = {
+  key: string;
+  changes: ChangeSummary;
+  /** The newest list of the chat: shown open, the others as a line. */
+  latest: boolean;
+  after: number;
+};
+
+export type Row = MessageRow | DecisionRow | ChangesRow;
 
 /**
  * The rows of a transcript. `restoredSplit` is the index of the first item the running agent
@@ -70,13 +79,17 @@ export function toRows(items: ChatItem[], restoredSplit: number): MessageRow[] {
   return rows;
 }
 
-/** Place decisions after the last message or tool in their originating turn. */
+/**
+ * Place decisions, and the lists of changed files, after the last message or tool of the turn
+ * they came from. The list of changed files goes first, next to the work it describes.
+ */
 export function withDecisionRows(
   rows: MessageRow[],
   decisions: readonly Decision[],
   showActivity: boolean,
+  changes: readonly ChangeSummary[] = [],
 ): Row[] {
-  if (decisions.length === 0 && !showActivity) return rows;
+  if (decisions.length === 0 && !showActivity && changes.length === 0) return rows;
 
   const lastInTurn = new Map<string, number>();
   const firstReport = new Map<number, number>();
@@ -102,24 +115,41 @@ export function withDecisionRows(
     if (group) group.push(decision);
     else groups.set(slot, [decision]);
   }
+  // A list whose turn is no longer in the transcript is dropped, unless it is the newest.
+  const lists = new Map<number, ChangeSummary[]>();
+  changes.forEach((summary, at) => {
+    const origin = summary.turnId ? lastInTurn.get(summary.turnId) : undefined;
+    if (origin === undefined && at !== changes.length - 1) return;
+    const slot = origin !== undefined ? origin + 1 : rows.length;
+    const list = lists.get(slot);
+    if (list) list.push(summary);
+    else lists.set(slot, [summary]);
+  });
+  const newest = changes.at(-1)?.id;
+
   const transcript: Row[] = [];
+  const add = (row: Row) => {
+    const prior = transcript.at(-1);
+    if (prior) transcript[transcript.length - 1] = { ...prior, after: GROUP_GAP };
+    transcript.push(row);
+  };
   for (let slot = 0; slot <= rows.length; slot += 1) {
+    const tail = slot < rows.length ? TURN_GAP : 0;
+    const pieces: Row[] = (lists.get(slot) ?? []).map((summary) => ({
+      key: `changes:${summary.id}`,
+      changes: summary,
+      latest: summary.id === newest,
+      after: GROUP_GAP,
+    }));
     const group = groups.get(slot);
     if (group) {
-      const prior = transcript.at(-1);
-      if (prior) transcript[transcript.length - 1] = { ...prior, after: GROUP_GAP };
-      transcript.push({
-        key: `decisions:${group[0].turn_id ?? group[0].id}`,
-        decisions: group,
-        after: slot < rows.length ? TURN_GAP : 0,
-      });
+      pieces.push({ key: `decisions:${group[0].turn_id ?? group[0].id}`, decisions: group, after: GROUP_GAP });
     }
+    pieces.forEach((piece, at) => add(at === pieces.length - 1 ? { ...piece, after: tail } : piece));
     if (slot < rows.length) transcript.push(rows[slot]);
   }
   if (showActivity && !groups.has(rows.length)) {
-    const prior = transcript.at(-1);
-    if (prior) transcript[transcript.length - 1] = { ...prior, after: GROUP_GAP };
-    transcript.push({ key: "decisions:activity", decisions: [], after: 0 });
+    add({ key: "decisions:activity", decisions: [], after: 0 });
   }
   return transcript;
 }
@@ -185,6 +215,7 @@ function markdownHeight(text: string, perLine: number): number {
  */
 export function estimateRow(row: Row): number {
   if ("decisions" in row) return 38 + row.after;
+  if ("changes" in row) return (row.latest ? 60 + 40 * row.changes.repositories.reduce((n, repo) => n + repo.files.length, 0) : 38) + row.after;
   const { item } = row;
   let height: number;
   if (item.kind === "tool") {

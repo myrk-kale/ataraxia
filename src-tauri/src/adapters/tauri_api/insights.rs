@@ -8,9 +8,9 @@ use crate::app::lint::{Diagnostic, LintStatus};
 use crate::domain::agent::{MentionChat, MentionPath};
 use crate::domain::ids::{CheckpointId, RepositoryId, SessionId, TurnId, WorktreeId};
 use crate::domain::{
-    Artifact, ArtifactId, BtwMode, BtwTask, BtwTaskId, ChatSession, Checkpoint, CodeRef, Decision,
-    DecisionId, DecisionKind, DecisionMessage, DecisionState, FlowPreset, FlowPresetId,
-    ReturnPolicy, ReviewComment, ReviewMark, ReviewState,
+    Artifact, ArtifactId, BtwMode, BtwTask, BtwTaskId, ChangeSummary, ChatSession, Checkpoint,
+    CodeRef, Decision, DecisionId, DecisionKind, DecisionMessage, DecisionState, FlowPreset,
+    FlowPresetId, ReturnPolicy, ReviewComment, ReviewMark, ReviewState,
 };
 use crate::ports::{FileContent, ProjectFileAction};
 
@@ -229,6 +229,31 @@ pub fn artifacts_list(
 #[tauri::command(async)]
 pub fn artifact_retry(state: tauri::State<'_, AppState>, artifact_id: ArtifactId) -> Res<Artifact> {
     state.engine.retry_artifact(artifact_id).map_err(map_error)
+}
+
+/// The lists of files the chat's agent changed that the chat has shown, oldest first.
+#[tauri::command(async)]
+pub fn chat_change_summaries(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+) -> Res<Vec<ChangeSummary>> {
+    state.engine.change_summaries(session_id).map_err(map_error)
+}
+
+/// The diff of one file of one of those lists.
+#[tauri::command(async)]
+pub fn chat_change_diff(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+    worktree_id: WorktreeId,
+    base_rev: String,
+    head_rev: String,
+    path: String,
+) -> Res<String> {
+    state
+        .engine
+        .change_diff(session_id, worktree_id, &base_rev, &head_rev, &path)
+        .map_err(map_error)
 }
 
 #[tauri::command(async)]

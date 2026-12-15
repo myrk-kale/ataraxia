@@ -185,6 +185,8 @@ pub fn run() {
             tauri_api::artifacts_list,
             tauri_api::artifact_retry,
             tauri_api::checkpoints_list,
+            tauri_api::chat_change_summaries,
+            tauri_api::chat_change_diff,
             tauri_api::decisions_generate,
             tauri_api::review_reset_priority,
             tauri_api::review_triage,

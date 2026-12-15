@@ -69,6 +69,7 @@ import { ModeSelect, type ChatMode } from "./ModeSelect";
 import { useBackground } from "./background";
 import { Hero } from "./Hero";
 import { useWritingHandoff, writeHandoffNow } from "../lib/handoff";
+import { useChangeSummaries } from "../lib/useChangeSummaries";
 import { Loader } from "./Loader";
 import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
@@ -91,6 +92,7 @@ import { DecisionsCard, useDecisions } from "../decisions/DecisionsReview";
 import { loadClosedSubagents, saveClosedSubagents } from "./closedSubagents";
 import { announceSettled, markDraftChat } from "./draftChats";
 import { PermissionPrompt } from "./PermissionPrompt";
+import { ChangesCard } from "./ChangesCard";
 import { VirtualTranscript } from "./VirtualTranscript";
 import { takesBack, withTakenBack } from "./takeBack";
 import { isUpwardKey, stickAfterScroll } from "./stick";
@@ -1076,14 +1078,16 @@ export function ChatPanel({
   );
 
   const decisionReview = useDecisions(!bare && state.loaded ? sessionId : null);
+  const changeSummaries = useChangeSummaries(!bare && state.loaded ? sessionId : null);
   const decisionActivity = decisionReview.generation.kind === "working" || decisionReview.state.kind === "failed";
   const rows = useMemo(
     () => withDecisionRows(
       toRows(state.items, state.restoredCount > 0 ? state.restoredCount : -1),
       decisionReview.decisions,
       decisionActivity,
+      changeSummaries,
     ),
-    [state.items, state.restoredCount, decisionReview.decisions, decisionActivity],
+    [state.items, state.restoredCount, decisionReview.decisions, decisionActivity, changeSummaries],
   );
   const subagentRows = useMemo(
     () => (activeSubagent ? toRows(activeSubagent.items, -1) : []),
@@ -1226,6 +1230,7 @@ export function ChatPanel({
                 jumpTo={jumpTo}
                 rows={rows}
                 onFork={onNewSession ? forkFromReply : undefined}
+                renderChanges={(row) => <ChangesCard latest={row.latest} sessionId={sessionId} summary={row.changes} />}
                 renderDecisions={(row) => (
                   <DecisionsCard
                     review={decisionReview}
