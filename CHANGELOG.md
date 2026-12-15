@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-15
+
 ### Added
 
 - On the phone (Remote), an existing chat can move to another agent or to another profile of the same agent from
@@ -14,8 +16,9 @@ are the section of this file for its version.
 
 ### Fixed
 
-- Remote no longer drops after a few seconds in another app. For five minutes away, a lost connection is retried
-  at once and shown as connecting, never as offline; coming back checks the link immediately and reconnects.
+- Remote no longer shows "Offline" after a few seconds in another app. The phone's browser closes the connection
+  in the background and that cannot be prevented, so for five minutes away a lost connection is retried at once and
+  shown as connecting, and coming back reconnects without waiting.
 - A picture sent from the phone now shows in the chat at once and stays in the history; it used to disappear until
   the chat was opened again. Pictures sent from the computer show on the phone as they are sent.
 - A long message with an unbreakable string (a URL, say) no longer makes its bubble wider than the phone's screen.
