@@ -5,7 +5,23 @@
  */
 
 import { invoke } from "@tauri-apps/api/core";
-import type { ChatView, MethodName, Overview, RemoteChat, RemoteItem, RemoteProvider, RemoteUsage } from "@ataraxia/remote-core";
+import type {
+  ChatView,
+  MethodName,
+  Overview,
+  RemoteBranchList,
+  RemoteChat,
+  RemoteComposerResource,
+  RemoteItem,
+  RemoteMentionChat,
+  RemoteMentionPath,
+  RemoteProvider,
+  RemotePushStatus,
+  RemoteQueueState,
+  RemoteSharedFile,
+  RemoteUsage,
+} from "@ataraxia/remote-core";
+import { sendTestPush } from "./push";
 
 /** What the host keeps for one connected phone. */
 export type Connection = {
@@ -17,11 +33,14 @@ export type Connection = {
 
 export type Context = {
   connection: Connection;
+  /** The paired device making these requests, used to scope push subscriptions. */
+  deviceId?: string;
   /** The number of the last agent event the app sent. */
   lastSeq: () => number;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHARE_ID = /^[0-9a-f]{64}$/i;
 const ATTACHMENT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -77,6 +96,7 @@ type Session = {
   title: string;
   provider: RemoteProvider;
   model: string | null;
+  effort?: string | null;
   agent: string | null;
   workspace_id?: string | null;
   repository_id: string;
@@ -84,6 +104,72 @@ type Session = {
   updated_at: string;
   last_opened_at: string | null;
 };
+
+type RawBranchList = {
+  branches: { name: string; current: boolean; worktree_id: string | null }[];
+  remotes: string[];
+};
+
+type RawWorkspaceSnapshot = {
+  selected_worktree_id: string | null;
+  worktrees: { id: string; branch: string | null }[];
+};
+
+type RawQueue = {
+  items: { id: string; text: string; images?: string[] }[];
+  paused?: boolean;
+  reason?: string | null;
+};
+
+function mapQueue(raw: RawQueue | null | undefined): RemoteQueueState {
+  const items = Array.isArray(raw?.items)
+    ? raw.items.map(({ id, text, images }) => ({
+        id,
+        text,
+        ...(Array.isArray(images) && images.length > 0 ? { images } : {}),
+      }))
+    : [];
+  return {
+    items,
+    paused: raw?.paused === true,
+    reason: typeof raw?.reason === "string" ? raw.reason : null,
+  };
+}
+
+function queueItemId(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > 128) {
+    throw new Error("That queued message is not valid.");
+  }
+  return value;
+}
+
+function mapBranches(list: RawBranchList): RemoteBranchList {
+  return {
+    branches: list.branches.map((branch) => ({
+      name: branch.name,
+      current: branch.current,
+      worktreeId: branch.worktree_id,
+    })),
+    remotes: list.remotes,
+  };
+}
+
+function selectedWorktreeResult(snapshot: RawWorkspaceSnapshot, fallbackId: string): { worktreeId: string; branch: string | null } {
+  const id = snapshot.selected_worktree_id ?? fallbackId;
+  const found = snapshot.worktrees.find((item) => item.id === id);
+  return { worktreeId: found?.id ?? id, branch: found?.branch ?? null };
+}
+
+function gitRefName(value: unknown, what: string): string {
+  if (typeof value !== "string") {
+    throw new Error(`${what} is not valid.`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 200 || /[\0\r\n]/.test(trimmed)) {
+    throw new Error(`${what} is not valid.`);
+  }
+  return trimmed;
+}
 
 async function chatOf(sessionId: string): Promise<Session> {
   const session = await invoke<Session>("session_get", { sessionId });
@@ -133,10 +219,50 @@ export function createHandler(context: Context) {
         // What the snapshot holds is what the app had sent up to here: the events that follow it
         // are new to the phone.
         context.connection.synced.set(sessionId, context.lastSeq());
-        const queue = await invoke<{ items: { id: string; text: string }[] }>("agent_queue", { sessionId });
-        const options = await invoke<{ models: { id: string; label: string }[]; efforts: string[] }>("agent_get_options", {
-          sessionId,
-        }).catch(() => null);
+        const rawQueue = await invoke<RawQueue>("agent_queue", { sessionId });
+        const queueState = mapQueue(rawQueue);
+        const [liveOptions, providers] = await Promise.all([
+          invoke<{
+            models: { id: string; label: string; efforts?: string[] }[];
+            default_model?: string | null;
+            efforts: string[];
+          }>("agent_get_options", { sessionId }).catch(() => null),
+          invoke<
+            {
+              kind: RemoteProvider;
+              settings?: {
+                configurable?: boolean;
+                models?: { id: string; label: string; efforts?: string[] }[];
+                efforts?: string[];
+              };
+            }[]
+          >("agent_list_providers").catch(() => null),
+        ]);
+        const providerSettings = Array.isArray(providers)
+          ? providers.find((item) => item.kind === session.provider)?.settings
+          : undefined;
+        const modelsSource =
+          liveOptions && liveOptions.models.length > 0
+            ? liveOptions.models
+            : providerSettings?.configurable === false
+              ? []
+              : (providerSettings?.models ?? []);
+        const effortsSource =
+          liveOptions && liveOptions.efforts.length > 0
+            ? liveOptions.efforts
+            : providerSettings?.configurable === false
+              ? []
+              : (providerSettings?.efforts ?? []);
+        const options: ChatView["options"] =
+          liveOptions || modelsSource.length > 0 || effortsSource.length > 0
+            ? {
+                models: modelsSource.map(({ id, label, efforts }) =>
+                  efforts && efforts.length > 0 ? { id, label, efforts } : { id, label },
+                ),
+                defaultModel: liveOptions?.default_model ?? null,
+                efforts: effortsSource,
+              }
+            : null;
         const { items, hiddenEarlier } = lighten(snapshot.items);
         const chat: RemoteChat = {
           id: session.id,
@@ -144,6 +270,7 @@ export function createHandler(context: Context) {
           provider: session.provider,
           status: snapshot.status,
           model: session.model,
+          effort: session.effort ?? null,
           workspaceId: session.workspace_id ?? null,
           repositoryId: session.repository_id,
           worktreeId: session.worktree_id,
@@ -157,8 +284,9 @@ export function createHandler(context: Context) {
           status: snapshot.status,
           pendingPermission: snapshot.pendingPermission,
           contextUsage: snapshot.contextUsage ?? null,
-          queue: queue.items.map(({ id, text }) => ({ id, text })),
-          options: options ? { models: options.models.map(({ id, label }) => ({ id, label })), efforts: options.efforts } : null,
+          queue: queueState.items,
+          queueState,
+          options,
         } satisfies ChatView;
       }
 
@@ -202,12 +330,58 @@ export function createHandler(context: Context) {
         const params = record(raw);
         const sessionId = opened(context, params);
         const text = typeof params.text === "string" ? params.text.slice(0, MAX_PROMPT) : "";
-        const queue = await invoke<{ items: { id: string; text: string }[] }>("agent_enqueue", {
+        const images = Array.isArray(params.images) ? params.images.slice(0, 4).map(checkedImage) : [];
+        const queue = await invoke<RawQueue>("agent_enqueue", {
           sessionId,
           text,
-          images: [],
+          images,
         });
-        return queue.items.map(({ id, text: queued }) => ({ id, text: queued }));
+        return mapQueue(queue);
+      }
+
+      case "chat.queueRemove": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        const queue = await invoke<RawQueue>("agent_queue_remove", {
+          sessionId,
+          id: queueItemId(params.id),
+        });
+        return mapQueue(queue);
+      }
+
+      case "chat.queueMove": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        const to = params.to;
+        if (typeof to !== "number" || !Number.isInteger(to) || to < 0 || to > 1000) {
+          throw new Error("That queue position is not valid.");
+        }
+        const queue = await invoke<RawQueue>("agent_queue_move", {
+          sessionId,
+          id: queueItemId(params.id),
+          to,
+        });
+        return mapQueue(queue);
+      }
+
+      case "chat.queuePause": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        const queue = await invoke<RawQueue>("agent_queue_set_paused", {
+          sessionId,
+          paused: params.paused === true,
+        });
+        return mapQueue(queue);
+      }
+
+      case "chat.queueSendNow": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        const queue = await invoke<RawQueue>("agent_queue_send_now", {
+          sessionId,
+          id: queueItemId(params.id),
+        });
+        return mapQueue(queue);
       }
 
       case "chat.cancel":
@@ -264,6 +438,125 @@ export function createHandler(context: Context) {
           throw new Error("That picture is not valid.");
         }
         return invoke<string>("agent_attachment", { sessionId, id: params.id });
+      }
+
+      case "chat.picker": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        if (params.kind === "command") {
+          const [resources, mcpPrompts] = await Promise.all([
+            invoke<RemoteComposerResource[]>("agent_list_composer_resources", { sessionId }).catch(() => []),
+            invoke<RemoteComposerResource[]>("agent_list_mcp_composer_items", { sessionId, resources: false }).catch(() => []),
+          ]);
+          return {
+            resources: [
+              ...(Array.isArray(resources) ? resources : []),
+              ...(Array.isArray(mcpPrompts) ? mcpPrompts : []),
+            ],
+          };
+        }
+        if (params.kind === "mention") {
+          const [paths, chats, mcpResources] = await Promise.all([
+            invoke<RemoteMentionPath[]>("session_paths", { sessionId }).catch(() => []),
+            invoke<{ id: string; title: string; updated_at: string }[]>("session_chats", { sessionId }).catch(() => []),
+            invoke<RemoteComposerResource[]>("agent_list_mcp_composer_items", { sessionId, resources: true }).catch(() => []),
+          ]);
+          return {
+            paths: Array.isArray(paths) ? paths : [],
+            chats: Array.isArray(chats)
+              ? chats.map((item): RemoteMentionChat => ({ id: item.id, title: item.title, updatedAt: item.updated_at }))
+              : [],
+            resources: Array.isArray(mcpResources) ? mcpResources : [],
+          };
+        }
+        throw new Error("That picker kind is not valid.");
+      }
+
+      case "file.read": {
+        const params = record(raw);
+        if (typeof params.id !== "string" || !SHARE_ID.test(params.id)) {
+          throw new Error("That file reference is not valid.");
+        }
+        return invoke<RemoteSharedFile>("remote_read_share", { id: params.id.toLowerCase() });
+      }
+
+      case "git.branches": {
+        const worktreeId = uuid(record(raw).worktreeId, "The worktree");
+        const list = await invoke<RawBranchList>("workspace_list_branches", { worktreeId });
+        return mapBranches(list);
+      }
+
+      case "git.fetch": {
+        const worktreeId = uuid(record(raw).worktreeId, "The worktree");
+        const list = await invoke<RawBranchList>("workspace_fetch_branches", { worktreeId });
+        return mapBranches(list);
+      }
+
+      case "git.switch": {
+        const params = record(raw);
+        const worktreeId = uuid(params.worktreeId, "The worktree");
+        const branch = gitRefName(params.branch, "The branch");
+        const snapshot =
+          params.remote === true
+            ? await invoke<RawWorkspaceSnapshot>("workspace_checkout_remote_branch", { worktreeId, remote: branch })
+            : await invoke<RawWorkspaceSnapshot>("workspace_select_branch", { worktreeId, name: branch });
+        return selectedWorktreeResult(snapshot, worktreeId);
+      }
+
+      case "git.createWorktree": {
+        const params = record(raw);
+        const worktreeId = uuid(params.worktreeId, "The worktree");
+        const name = gitRefName(params.name, "The branch name");
+        const base = gitRefName(params.base, "The starting branch");
+        const snapshot = await invoke<RawWorkspaceSnapshot>("workspace_create_branch", { worktreeId, name, base });
+        return selectedWorktreeResult(snapshot, worktreeId);
+      }
+
+      case "push.status": {
+        const deviceId = context.deviceId;
+        if (!deviceId) {
+          throw new Error("This device is not identified.");
+        }
+        const [vapidPublicKey, subscribed] = await Promise.all([
+          invoke<string>("remote_push_vapid_public"),
+          invoke<boolean>("remote_push_has", { deviceId }),
+        ]);
+        return { vapidPublicKey, subscribed } satisfies RemotePushStatus;
+      }
+
+      case "push.subscribe": {
+        const deviceId = context.deviceId;
+        if (!deviceId) {
+          throw new Error("This device is not identified.");
+        }
+        const params = record(raw);
+        if (typeof params.endpoint !== "string" || typeof params.p256dh !== "string" || typeof params.auth !== "string") {
+          throw new Error("That push subscription is not valid.");
+        }
+        await invoke("remote_push_save", {
+          deviceId,
+          endpoint: params.endpoint,
+          p256dh: params.p256dh,
+          auth: params.auth,
+        });
+        return null;
+      }
+
+      case "push.unsubscribe": {
+        const deviceId = context.deviceId;
+        if (!deviceId) {
+          throw new Error("This device is not identified.");
+        }
+        await invoke("remote_push_remove", { deviceId });
+        return null;
+      }
+
+      case "push.test": {
+        const deviceId = context.deviceId;
+        if (!deviceId) {
+          throw new Error("This device is not identified.");
+        }
+        return sendTestPush(deviceId);
       }
 
       default:

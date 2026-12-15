@@ -13,4 +13,5 @@ pub mod speech;
 pub mod sqlite;
 pub mod syntax;
 pub mod tauri_api;
+pub mod webkit_guard;
 pub mod worktrees;

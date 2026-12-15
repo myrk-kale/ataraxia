@@ -25,6 +25,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tauri_api::PendingUpdate::default())
         .setup(|app| {
+            adapters::webkit_guard::install();
             let state = tauri_api::build_app_state(app.handle())
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             app.manage(state);
@@ -74,6 +75,13 @@ pub fn run() {
             tauri_api::remote::remote_page_input,
             tauri_api::remote::remote_view_open,
             tauri_api::remote::remote_folders,
+            tauri_api::remote::remote_read_share,
+            tauri_api::remote::remote_push_vapid_public,
+            tauri_api::remote::remote_push_has,
+            tauri_api::remote::remote_push_save,
+            tauri_api::remote::remote_push_remove,
+            tauri_api::remote::remote_push_list,
+            tauri_api::remote::remote_push_send,
             tauri_api::remote::remote_overview,
             tauri_api::remote::remote_create_session,
             tauri_api::terminal_ensure,

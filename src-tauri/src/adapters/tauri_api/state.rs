@@ -30,6 +30,8 @@ pub struct AppState {
     pub db_path: PathBuf,
     /// The local HTTP API agents call; `None` when it could not start.
     pub api: Option<Arc<ApiServer>>,
+    /// The local file server for shared chat files; `None` when it could not start.
+    pub files: Option<Arc<crate::files::FileServer>>,
     /// Speech to text: the Whisper model and the engine that listens.
     pub speech: Arc<crate::adapters::speech::Recognizer>,
     /// Keeps the machine (and, as Settings says, the display) on while there is work.
@@ -169,6 +171,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
     agents.set_preface(Arc::new(crate::app::workbench::EngineWorkbench::new(
         &engine,
     )));
+    let mut files: Option<Arc<crate::files::FileServer>> = None;
     if let Some(api) = &api {
         api.set_reviewer(reviewer);
         api.set_anchor(Arc::clone(&engine) as Arc<dyn crate::api::Anchor>);
@@ -178,7 +181,10 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         api.set_subagents(Arc::new(Arc::clone(&engine)) as Arc<dyn crate::api::Subagents>);
         // Without its own server the files simply cannot be offered: the rest of the app works.
         match crate::files::FileServer::start() {
-            Ok(files) => api.set_files(files as Arc<dyn crate::api::FileSharing>),
+            Ok(server) => {
+                files = Some(Arc::clone(&server));
+                api.set_files(server as Arc<dyn crate::api::FileSharing>);
+            }
             Err(error) => eprintln!("ataraxia: no file server: {error}"),
         }
         api.set_sink(tauri_sink.clone() as Arc<dyn crate::ports::InsightSink>);
@@ -228,6 +234,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         engine,
         db_path,
         api,
+        files,
         speech: crate::adapters::speech::Recognizer::new(data_dir.join("models")),
         sleep_guard,
         browser,
