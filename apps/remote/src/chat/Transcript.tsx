@@ -65,7 +65,7 @@ function DiffBlock({ lines }: { lines: DiffLine[] }) {
         <div
           key={index}
           className={clsx(
-            "whitespace-pre-wrap break-words px-3 [overflow-wrap:anywhere]",
+            "whitespace-pre-wrap px-3 [overflow-wrap:anywhere]",
             line.kind === "add" && "bg-add text-add-fg",
             line.kind === "remove" && "bg-del text-del-fg",
             line.kind === "context" && "text-muted-strong",
@@ -123,7 +123,7 @@ function ToolInputView({ input }: { input: string }) {
                 <div key={key}>
                   <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-[0.03em] text-muted">{key}</div>
                   {long ? (
-                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]">
+                    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]">
                       {text}
                     </pre>
                   ) : (
@@ -151,7 +151,7 @@ function ToolInputView({ input }: { input: string }) {
     // Plain text tool input.
   }
   return (
-    <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 text-muted-strong [overflow-wrap:anywhere]">
+    <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 text-muted-strong [overflow-wrap:anywhere]">
       {input}
     </pre>
   );
@@ -208,7 +208,7 @@ const ToolCard = memo(function ToolCard({ item }: { item: Extract<Item, { kind: 
               </div>
               <pre
                 className={clsx(
-                  "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]",
+                  "max-h-64 overflow-auto whitespace-pre-wrap rounded-xl border border-line bg-tint p-3 font-mono text-[12px] leading-5 [overflow-wrap:anywhere]",
                   item.status === "failed" && "text-del-fg",
                 )}
               >
@@ -239,7 +239,7 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
           </div>
         ) : null}
         {item.text ? (
-          <div className="min-w-0 whitespace-pre-wrap break-words rounded-[20px] rounded-br-md border border-line/70 bg-bubble px-4 py-3 text-[15px] leading-[1.6] text-ink shadow-lift [overflow-wrap:anywhere]">
+          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-[20px] rounded-br-md border border-line/70 bg-bubble px-4 py-3 text-[15px] leading-[1.6] text-ink shadow-lift [overflow-wrap:anywhere]">
             {item.text}
           </div>
         ) : null}
@@ -256,7 +256,7 @@ const Message = memo(function Message({ item, sessionId }: { item: Extract<Item,
           />
           <span>Thinking</span>
         </summary>
-        <div className="mt-1 whitespace-pre-wrap break-words rounded-r-xl border-l-2 border-line-strong bg-tint/45 py-2 pl-3.5 pr-3 leading-relaxed [overflow-wrap:anywhere]">
+        <div className="mt-1 whitespace-pre-wrap rounded-r-xl border-l-2 border-line-strong bg-tint/45 py-2 pl-3.5 pr-3 leading-relaxed [overflow-wrap:anywhere]">
           {item.text}
         </div>
       </details>
