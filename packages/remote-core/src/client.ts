@@ -95,6 +95,14 @@ const PING_MS = 15_000;
 export const AWAY_GRACE_MS = 5 * 60_000;
 /** After coming back the phone gets this long to reconnect before a failure counts as an outage. */
 const RETURN_GRACE_MS = 30_000;
+/**
+ * How long a reconnection waits for a direct (peer to peer) link before it takes the relay. A
+ * phone on mobile data often cannot get one, and waiting the usual eight seconds for it on every
+ * return to the app is what the person feels as the connection being slow.
+ */
+const QUICK_P2P_MS = 2_500;
+/** Away at least this long, the old link is taken as lost without asking it. */
+const LOST_AFTER_MS = 10_000;
 /** Retries made quietly (one second apart) before the usual backoff takes over. */
 const QUIET_RETRIES = 8;
 /** How long a person has to approve a new phone on the computer. */
@@ -146,6 +154,8 @@ export class RemoteClient {
   private awayAt: number | null = null;
   /** Until when a failure after coming back is still treated as a pause. */
   private returnUntil = 0;
+  /** How the last session was carried: a phone that had to use the relay will need it again. */
+  private lastTransport: TransportKind | null = null;
 
   constructor(private readonly o: ClientOptions) {}
 
@@ -380,8 +390,14 @@ export class RemoteClient {
       return;
     }
     if (this.status.kind === "connected" && this.rpc) {
+      if (awayFor !== null && awayFor >= LOST_AFTER_MS) {
+        // A browser closes what a page held in the background within seconds: do not wait to find out.
+        this.attempt = 0;
+        void this.begin(false);
+        return;
+      }
       const generation = this.generation;
-      this.rpc.request("ping", undefined, 4_000).catch(() => {
+      this.rpc.request("ping", undefined, 3_000).catch(() => {
         if (generation === this.generation && this.wanted) {
           this.attempt = 0;
           void this.begin(false);
@@ -557,12 +573,13 @@ export class RemoteClient {
         relay: (out) => signaling.send(out),
         iceServers: () => (this.o.iceServers ? this.o.iceServers(paired.room) : Promise.resolve(DEFAULT_ICE)),
         RTCPeerConnection: this.o.RTCPeerConnection as never,
-        p2pTimeoutMs: this.o.p2pTimeoutMs,
+        p2pTimeoutMs: this.o.p2pTimeoutMs ?? (this.resuming() || this.lastTransport === "relay" ? QUICK_P2P_MS : undefined),
         onMessage: (bytes) => void rpc.receive(bytes),
         onTransport: (transport) => {
           if (!live()) {
             return;
           }
+          this.lastTransport = transport;
           this.link = link;
           this.rpc = rpc;
           this.attempt = 0;

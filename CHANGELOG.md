@@ -19,6 +19,9 @@ are the section of this file for its version.
 - A picture sent from the phone now shows in the chat at once and stays in the history; it used to disappear until
   the chat was opened again. Pictures sent from the computer show on the phone as they are sent.
 - A long message with an unbreakable string (a URL, say) no longer makes its bubble wider than the phone's screen.
+- Coming back to Remote reconnects in seconds: after a return it waits 2.5 s, not 8, for a direct link before it
+  takes the relay (a phone on mobile data rarely gets one), and a link that sat in the background for 10 s or more
+  is remade at once instead of being tested first.
 - The computer waits five minutes, not 70 seconds, before it drops a phone that stopped answering (a phone in the
   background does not send its pings).
 
