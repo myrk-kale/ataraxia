@@ -52,8 +52,10 @@ describe("background Web Push dispatcher", () => {
     dispatcher.onInsightEvent({ type: "queue", sessionId: CHAT, queue: { paused: true, reason: "Needs decision" } });
     dispatcher.onInsightEvent({ type: "decisions", sessionId: CHAT });
 
+    const sentCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "remote_push_send");
+    await vi.waitFor(() => expect(sentCalls()).toHaveLength(4), { timeout: 5_000 });
     await flush();
-    const sent = invoke.mock.calls.filter(([cmd]) => cmd === "remote_push_send");
+    const sent = sentCalls();
     expect(sent).toHaveLength(4);
     for (const [, args] of sent) {
       expect((args as { deviceId: string; endpoint: string; bodyBase64: string }).deviceId).toBe("dev-1");
