@@ -6,6 +6,44 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-15
+
+### Added
+
+- When an agent's work ends and nothing is queued, the chat lists the files it changed since the last list it
+  showed (the first list covers the whole chat; what you edited yourself between turns is left out). A file
+  opens in place to its hunks, before and after side by side, and a change too large for that opens in a window
+  that scrolls. Older lists stay in the history as a line that opens them.
+- `/handoff`, next to `/compact`: the chat's own model writes a handoff of the conversation on demand. The note
+  goes in front of the chat's next message, or of the first one the next agent gets after a switch.
+- A model that reasons for five minutes with nothing else said is stopped, and the agent is told to continue
+  and keep its reasoning short. The order goes ahead of the queue, and a queue you paused stays paused.
+- Remote on the phone now matches the desktop chat: rich blocks, thinking, pickers, branches and worktrees,
+  queue controls and responsive Markdown tables, plus a redesigned mobile interface.
+- Remote can notify the phone, end to end encrypted, when an agent asks for a permission or a question, pauses
+  the queue or has decisions to review, even with the app closed.
+- The Files tree of the Code tab now lists hidden files that git ignores (`.env`, `.env.local` and the like).
+
+### Changed
+
+- Switching a chat to another agent no longer asks the model it is leaving to write a handoff: the conversation
+  is saved for the new agent to read, as before. A handoff written by the model is what `/handoff` is for.
+- On macOS, Remote's host keys are kept in a private file (`0600`, in a `0700` folder, left out of Time Machine)
+  instead of the Keychain, whose item named each build of the app and asked for the login password again after
+  every update. Keys already in the Keychain are moved once (that is the last prompt) and the old item is removed.
+  A Keychain read that is refused never makes new keys, which would have unpaired every phone.
+
+### Fixed
+
+- The Mac no longer goes to sleep while a monitor is watching a command, which cut the command and left the
+  chat waiting for a message that never came.
+- A background subagent of Claude Code is marked done when Claude reports it finished, instead of spinning
+  for ever.
+- A message that had already been sent no longer comes back into the queue when the answer to a queue command
+  arrives after the update that emptied it.
+- The app no longer aborts when it quits on macOS because WebKit removes an observer that was never registered.
+- The phone app's bottom system bar is no longer white in dark mode.
+
 ## [0.46.0] - 2026-12-14
 
 ### Added
