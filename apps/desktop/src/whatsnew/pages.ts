@@ -9,6 +9,30 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "remote-away",
+    eyebrow: "New in 0.48",
+    title: "Leave the app, keep the connection",
+    problem: "Switching to another app for a few seconds could leave Remote disconnected when you came back.",
+    points: [
+      "For five minutes away, a lost link is retried at once and shown as connecting, never as offline",
+      "Coming back checks the link right away and reconnects without waiting for the next retry",
+      "The computer now waits five minutes, not 70 seconds, before it drops a phone that went quiet",
+    ],
+    visual: { scene: "remote-away" },
+  },
+  {
+    id: "remote-agent",
+    eyebrow: "New in 0.48",
+    title: "Change agent or profile from the phone",
+    problem: "A chat on the phone was stuck with the agent and the account it had started with.",
+    points: [
+      "In an existing chat, pick another agent or another profile of the same agent from the composer",
+      "Moving to another agent saves the conversation for it to read, as on the computer",
+      "Wait for the current turn to end first; the choice applies from the next message",
+    ],
+    visual: { scene: "remote-agent" },
+  },
+  {
     id: "chat-changes",
     eyebrow: "New in 0.47",
     title: "What the agent changed, right in the chat",

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Overview } from "@ataraxia/remote-core";
+import { agentChoices } from "../src/chat/agents";
 import { Composer } from "../src/chat/Composer";
 import { Markdown } from "../src/chat/Markdown";
 import { QueuedMessages } from "../src/chat/QueuedMessages";
@@ -152,7 +153,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s1"
             provider="claude"
-            status="ready"
             model="opus"
             models={[{ id: "opus", label: "Opus" }]}
             effort="high"
@@ -182,7 +182,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s1"
             provider="claude"
-            status="ready"
             model="opus"
             models={[{ id: "opus", label: "Opus" }]}
             effort="high"
@@ -220,7 +219,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s2"
             provider="claude"
-            status="ready"
             model="opus"
             models={[{ id: "opus", label: "Opus" }]}
             effort="medium"
@@ -245,6 +243,58 @@ describe("composer drafts, thinking level and / @ pickers", () => {
       const maxOption = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((el) => el.textContent === "Max")!;
       await act(async () => maxOption.click());
       expect(onPickEffort).toHaveBeenCalledWith("max");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("moves a chat to another agent or profile from the composer", async () => {
+    const onPickAgent = vi.fn();
+    const overview = {
+      providers: [
+        { kind: "claude", name: "Claude Code", available: true },
+        { kind: "codex", name: "Codex", available: true },
+        { kind: "fake", name: "Demo", available: true },
+      ],
+      profiles: [{ id: "p1", provider: "claude", name: "Work", color: "#3b82f6" }],
+    } as unknown as Overview;
+    const agents = agentChoices(overview, { provider: "claude", profile: null });
+    expect(agents.map((item) => item.label)).toEqual(["Claude Code", "Claude Code · Work", "Codex"]);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () =>
+        root.render(
+          <Composer
+            sessionId="s3"
+            provider="claude"
+            profile={null}
+            agents={agents}
+            model={null}
+            models={[]}
+            busy={false}
+            disabled={false}
+            onSend={async () => {}}
+            onStop={() => {}}
+            onPickAgent={onPickAgent}
+          />,
+        ),
+      );
+      const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Agent and profile"]')!;
+      expect(trigger.textContent).toBe("");
+      [...host.querySelectorAll<HTMLElement>("[popover]")].forEach((m) => {
+        m.showPopover = vi.fn();
+        m.hidePopover = vi.fn();
+      });
+      await act(async () => trigger.click());
+      const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+      await act(async () => options.find((el) => el.textContent?.includes("Work"))!.click());
+      expect(onPickAgent).toHaveBeenLastCalledWith("claude", "p1");
+      await act(async () => trigger.click());
+      await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((el) => el.textContent === "Codex")!.click());
+      expect(onPickAgent).toHaveBeenLastCalledWith("codex", null);
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -277,7 +327,6 @@ describe("composer drafts, thinking level and / @ pickers", () => {
           <Composer
             sessionId="s3"
             provider="claude"
-            status="ready"
             model={null}
             models={[]}
             busy={false}

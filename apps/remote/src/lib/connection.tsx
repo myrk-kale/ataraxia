@@ -73,17 +73,24 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       setLoaded(true);
       void client.connect();
     });
-    const wake = () => client.nudge();
+    const wake = () => client.back();
     const visible = () => {
       if (document.visibilityState === "visible") wake();
+      else client.away();
     };
+    const online = () => client.nudge();
+    const away = () => client.away();
     document.addEventListener("visibilitychange", visible);
-    window.addEventListener("online", wake);
+    document.addEventListener("resume", wake);
+    window.addEventListener("online", online);
     window.addEventListener("pageshow", wake);
+    window.addEventListener("pagehide", away);
     return () => {
       document.removeEventListener("visibilitychange", visible);
-      window.removeEventListener("online", wake);
+      document.removeEventListener("resume", wake);
+      window.removeEventListener("online", online);
       window.removeEventListener("pageshow", wake);
+      window.removeEventListener("pagehide", away);
       client.disconnect();
     };
   }, [client]);

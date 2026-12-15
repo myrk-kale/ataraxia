@@ -83,7 +83,7 @@ describe("the welcome tour", () => {
     expect(dialog()!.textContent).toContain(SLIDES[3]!.title);
     for (let i = 0; i < 20; i++) press("ArrowLeft");
     expect(dialog()!.textContent).toContain(SLIDES[0]!.title);
-    for (let i = 0; i < 20; i++) press("ArrowRight");
+    for (let i = 0; i < SLIDES.length; i++) press("ArrowRight");
     expect(dialog()!.textContent).toContain(SLIDES.at(-1)!.title);
   });
 

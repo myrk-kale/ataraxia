@@ -1,11 +1,11 @@
-import type { RemoteProvider, RemoteStatus } from "@ataraxia/remote-core";
+import type { RemoteProvider } from "@ataraxia/remote-core";
 import { ArrowUp, Brain, ImagePlus, Square, X } from "lucide-react";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { forgetDraft, loadDraft, saveDraft } from "../../../desktop/src/chat/draftStore";
 import { PROVIDER_LABELS, prepareImage } from "../lib/format";
 import { ProviderMark } from "../ui/ProviderMark";
-import { StatusDot } from "../ui/primitives";
 import { QuietSelect } from "../ui/Select";
+import { agentValue, parseAgentValue, type AgentChoice } from "./agents";
 import { PickerList } from "./PickerList";
 import { useRemotePicker } from "./useRemotePicker";
 
@@ -38,7 +38,8 @@ function effortCopy(effort: string): { full: string; short: string } {
 export function Composer({
   sessionId,
   provider,
-  status,
+  profile = null,
+  agents = [],
   model,
   models,
   effort = null,
@@ -49,10 +50,13 @@ export function Composer({
   onStop,
   onPickModel,
   onPickEffort,
+  onPickAgent,
 }: {
   sessionId: string;
   provider: RemoteProvider | null;
-  status: RemoteStatus;
+  profile?: string | null;
+  /** The harnesses and profiles the chat can move to. */
+  agents?: AgentChoice[];
   model: string | null;
   models: { id: string; label: string; efforts?: string[] }[];
   effort?: string | null;
@@ -63,6 +67,7 @@ export function Composer({
   onStop: () => void;
   onPickModel?: (model: string | null) => void;
   onPickEffort?: (effort: string | null) => void;
+  onPickAgent?: (provider: RemoteProvider, profile: string | null) => void;
 }) {
   const [draftState, setDraftState] = useState(() => ({ id: sessionId, text: loadDraft(sessionId) }));
   const text = draftState.id === sessionId ? draftState.text : loadDraft(sessionId);
@@ -254,9 +259,23 @@ export function Composer({
             <ImagePlus aria-hidden="true" className="size-[19px]" />
           </button>
 
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            {provider ? <ProviderMark provider={provider} size={17} /> : null}
-            <StatusDot status={status} />
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+            {provider && !(onPickAgent && agents.length > 1) ? <ProviderMark provider={provider} size={17} /> : null}
+            {provider && onPickAgent && agents.length > 1 ? (
+              <QuietSelect
+                aria-label="Agent and profile"
+                icon={<ProviderMark provider={provider} size={17} />}
+                disabled={busy || disabled}
+                title={busy ? "Wait for the current turn to finish" : "Move this chat to another agent or profile"}
+                value={agentValue(provider, profile)}
+                onChange={(value) => {
+                  const next = parseAgentValue(value);
+                  onPickAgent(next.provider, next.profile);
+                }}
+                options={agents.map((item) => ({ value: item.value, label: item.label, display: item.display }))}
+                className="min-h-11 max-w-[96px] shrink-0 px-1 text-[13px] font-semibold text-ink"
+              />
+            ) : null}
             {models.length > 0 && onPickModel ? (
               <QuietSelect
                 aria-label="Model"
@@ -265,7 +284,7 @@ export function Composer({
                 value={model ?? ""}
                 onChange={(value) => onPickModel(value || null)}
                 options={modelOptions}
-                className="min-h-11 min-w-0 flex-1 px-1 text-[13px] font-medium text-cg-muted-strong"
+                className="min-h-11 min-w-[56px] flex-1 px-1 text-[13px] font-medium text-cg-muted-strong"
               />
             ) : (
               <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink">{agentName}</span>
@@ -280,7 +299,7 @@ export function Composer({
                 value={effort ?? ""}
                 onChange={(value) => onPickEffort?.(value || null)}
                 options={effortOptions}
-                className="min-h-9 shrink-0 rounded-full px-2.5 py-1 text-[12px] font-semibold"
+                className="min-h-9 shrink-0 rounded-full px-2 py-1 text-[12px] font-semibold"
               />
             ) : null}
           </div>

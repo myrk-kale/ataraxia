@@ -70,7 +70,24 @@ function makeHost(saved: HostRecord | null = null) {
   return { host, calls, state: () => state, saved: () => record };
 }
 
-function makePhone(options: SoftwareOptions = {}, events: [string, unknown][] = []) {
+/** A phone whose network never gives a direct link (mobile data behind a carrier NAT): it offers one and hears nothing. */
+class DeafPeer {
+  localDescription = { sdp: "offer" };
+  onicecandidate: unknown = null;
+  ondatachannel: unknown = null;
+  onconnectionstatechange: unknown = null;
+  connectionState = "new";
+  createDataChannel() {
+    return { close() {}, send() {} };
+  }
+  async createOffer() {
+    return { sdp: "offer", type: "offer" };
+  }
+  async setLocalDescription() {}
+  close() {}
+}
+
+function makePhone(options: SoftwareOptions = {}, events: [string, unknown][] = [], rtc: unknown = null) {
   let saved: ClientRecord | null = null;
   let status!: ClientStatus;
   const authenticator = new SoftwareAuthenticator(options);
@@ -81,7 +98,7 @@ function makePhone(options: SoftwareOptions = {}, events: [string, unknown][] = 
     store: { load: async () => saved, save: async (record) => void (saved = record) },
     onStatus: (next) => (status = next),
     onEvent: (event, data) => events.push([event, data]),
-    RTCPeerConnection: null,
+    RTCPeerConnection: rtc as never,
   });
   return { client, authenticator, status: () => status };
 }
@@ -260,4 +277,59 @@ describe("remote mode, end to end", () => {
     phone.client.disconnect();
     again.host.stop();
   });
+
+  it("while the page is away a lost connection is only a pause, and coming back reconnects at once", async () => {
+    const pc = makeHost();
+    await pc.host.start();
+    await pc.host.startPairing();
+    const seen: string[] = [];
+    const phone = makePhone();
+    const { client } = phone;
+    const { pairing } = await pairPhone(pc, phone, "Pixel");
+    await pc.host.approvePairing();
+    await pairing;
+
+    await client.connect();
+    await until(() => phone.status().kind === "connected", "the first session", 12_000);
+    const watch = setInterval(() => seen.push(phone.status().kind), 5);
+    client.away();
+    pc.host.stop();
+    await until(() => phone.status().kind !== "connected", "the phone to notice");
+    // The computer is back while the page is still away.
+    const again = makeHost(pc.saved());
+    await again.host.start();
+    client.back();
+    await until(() => phone.status().kind === "connected", "the phone to come back", 30_000);
+    clearInterval(watch);
+    expect(seen).not.toContain("offline");
+    client.disconnect();
+    again.host.stop();
+  });
+
+  it("comes back from another app by the relay in seconds, not after the long wait for a direct link", async () => {
+    const pc = makeHost();
+    await pc.host.start();
+    await pc.host.startPairing();
+    const phone = makePhone({}, [], DeafPeer);
+    const { pairing } = await pairPhone(pc, phone, "Pixel");
+    await pc.host.approvePairing();
+    await pairing;
+
+    await phone.client.connect();
+    // The first connection waits the usual eight seconds for a direct link, then takes the relay.
+    await until(() => phone.status().kind === "connected", "the first session", 20_000);
+    phone.client.away();
+    await new Promise((resolve) => setTimeout(resolve, 10_100));
+    pc.host.stop();
+    // While the page is away its link is lost, as a browser does to a page in the background.
+    await until(() => phone.status().kind !== "connected", "the phone to notice");
+    const again = makeHost(pc.saved());
+    await again.host.start();
+    const back = Date.now();
+    phone.client.back();
+    await until(() => phone.status().kind === "connected", "the phone to come back", 30_000);
+    expect(Date.now() - back).toBeLessThan(5_000);
+    phone.client.disconnect();
+    again.host.stop();
+  }, 60_000);
 });
