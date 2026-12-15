@@ -143,6 +143,8 @@ export type RemoteQueueState = {
   items: RemoteQueuedItem[];
   paused: boolean;
   reason?: string | null;
+  /** Rises with every change on the computer: of two copies, the higher one is current. */
+  revision?: number;
 };
 
 export type ChatView = {

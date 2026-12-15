@@ -6,6 +6,9 @@
 //! "Send now" is the way past that: it stops the running turn and puts that message first.
 
 use std::collections::VecDeque;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use parking_lot::Mutex;
 
 use crate::domain::ids::SessionId;
 use crate::domain::image::decode_uploads;
@@ -60,7 +63,35 @@ impl QueueState {
             // turn has ended.
             paused: self.paused || self.user_hold,
             reason: self.paused.then(|| self.reason.clone()).flatten(),
+            revision: next_revision(),
         }
+    }
+}
+
+/// The last number given to a view of any queue.
+static REVISION: Mutex<u64> = Mutex::new(0);
+
+/// Numbers each view of a queue, taken while the queues are locked, so a later state always has
+/// a higher number. A window gets the same state twice, as an event and as the answer to its own
+/// request, and these can arrive in either order: with the number it keeps the newer one instead
+/// of bringing back a message that already went out. Counting from the clock keeps it rising
+/// when the app restarts while a phone stays connected.
+fn next_revision() -> u64 {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
+        });
+    let mut last = REVISION.lock();
+    *last = last.saturating_add(1).max(now);
+    *last
+}
+
+/// A chat with nothing queued.
+fn empty_view() -> MessageQueue {
+    MessageQueue {
+        revision: next_revision(),
+        ..MessageQueue::default()
     }
 }
 
@@ -113,7 +144,7 @@ impl Engine {
             .lock()
             .get(&session_id)
             .map(QueueState::view)
-            .unwrap_or_default()
+            .unwrap_or_else(empty_view)
     }
 
     /// Adds a message to the end of the queue. If the agent turned out to be free already, it
@@ -169,12 +200,12 @@ impl Engine {
         let view = {
             let mut queues = self.queues.lock();
             let Some(state) = queues.get_mut(&session_id) else {
-                return MessageQueue::default();
+                return empty_view();
             };
             state.items.retain(|item| item.id != id);
             if state.items.is_empty() {
                 queues.remove(&session_id);
-                MessageQueue::default()
+                empty_view()
             } else {
                 state.view()
             }
@@ -190,7 +221,7 @@ impl Engine {
         let view = {
             let mut queues = self.queues.lock();
             let Some(state) = queues.get_mut(&session_id) else {
-                return MessageQueue::default();
+                return empty_view();
             };
             let locked = usize::from(state.force);
             let from = state.items.iter().position(|item| item.id == id);
@@ -292,7 +323,7 @@ impl Engine {
         let view = {
             let mut queues = self.queues.lock();
             let Some(state) = queues.get_mut(&session_id) else {
-                return Ok(MessageQueue::default());
+                return Ok(empty_view());
             };
             state.user_hold = false;
             state.paused = false;
@@ -424,7 +455,7 @@ impl Engine {
                     state.reason = None;
                     if state.items.is_empty() {
                         queues.remove(&session_id);
-                        MessageQueue::default()
+                        empty_view()
                     } else {
                         state.view()
                     }
@@ -479,5 +510,29 @@ impl Engine {
     fn emit_queue(&self, session_id: SessionId, queue: MessageQueue) {
         self.sink
             .emit_insight(InsightEvent::Queue { session_id, queue });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_later_view_of_a_queue_has_a_higher_revision() {
+        let mut state = QueueState::default();
+        state.items.push_back(Entry {
+            id: "1".into(),
+            text: "next".into(),
+            images: Vec::new(),
+            human: true,
+        });
+        let queued = state.view();
+        // The message went out: the empty queue that follows must win over the copy above,
+        // whichever reaches the window last.
+        let sent = empty_view();
+        let read_again = state.view();
+        assert!(queued.revision > 0);
+        assert!(sent.revision > queued.revision);
+        assert!(read_again.revision > sent.revision);
     }
 }
