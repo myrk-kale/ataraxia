@@ -266,14 +266,14 @@ export function BtwPalette({
   if (expanded) {
     return (
       <Dialog
-        className={isPrivate ? PRIVATE_BORDER : ""}
+        className={`${EXPANDED_WIDTH} ${isPrivate ? PRIVATE_BORDER : ""}`}
         isOpen={isOpen}
         label={isPrivate ? "Private BTW conversation" : "BTW conversation"}
         size="lg"
         placement="center"
         onClose={onClose}
       >
-        <div className="flex h-[78vh] min-h-0 w-full flex-col">
+        <div className="flex h-[84vh] min-h-0 w-full flex-col">
           <div className="flex items-center gap-3 border-b border-cg-line px-5 py-3 text-small text-cg-muted-strong">
             <span className="min-w-0 flex-1 truncate font-medium text-cg-ink">{expanded.title}</span>
             {expanded.kind === "btw" && task ? (
@@ -433,6 +433,9 @@ export function BtwPalette({
 }
 
 /** The accent border marks a private BTW, together with the words in `PrivateNote`. */
+/** The conversation takes nearly the width of the window: it is read and written like a chat, not like a bar. */
+const EXPANDED_WIDTH = "w-[min(1500px,95vw)] max-w-none";
+
 const PRIVATE_BORDER = "border-2! border-cg-accent!";
 
 /** Says, in words, what the coloured border means. */
