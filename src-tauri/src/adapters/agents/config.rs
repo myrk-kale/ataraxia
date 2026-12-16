@@ -38,6 +38,9 @@ pub struct ResourcePolicy {
     /// The servers are run by the app (see `mcp_hub`), which presents each sign-in as it stands
     /// at the call, so no access token is written into the chat's config.
     pub app_runs_servers: bool,
+    /// The folders of the chat's repositories (its own first), whose `AGENTS.md` and `CLAUDE.md` the
+    /// agent is given. Empty: the repository `cwd` is in.
+    pub project_roots: Vec<PathBuf>,
 }
 
 /// The folder of the user's Ataraxia configuration (`~/.config/ataraxia` or under `XDG_CONFIG_HOME`).
@@ -254,13 +257,28 @@ impl AgentConfiguration {
         if let Some(path) = user_config.as_ref().map(|root| root.join("AGENTS.md")) {
             append_instructions(&path, &mut instructions)?;
         }
-        if let Some(path) = repository.as_ref().map(|root| root.join("AGENTS.md")) {
-            append_instructions(&path, &mut instructions)?;
+        let projects: Vec<PathBuf> = if policy.project_roots.is_empty() {
+            repository.iter().cloned().collect()
+        } else {
+            policy
+                .project_roots
+                .iter()
+                .map(|path| repository_root(path).unwrap_or_else(|| path.clone()))
+                .collect()
+        };
+        let mut seen_projects = Vec::new();
+        for root in projects {
+            if !seen_projects.contains(&root) {
+                append_project_instructions(&root, &mut instructions)?;
+                seen_projects.push(root);
+            }
         }
 
         let mut preamble = String::new();
         if !instructions.is_empty() {
-            preamble.push_str("Ataraxia instructions (user and repository AGENTS.md):\n\n");
+            preamble.push_str(
+                "Ataraxia instructions (user AGENTS.md, then AGENTS.md and CLAUDE.md of each repository):\n\n",
+            );
             preamble.push_str(&instructions.join("\n\n"));
             preamble.push_str("\n\n");
         }
@@ -622,10 +640,60 @@ pub(super) fn validate_mcp_server(path: &Path, name: &str, config: &Value) -> Re
     Ok(())
 }
 
+/// The instruction files a project may carry: the open convention, and Claude Code's own.
+const PROJECT_INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+
+/// `AGENTS.md` and `CLAUDE.md` of one repository, in that order. A project often keeps one as a link to
+/// the other, or has `CLAUDE.md` do no more than import `AGENTS.md` with `@AGENTS.md`: what the agent
+/// would read twice is given once.
+fn append_project_instructions(root: &Path, instructions: &mut Vec<String>) -> Result<()> {
+    let mut given: Vec<String> = Vec::new();
+    for name in PROJECT_INSTRUCTION_FILES {
+        let path = root.join(name);
+        let Some(text) = read_instructions(&path)? else {
+            continue;
+        };
+        let text = without_imports_of_given(&text, &given);
+        if text.is_empty() || given.contains(&text) {
+            continue;
+        }
+        instructions.push(format!("--- {} ---\n{}", path.display(), text));
+        given.push(text);
+    }
+    Ok(())
+}
+
+/// Drops the lines that only import (`@AGENTS.md`, `@./AGENTS.md`) a project file that is already given.
+fn without_imports_of_given(text: &str, given: &[String]) -> String {
+    if given.is_empty() {
+        return text.trim().to_string();
+    }
+    text.lines()
+        .filter(|line| {
+            let line = line.trim();
+            let imported = line
+                .strip_prefix('@')
+                .map(|rest| rest.trim_start_matches("./"));
+            !imported.is_some_and(|name| PROJECT_INSTRUCTION_FILES.contains(&name))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
+}
+
 fn append_instructions(path: &Path, instructions: &mut Vec<String>) -> Result<()> {
+    if let Some(text) = read_instructions(path)? {
+        instructions.push(format!("--- {} ---\n{}", path.display(), text));
+    }
+    Ok(())
+}
+
+/// The trimmed text of an instruction file; none when it is missing or empty.
+fn read_instructions(path: &Path) -> Result<Option<String>> {
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
             return Err(Error::new(
                 ErrorCode::Io,
@@ -645,10 +713,8 @@ fn append_instructions(path: &Path, instructions: &mut Vec<String>) -> Result<()
             format!("could not read {}: {error}", path.display()),
         )
     })?;
-    if !text.trim().is_empty() {
-        instructions.push(format!("--- {} ---\n{}", path.display(), text.trim()));
-    }
-    Ok(())
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.to_string()))
 }
 
 pub(super) fn collect_skills(root: &Path, skills: &mut BTreeMap<String, SkillDefinition>) {
@@ -932,6 +998,162 @@ mod tests {
             serde_json::json!({"command": "npx", "args": ["chrome-devtools-mcp@latest", "--autoConnect"]})
         );
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let root = temporary_directory(name);
+        fs::create_dir_all(root.join(".git")).expect("git marker");
+        for (file, text) in files {
+            fs::write(root.join(file), text).expect("write instructions");
+        }
+        root
+    }
+
+    fn given(root: &Path) -> Vec<String> {
+        let mut instructions = Vec::new();
+        append_project_instructions(root, &mut instructions).expect("read instructions");
+        instructions
+    }
+
+    #[test]
+    fn a_project_gives_agents_md_then_claude_md() {
+        let root = project(
+            "both-files",
+            &[
+                ("CLAUDE.md", "Use pnpm.\n"),
+                ("AGENTS.md", "Run the tests.\n"),
+            ],
+        );
+        let instructions = given(&root);
+        assert_eq!(instructions.len(), 2);
+        assert!(
+            instructions[0].ends_with("AGENTS.md ---\nRun the tests."),
+            "{instructions:?}"
+        );
+        assert!(
+            instructions[1].ends_with("CLAUDE.md ---\nUse pnpm."),
+            "{instructions:?}"
+        );
+        fs::remove_dir_all(root).expect("clean");
+    }
+
+    #[test]
+    fn a_claude_md_alone_is_enough() {
+        let root = project("claude-only", &[("CLAUDE.md", "Use pnpm.")]);
+        assert_eq!(given(&root).len(), 1);
+        fs::remove_dir_all(root).expect("clean");
+    }
+
+    #[test]
+    fn what_the_two_files_repeat_is_given_once() {
+        // A link, or a copy: the same words.
+        let copy = project(
+            "copy",
+            &[
+                ("AGENTS.md", "Run the tests.\n"),
+                ("CLAUDE.md", "Run the tests."),
+            ],
+        );
+        assert_eq!(given(&copy).len(), 1);
+        #[cfg(unix)]
+        {
+            let linked = project("linked", &[("AGENTS.md", "Run the tests.")]);
+            std::os::unix::fs::symlink("AGENTS.md", linked.join("CLAUDE.md")).expect("link");
+            assert_eq!(given(&linked).len(), 1);
+            fs::remove_dir_all(linked).expect("clean");
+        }
+        // A CLAUDE.md that imports AGENTS.md says only what it adds.
+        let imports = project(
+            "imports",
+            &[
+                ("AGENTS.md", "Run the tests."),
+                ("CLAUDE.md", "@AGENTS.md\n\nUse pnpm.\n"),
+            ],
+        );
+        let instructions = given(&imports);
+        assert_eq!(instructions.len(), 2);
+        assert!(
+            instructions[1].ends_with("CLAUDE.md ---\nUse pnpm."),
+            "{instructions:?}"
+        );
+        let only_import = project(
+            "only-import",
+            &[
+                ("AGENTS.md", "Run the tests."),
+                ("CLAUDE.md", "@./AGENTS.md\n"),
+            ],
+        );
+        assert_eq!(given(&only_import).len(), 1);
+        // With no AGENTS.md to import from, the line stays.
+        let dangling = project("dangling", &[("CLAUDE.md", "@AGENTS.md")]);
+        assert_eq!(given(&dangling).len(), 1);
+        for root in [copy, imports, only_import, dangling] {
+            fs::remove_dir_all(root).expect("clean");
+        }
+    }
+
+    #[test]
+    fn empty_and_missing_files_give_nothing_and_a_big_one_is_refused() {
+        let empty = project("empty-files", &[("AGENTS.md", "  \n"), ("CLAUDE.md", "")]);
+        assert!(given(&empty).is_empty());
+        let big = project("big-file", &[]);
+        fs::write(
+            big.join("CLAUDE.md"),
+            vec![b'a'; (MAX_INSTRUCTIONS_BYTES + 1) as usize],
+        )
+        .expect("write");
+        let mut instructions = Vec::new();
+        assert!(append_project_instructions(&big, &mut instructions).is_err());
+        for root in [empty, big] {
+            fs::remove_dir_all(root).expect("clean");
+        }
+    }
+
+    #[test]
+    fn every_repository_of_the_workspace_gives_its_instructions_its_own_first() {
+        let first = project(
+            "first-repo",
+            &[
+                ("AGENTS.md", "First rules."),
+                ("CLAUDE.md", "First claude."),
+            ],
+        );
+        let second = project("second-repo", &[("CLAUDE.md", "Second claude.")]);
+        let policy = ResourcePolicy {
+            project_roots: vec![first.clone(), second.clone(), first.clone()],
+            ..ResourcePolicy::default()
+        };
+        let configuration =
+            AgentConfiguration::load_with(&first, SessionId::new(), None, None, &policy)
+                .expect("configuration");
+        let text = &configuration.instructions_preamble;
+        let at = |needle: &str| {
+            text.find(needle)
+                .unwrap_or_else(|| panic!("{needle} missing from {text}"))
+        };
+        assert!(at("First rules.") < at("First claude."));
+        assert!(at("First claude.") < at("Second claude."));
+        assert_eq!(
+            text.matches("First rules.").count(),
+            1,
+            "a repository is read once"
+        );
+        assert!(text.contains("AGENTS.md and CLAUDE.md of each repository"));
+
+        // With no list of repositories, the one the chat is in.
+        let alone = AgentConfiguration::load_with(
+            &second,
+            SessionId::new(),
+            None,
+            None,
+            &ResourcePolicy::default(),
+        )
+        .expect("configuration");
+        assert!(alone.instructions_preamble.contains("Second claude."));
+        assert!(!alone.instructions_preamble.contains("First"));
+        for root in [first, second] {
+            fs::remove_dir_all(root).expect("clean");
+        }
     }
 
     #[test]
