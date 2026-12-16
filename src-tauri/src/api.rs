@@ -128,7 +128,6 @@ pub enum Endpoint {
     LinkCommit,
     CommentUnit,
     SetPriority,
-    RecordFlow,
     ListSchedules,
     AddSchedule,
     CancelSchedule,
@@ -188,7 +187,7 @@ pub const ROUTES: &[Route] = &[
         method: "GET",
         path: "/v1/artifacts",
         status: 200,
-        description: "List the artifacts (decisions run, review priority, flows) of this chat. Query: kind=decision|review_priority|flow.",
+        description: "List the artifacts (decisions run, review priority) of this chat. Query: kind=decision|review_priority.",
         write: false,
     },
     Route {
@@ -253,14 +252,6 @@ pub const ROUTES: &[Route] = &[
         path: "/v1/priority",
         status: 200,
         description: "Change where a component sits in the review queue, 0 to 100 (45 or more is High, 20 or more Medium), or put it back with reset. Body: path, unit, score?, reason?, reset?, checkpoint_id?. Use it only when the user asks you to re-prioritise; always give the reason.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::RecordFlow,
-        method: "POST",
-        path: "/v1/flows",
-        status: 201,
-        description: "Draw a diagram of how the code works in the Flow tab. Body: nodes [{id, label, kind?, description?, refs? [{path, line?}]}], edges? [{source, target, label?}], name?, summary?, checkpoint_id?. Ground every node in files that exist; nodes referring to files that do not exist are marked unverified.",
         write: true,
     },
     Route {
@@ -1060,14 +1051,14 @@ impl ApiService {
     /// Runs an endpoint without auditing it. A write that went through is announced to the window.
     pub fn call(&self, endpoint: Endpoint, args: &Value) -> ApiResult<Value> {
         let outcome = self.dispatch(endpoint, args);
-        if let Ok(value) = &outcome {
-            self.announce(endpoint, args, value);
+        if outcome.is_ok() {
+            self.announce(endpoint, args);
         }
         outcome
     }
 
     /// What an open tab has to be told after `endpoint` wrote something.
-    fn announce(&self, endpoint: Endpoint, args: &Value, result: &Value) {
+    fn announce(&self, endpoint: Endpoint, args: &Value) {
         let Some(sink) = &self.sink else { return };
         let session_id = self.scope;
         let decision = || {
@@ -1096,19 +1087,6 @@ impl ApiService {
                     vec![InsightEvent::Checkpoint {
                         session_id,
                         checkpoint_id: checkpoint.id,
-                    }]
-                })
-                .unwrap_or_default(),
-            Endpoint::RecordFlow => result
-                .get("artifact_id")
-                .and_then(Value::as_str)
-                .and_then(|id| Uuid::parse_str(id).ok())
-                .map(|id| {
-                    vec![InsightEvent::Artifact {
-                        session_id,
-                        artifact_id: ArtifactId(id),
-                        kind: ArtifactKind::Flow,
-                        status: crate::domain::ArtifactStatus::Ready,
                     }]
                 })
                 .unwrap_or_default(),
@@ -1141,7 +1119,7 @@ impl ApiService {
                 let kind = match args.get("kind").and_then(Value::as_str) {
                     None => None,
                     Some(kind) => Some(ArtifactKind::parse(kind).ok_or_else(|| {
-                        ApiError::invalid("`kind` must be decision, review_priority or flow")
+                        ApiError::invalid("`kind` must be decision or review_priority")
                     })?),
                 };
                 Ok(json!(self.db.list_artifacts(session, kind)?))
@@ -1170,7 +1148,6 @@ impl ApiService {
             Endpoint::RecordDecision => self.record_decision(args, now),
             Endpoint::CommentUnit => self.comment_unit(args, now),
             Endpoint::SetPriority => self.set_priority(args, now),
-            Endpoint::RecordFlow => self.record_flow(args, now),
             Endpoint::LinkCommit => self.link_commit(args, now),
             Endpoint::AddDecisionMessage => self.add_decision_message(args, now),
             Endpoint::ListSchedules => {
@@ -1593,57 +1570,6 @@ impl ApiService {
             )?
         };
         Ok(json!({ "done": done }))
-    }
-
-    fn record_flow(&self, args: &Value, now: String) -> ApiResult<Value> {
-        let (session, checkpoint) = self.anchor_arg(args)?;
-        let chat = self
-            .db
-            .get_session(session)?
-            .ok_or_else(|| not_found("session not found"))?;
-        let known = crate::app::workspace::known_files(
-            self.db.as_ref(),
-            &crate::adapters::git::GitCli,
-            &chat,
-        )?;
-        let graph = crate::app::analysis::parse_flow(&args.to_string(), &known)?;
-        if graph.nodes.is_empty() {
-            return Err(ApiError::invalid("a diagram needs at least one node"));
-        }
-        let mut content = json!(graph);
-        content["generatedAt"] = json!(now.clone());
-        let name = arg_str(args, "name");
-        let version = self
-            .db
-            .list_artifacts(session, Some(ArtifactKind::Flow))?
-            .len() as u32
-            + 1;
-        let artifact = crate::domain::Artifact {
-            id: ArtifactId::new(),
-            session_id: session,
-            checkpoint_id: checkpoint.id,
-            kind: ArtifactKind::Flow,
-            dedupe_key: Uuid::new_v4().to_string(),
-            version,
-            status: crate::domain::ArtifactStatus::Ready,
-            content,
-            provenance: json!({
-                "generator": "agent-chat",
-                "presetName": if name.is_empty() { "Requested in the chat".to_string() } else { name },
-                "prompt": "",
-                "extra": "",
-                "provider": chat.provider.as_str(),
-                "headRev": checkpoint.head_rev,
-            }),
-            error: None,
-            created_at: now.clone(),
-            updated_at: now,
-        };
-        let (stored, _) = self.db.ensure_artifact(&artifact)?;
-        Ok(json!({
-            "done": format!("Drew a diagram with {} nodes", graph.nodes.len()),
-            "artifact_id": stored.id.0.to_string(),
-        }))
     }
 
     fn link_commit(&self, args: &Value, now: String) -> ApiResult<Value> {
@@ -2655,9 +2581,9 @@ mod tests {
     #[test]
     fn the_query_string_is_decoded() {
         assert_eq!(
-            parse_query("kind=flow&x=a%20b+c&empty").unwrap(),
+            parse_query("kind=decision&x=a%20b+c&empty").unwrap(),
             vec![
-                ("kind".to_string(), "flow".to_string()),
+                ("kind".to_string(), "decision".to_string()),
                 ("x".to_string(), "a b c".to_string()),
                 ("empty".to_string(), String::new()),
             ]
@@ -2710,13 +2636,6 @@ mod tests {
         let heard = Arc::new(Heard::default());
         let writer = service(&db, a, true).with_sink(Some(heard.clone() as Arc<dyn InsightSink>));
 
-        let flow = writer
-            .call(
-                Endpoint::RecordFlow,
-                &json!({"nodes":[{"id":"n1","label":"go","refs":[{"path":"a.py","line":1}]}]}),
-            )
-            .unwrap();
-        let artifact = flow["artifact_id"].as_str().unwrap().to_string();
         let decision = writer
             .call(
                 Endpoint::RecordDecision,
@@ -2746,23 +2665,19 @@ mod tests {
         writer.call(Endpoint::ListDecisions, &json!({})).unwrap();
 
         let events = heard.0.lock().clone();
+        assert!(matches!(&events[0], InsightEvent::Decisions { session_id } if *session_id == a));
         assert!(
-            matches!(&events[0], InsightEvent::Artifact { kind: ArtifactKind::Flow, artifact_id, session_id, .. }
-            if artifact_id.0.to_string() == artifact && *session_id == a)
-        );
-        assert!(matches!(&events[1], InsightEvent::Decisions { session_id } if *session_id == a));
-        assert!(
-            matches!(&events[2], InsightEvent::DecisionThread { decision_id } if decision_id.0.to_string() == id)
+            matches!(&events[1], InsightEvent::DecisionThread { decision_id } if decision_id.0.to_string() == id)
         );
         assert!(
-            matches!(&events[3], InsightEvent::Checkpoint { checkpoint_id, .. } if *checkpoint_id == cp)
+            matches!(&events[2], InsightEvent::Checkpoint { checkpoint_id, .. } if *checkpoint_id == cp)
         );
-        assert_eq!(events.len(), 4, "{events:?}");
+        assert_eq!(events.len(), 3, "{events:?}");
         let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]
-    fn decisions_and_diagrams_do_not_wait_for_code_changes() {
+    fn decisions_do_not_wait_for_code_changes() {
         let repo = repo_with_a_file();
         let (db, _a, b, _cp) = seeded_at(repo.clone());
         assert!(db.latest_checkpoint(b).unwrap().is_none());
@@ -2772,25 +2687,12 @@ mod tests {
 
         writer
             .handle(
-                Endpoint::RecordFlow,
-                &json!({"name":"How it starts","nodes":[
-                    {"id":"n1","label":"go","refs":[{"path":"a.py","line":1}]}]}),
-            )
-            .unwrap();
-        writer
-            .handle(
                 Endpoint::RecordDecision,
                 &json!({"title":"Keep go()","summary":"It stays as it is"}),
             )
             .unwrap();
-        assert_eq!(
-            db.list_artifacts(b, Some(ArtifactKind::Flow))
-                .unwrap()
-                .len(),
-            1
-        );
         assert_eq!(db.list_decisions(b).unwrap().len(), 1);
-        // Both hang off the one empty checkpoint taken for the first of them.
+        // It hangs off an empty checkpoint taken for it.
         let anchor = db.latest_checkpoint(b).unwrap().unwrap();
         assert!(anchor.files.is_empty());
         assert_eq!(db.list_decisions(b).unwrap()[0].checkpoint_id, anchor.id);
@@ -2929,7 +2831,7 @@ mod tests {
     }
 
     #[test]
-    fn in_the_chat_the_agent_comments_on_a_component_changes_its_priority_and_draws_a_flow() {
+    fn in_the_chat_the_agent_comments_on_a_component_changes_its_priority() {
         let repo = repo_with_a_file();
         let (db, a, _, cp) = seeded_at(repo.clone());
         seed_review_queue(&db, a, cp);
@@ -2973,32 +2875,6 @@ mod tests {
             )
             .unwrap();
         assert!(db.list_unit_priorities(cp).unwrap().is_empty());
-
-        writer
-            .handle(
-                Endpoint::RecordFlow,
-                &json!({"name":"Entry to storage","summary":"s","nodes":[
-                    {"id":"n1","label":"go","kind":"function","description":"d","refs":[{"path":"a.py","line":1}]},
-                    {"id":"n2","label":"store","kind":"data","description":"d","refs":[{"path":"invented.py","line":1}]}],
-                  "edges":[{"source":"n1","target":"n2","label":"writes"},{"source":"n1","target":"ghost","label":"x"}]}),
-            )
-            .unwrap();
-        let flows = db.list_artifacts(a, Some(ArtifactKind::Flow)).unwrap();
-        assert_eq!(flows.len(), 1);
-        assert_eq!(flows[0].provenance["presetName"], "Entry to storage");
-        let nodes = flows[0].content["nodes"].as_array().unwrap();
-        assert_eq!(nodes[0]["verified"], true);
-        assert_eq!(
-            nodes[1]["verified"], false,
-            "a file that does not exist is not vouched for"
-        );
-        assert_eq!(
-            flows[0].content["edges"].as_array().unwrap().len(),
-            1,
-            "a dangling edge is dropped"
-        );
-        let empty = error_of(writer.handle(Endpoint::RecordFlow, &json!({"nodes":[]})));
-        assert_eq!(empty.code, ApiCode::Invalid);
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -3009,10 +2885,12 @@ mod tests {
         let reader = service(&db, a, false);
         let all = reader.handle(Endpoint::ListArtifacts, &json!({})).unwrap();
         assert_eq!(all.as_array().unwrap().len(), 1);
-        let flows = reader
-            .handle(Endpoint::ListArtifacts, &json!({"kind":"flow"}))
+        let decisions = reader
+            .handle(Endpoint::ListArtifacts, &json!({"kind":"decision"}))
             .unwrap();
-        assert!(flows.as_array().unwrap().is_empty());
+        assert!(decisions.as_array().unwrap().is_empty());
+        let removed = error_of(reader.handle(Endpoint::ListArtifacts, &json!({"kind":"flow"})));
+        assert_eq!(removed.code, ApiCode::Invalid);
         let bad = error_of(reader.handle(Endpoint::ListArtifacts, &json!({"kind":"nope"})));
         assert_eq!(bad.code, ApiCode::Invalid);
         let id = all[0]["id"].as_str().unwrap().to_string();
@@ -5019,7 +4897,7 @@ mod tests {
         assert_eq!(answer.status, 200);
         assert_eq!(answer.body["version"], 1);
         let endpoints = answer.body["endpoints"].as_array().unwrap();
-        assert_eq!(endpoints.len(), 28);
+        assert_eq!(endpoints.len(), 27);
         assert!(
             endpoints
                 .iter()
@@ -5045,7 +4923,6 @@ mod tests {
         assert!(has("DELETE", "/v1/schedules/{schedule_id}", true));
         assert!(has("POST", "/v1/comments", true));
         assert!(has("PUT", "/v1/priority", true));
-        assert!(has("POST", "/v1/flows", true));
         assert!(has("POST", "/v1/questions", true));
         assert!(has("POST", "/v1/shares", true));
         assert!(has("DELETE", "/v1/shares/{share_id}", true));
@@ -5116,7 +4993,6 @@ mod tests {
             ("POST", "/v1/decisions"),
             ("POST", "/v1/comments"),
             ("PUT", "/v1/priority"),
-            ("POST", "/v1/flows"),
             ("POST", "/v1/schedules"),
             ("DELETE", "/v1/schedules/abc"),
             (
@@ -5306,7 +5182,7 @@ mod tests {
     }
 
     #[test]
-    fn comments_priority_and_flows_flow_through_the_api() {
+    fn comments_and_priority_flow_through_the_api() {
         let repo = repo_with_a_file();
         let (db, a, _, cp) = seeded_at(repo.clone());
         seed_review_queue(&db, a, cp);
@@ -5336,21 +5212,13 @@ mod tests {
         assert_eq!(reset.status, 200);
         assert!(db.list_unit_priorities(cp).unwrap().is_empty());
 
-        let flow = req("POST", "/v1/flows", token)
-            .with(json!({"name":"Entry","nodes":[
-                {"id":"n1","label":"go","kind":"function","refs":[{"path":"a.py","line":1}]}]}))
-            .go(&server);
-        assert_eq!(flow.status, 201, "{}", flow.body);
-        let artifact_id = flow.body["artifact_id"].as_str().unwrap().to_string();
-
-        let listed = req("GET", "/v1/artifacts?kind=flow", token).go(&server);
+        let listed = req("GET", "/v1/artifacts?kind=review_priority", token).go(&server);
         assert_eq!(listed.status, 200);
         assert_eq!(listed.body.as_array().unwrap().len(), 1);
-        let all = req("GET", "/v1/artifacts", token).go(&server);
-        assert_eq!(all.body.as_array().unwrap().len(), 2);
+        let artifact_id = listed.body[0]["id"].as_str().unwrap().to_string();
         let one = req("GET", &format!("/v1/artifacts/{artifact_id}"), token).go(&server);
         assert_eq!(one.status, 200);
-        assert_eq!(one.body["kind"], "flow");
+        assert_eq!(one.body["kind"], "review_priority");
         let bad_kind = req("GET", "/v1/artifacts?kind=nope", token).go(&server);
         assert_eq!(bad_kind.status, 400);
         let _ = std::fs::remove_dir_all(&repo);

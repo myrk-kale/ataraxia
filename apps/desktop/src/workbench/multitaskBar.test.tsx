@@ -20,19 +20,19 @@ function Bar({
   state,
   plan = async () => [],
   onEnd = () => {},
-  withWorkbench = true,
+  withManager = true,
 }: {
   state: MultitaskState | null;
   plan?: () => Promise<WorkerFate[]>;
   onEnd?: (cleanup: boolean) => void;
-  withWorkbench?: boolean;
+  withManager?: boolean;
 }) {
   const ending = useEndRun({ onPlan: plan, onEnd });
-  return <MultitaskBar ending={ending} state={state} onOpenWorkbench={withWorkbench ? () => {} : undefined} />;
+  return <MultitaskBar ending={ending} state={state} onOpenManager={withManager ? () => {} : undefined} />;
 }
 
-function render(state: MultitaskState | null, withWorkbench = true) {
-  return renderToStaticMarkup(<Bar state={state} withWorkbench={withWorkbench} />);
+function render(state: MultitaskState | null, withManager = true) {
+  return renderToStaticMarkup(<Bar state={state} withManager={withManager} />);
 }
 
 describe("the multitask bar of a chat", () => {
@@ -44,7 +44,7 @@ describe("the multitask bar of a chat", () => {
     const html = render(manager(0));
     expect(html).toContain("Multitask");
     expect(html).toContain("say what you want done");
-    expect(html).toContain(">Follow<");
+    expect(html).not.toContain(">Open the manager<");
     expect(html).toContain(">End<");
   });
 
@@ -57,12 +57,12 @@ describe("the multitask bar of a chat", () => {
     const html = render(worker);
     expect(html).toContain("a worker of a run");
     expect(html).toContain("talk to the manager");
-    expect(html).toContain(">Follow<");
+    expect(html).toContain(">Open the manager<");
     expect(html).not.toContain(">End<");
   });
 
-  it("leaves out the way to the workbench where there is none", () => {
-    expect(render(manager(2), false)).not.toContain(">Follow<");
+  it("leaves out the way to the manager where there is none", () => {
+    expect(render(worker, false)).not.toContain(">Open the manager<");
   });
 });
 
@@ -151,7 +151,7 @@ describe("how a worker's fate and the end of a run are told", () => {
     expect(text).toContain("Multitask ended.");
     expect(text).toContain("Cleared away 2 workers that were merged: cache, api.");
     expect(text).toContain("Left as they are: docs (commits not in main).");
-    expect(endNotice({ removed: [], kept: [] })).toBe("Multitask ended. What the agents said stays on the workbench.");
+    expect(endNotice({ removed: [], kept: [] })).toBe("Multitask ended.");
     expect(endNotice({ removed: ["cache"], kept: [] })).toContain("1 worker that was merged: cache.");
   });
 });

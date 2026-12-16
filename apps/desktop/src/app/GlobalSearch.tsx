@@ -15,7 +15,6 @@ import {
   SearchX,
   Shapes,
   Sparkles,
-  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import { Fragment, useEffect, useId, useState, type KeyboardEvent } from "react";
@@ -35,7 +34,6 @@ const KIND_ICON: Record<SearchKind, LucideIcon> = {
   message: MessageSquare,
   subagent: Bot,
   checkpoint: GitCommitHorizontal,
-  flow: Workflow,
   decision: Scale,
   decision_item: Scale,
   review_priority: ListOrdered,

@@ -7,7 +7,6 @@ export type ShortcutAction =
   | { type: "tasks" }
   | { type: "memory" }
   | { type: "browser" }
-  | { type: "workbench" }
   | { type: "new-window" }
   | { type: "reveal-folder" }
   | { type: "search" }
@@ -145,10 +144,6 @@ export function resolveShortcut(event: KeyLike, context: ShortcutContext): Short
   if (mod && event.shiftKey && !event.altKey && key === "l" && !inEditor && !event.repeat) {
     return { type: "browser" };
   }
-  // The workbench, where the agents of a Multitask-mode run are followed: from anywhere but the editor.
-  if (mod && event.shiftKey && !event.altKey && key === "e" && !inEditor && !event.repeat) {
-    return { type: "workbench" };
-  }
   // Another window of the app, from anywhere but the editor (Monaco has no chord on it).
   if (mod && event.shiftKey && !event.altKey && key === "n" && !inEditor && !event.repeat) {
     return { type: "new-window" };
@@ -216,7 +211,6 @@ export const SHORTCUT_LEGEND: readonly { keys: string[]; label: string; scope: s
   { keys: ["Ctrl/⌘", "T"], label: "Tasks panel", scope: "Everywhere" },
   { keys: ["Ctrl/⌘", "Shift", "G"], label: "Memory graph: what the agents remember", scope: "Everywhere" },
   { keys: ["Ctrl/⌘", "Shift", "L"], label: "Browser: open it, or go back to the chat", scope: "Everywhere" },
-  { keys: ["Ctrl/⌘", "Shift", "E"], label: "Workbench: follow the agents of a Multitask-mode run, or go back to the chat", scope: "Everywhere" },
   { keys: ["Ctrl/⌘", "Shift", "N"], label: "New window, where this one is: each window has its own workspace and chat", scope: "Everywhere" },
   { keys: ["Ctrl/⌘", "Shift", "O"], label: "Show the open repository's folder in the file manager", scope: "Everywhere" },
   { keys: ["Ctrl/⌘", "B"], label: "Global search", scope: "Everywhere" },

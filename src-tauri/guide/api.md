@@ -37,8 +37,7 @@ commit it.
 ## Several repositories
 
 When the preamble of the chat lists more than one repository, the chat belongs to a workspace and
-you can read and change all of them. Write a file you name to Ataraxia (the `files` of a decision,
-the `refs` of a flow node) as the path inside the first repository, the one you started in, and as
+you can read and change all of them. Write a file you name to Ataraxia (the `files` of a decision) as the path inside the first repository, the one you started in, and as
 `<repository>/<path>` for any other, with the repository name the preamble gives. Ataraxia opens
 the file in the right repository. A path outside every repository is shown as unverified.
 
@@ -50,7 +49,7 @@ out. `{...}` in a path is an id taken from an earlier response.
 | Method and path | Needs write | What it does |
 | --- | --- | --- |
 | `GET /v1` | no | the index of endpoints |
-| `GET /v1/artifacts` | no | artifacts of this chat; `?kind=decision`, `review_priority` or `flow` filters |
+| `GET /v1/artifacts` | no | artifacts of this chat; `?kind=decision` or `review_priority` filters |
 | `GET /v1/artifacts/{artifact_id}` | no | one artifact with its content and provenance |
 | `GET /v1/decisions` | no | the decisions of this chat |
 | `GET /v1/decisions/{decision_id}` | no | a decision with its discussion |
@@ -71,7 +70,6 @@ out. `{...}` in a path is an id taken from an earlier response.
 | `POST /v1/shares` | yes | puts a file of this chat on the local file server so the chat can show it and the developer download it: `path` (required), `name`; see `files.md` |
 | `DELETE /v1/shares/{share_id}` | yes | stops offering a shared file |
 | `PUT /v1/priority` | yes | changes or resets a component's priority |
-| `POST /v1/flows` | yes | draws a diagram |
 
 `GET /v1` answers `{"version":1,"endpoints":[{"method":"GET","path":"/v1/decisions","description":"...","write":false}]}`.
 When in doubt about what exists, read it.
@@ -168,26 +166,6 @@ Answers 200:
 
 ```json
 {"done":"Set the priority of parse_token to 80"}
-```
-
-### POST /v1/flows
-
-Draws a diagram in the Flow tab. See `flow.md` for how to make it hold up.
-
-| Field | Type | |
-| --- | --- | --- |
-| `nodes` | array | required, at least one: `{"id": string, "label": string}` (both required), plus `kind`, `description` and `refs` |
-| `nodes[].kind` | string | `entry`, `component`, `function`, `data`, `external` or `step` |
-| `nodes[].refs` | array | `{"path": string, "line": integer}`, the code behind the node |
-| `edges` | array | `{"source": node id, "target": node id, "label": string}`; `source` and `target` required |
-| `name` | string | what the diagram shows, in a few words |
-| `summary` | string | one or two sentences |
-| `checkpoint_id` | string | rarely needed; a diagram needs no code changes in the chat |
-
-Answers 201:
-
-```json
-{"done":"Drew a diagram with 3 nodes","artifact_id":"0b9f3a52-5c0e-4c43-8d77-1b6f4f1e2a90"}
 ```
 
 ### Reads
@@ -311,45 +289,6 @@ JSON
 
 This heredoc is not quoted on purpose, so the shell fills in the commit id. Use it only for
 values you produced yourself, never for free text.
-
-### A flow
-
-The paths and lines must be files that exist, or the nodes are shown as unverified.
-
-```bash
-#!/usr/bin/env bash
-set -eu
-: "${ATARAXIA_API_URL:?not set}" "${ATARAXIA_API_TOKEN:?not set}"
-
-call() { # call METHOD PATH, with the JSON body on stdin
-  out="$(mktemp)"
-  code="$(curl -sS -o "$out" -w '%{http_code}' -X "$1" "$ATARAXIA_API_URL$2" \
-    -H "Authorization: Bearer $ATARAXIA_API_TOKEN" \
-    -H 'Content-Type: application/json' --data-binary @-)"
-  echo "HTTP $code"; cat "$out"; echo; rm -f "$out"
-  case "$code" in 2*) ;; *) return 1 ;; esac
-}
-
-call POST /v1/flows <<'JSON'
-{
-  "name": "Login request",
-  "summary": "How a login request becomes a stored session.",
-  "nodes": [
-    {"id": "route", "label": "POST /login", "kind": "entry",
-     "description": "Receives the credentials.",
-     "refs": [{"path": "src/routes/login.rs", "line": 8}]},
-    {"id": "verify", "label": "verify_password", "kind": "function",
-     "refs": [{"path": "src/auth/password.rs", "line": 21}]},
-    {"id": "sessions", "label": "sessions table", "kind": "data",
-     "refs": [{"path": "src/db/sessions.rs", "line": 5}]}
-  ],
-  "edges": [
-    {"source": "route", "target": "verify", "label": "checks"},
-    {"source": "verify", "target": "sessions", "label": "stores the session"}
-  ]
-}
-JSON
-```
 
 ### A review comment
 

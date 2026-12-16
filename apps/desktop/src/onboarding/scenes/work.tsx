@@ -1,4 +1,4 @@
-import { Check, FileCode2, GitCommitHorizontal, MessageSquare, TriangleAlert } from "lucide-react";
+import { Check, FileCode2, GitCommitHorizontal, MessageSquare } from "lucide-react";
 import { interpolate, useCurrentFrame } from "remotion";
 import { Appear, Keycap, Pointer, Pop, Scene, Typed, Window, progress } from "./kit";
 
@@ -120,67 +120,6 @@ export function DecisionsScene() {
         </Window>
         <Pointer clickAt={112} path={[[0, 520, 40], [62, 470, 150], [96, 410, 340], [112, 405, 322], [200, 405, 322]]} />
       </div>
-    </Scene>
-  );
-}
-
-const NODES = [
-  { id: "a", x: 260, y: 56, name: "uploadFile()", file: "upload.ts" },
-  { id: "b", x: 120, y: 190, name: "retry()", file: "retry.ts" },
-  { id: "c", x: 400, y: 190, name: "logError()", file: "log.ts" },
-  { id: "d", x: 120, y: 324, name: "api.post()", file: "api.ts" },
-  { id: "e", x: 400, y: 324, name: "queue.add()", file: "queue.ts" },
-] as const;
-const EDGES = [
-  ["a", "b"],
-  ["a", "c"],
-  ["b", "d"],
-  ["c", "e"],
-] as const;
-
-export function FlowScene() {
-  const frame = useCurrentFrame();
-  const at = (id: string) => NODES.find((node) => node.id === id)!;
-  const stale = progress(frame, 150, 14);
-  return (
-    <Scene label="A flow diagram whose nodes point at files, one marked out of date">
-      <svg aria-hidden="true" className="overflow-visible" height="400" viewBox="0 0 520 400" width="520">
-        {EDGES.map(([from, to], index) => {
-          const a = at(from);
-          const b = at(to);
-          return (
-            <path
-              key={from + to}
-              className="fill-none stroke-cg-line-strong"
-              d={`M ${a.x} ${a.y + 24} C ${a.x} ${(a.y + b.y) / 2 + 8}, ${b.x} ${(a.y + b.y) / 2 - 8}, ${b.x} ${b.y - 24}`}
-              pathLength={1}
-              strokeDasharray={1}
-              strokeDashoffset={1 - progress(frame, 24 + index * 18, 26)}
-              strokeWidth="2"
-            />
-          );
-        })}
-        {NODES.map((node, index) => {
-          const shown = progress(frame, 8 + index * 16, 14);
-          const old = node.id === "e";
-          return (
-            <g key={node.id} style={{ opacity: shown, translate: `0px ${(1 - shown) * 10}px` }}>
-              <rect className="fill-cg-panel" height="48" rx="10" stroke={old && stale > 0.5 ? "var(--color-cg-amber)" : "var(--color-cg-line-strong)"} strokeWidth={old && stale > 0.5 ? 2 : 1.2} width="150" x={node.x - 75} y={node.y - 24} />
-              <text className="fill-cg-ink" fontFamily="var(--font-mono, monospace)" fontSize="14" fontWeight="600" textAnchor="middle" x={node.x} y={node.y - 2}>
-                {node.name}
-              </text>
-              <text className="fill-cg-muted-strong" fontSize="11" textAnchor="middle" x={node.x} y={node.y + 14}>
-                {node.file}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
-      <Pop at={150} className="absolute" style={{ left: 338, top: 432 }}>
-        <span className="flex items-center gap-1.5 rounded-full bg-cg-amber px-3 py-1 text-[12px] font-semibold text-white" style={{ opacity: stale }}>
-          <TriangleAlert aria-hidden="true" size={13} /> The code moved on
-        </span>
-      </Pop>
     </Scene>
   );
 }
