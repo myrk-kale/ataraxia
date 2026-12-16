@@ -9,6 +9,30 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "agent-updates",
+    eyebrow: "New in 0.49",
+    title: "Your agents, kept current from here",
+    problem: "Ataraxia keeps the agents' own updaters off, so their versions drifted without anyone telling you.",
+    points: [
+      "A card tells you when Claude Code, Codex, OpenCode or Cursor has a newer version, and which one",
+      "Update runs what that agent offers and shows its output; Later puts that release off",
+      "Chats already open keep the old version until they restart; More > Agent updates brings the card back",
+    ],
+    visual: { scene: "agent-updates" },
+  },
+  {
+    id: "crew-in-chat",
+    eyebrow: "New in 0.49",
+    title: "Multitask, right in the chat",
+    problem: "Following a run of agents meant leaving the chat for a screen of its own.",
+    points: [
+      "The workers sit in the row of the subagents: a ring says who is working, who waits for you, who is done",
+      "Pick one to read its chat and answer its approvals; the crew log shows what they told each other",
+      "The Workbench and Flow tabs are gone; diagrams in the chat stay",
+    ],
+    visual: { scene: "crew-in-chat" },
+  },
+  {
     id: "remote-away",
     eyebrow: "New in 0.48",
     title: "Leave the app, keep the connection",
