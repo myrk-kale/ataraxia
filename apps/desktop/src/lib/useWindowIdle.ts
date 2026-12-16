@@ -4,9 +4,10 @@ import { useEffect } from "react";
 export const IDLE_ATTRIBUTE = "data-window-idle";
 
 /**
- * Marks the page while its window has no focus, so the stylesheet can stop the animations that
- * loop forever (spinners, pulses, the background's slide): nobody is watching them, and each one
- * keeps the web view and the GPU process composing frames. They go on from where they stopped.
+ * Marks the page while its window has no focus, so the stylesheet can stop the decoration that
+ * loops forever (the background's slide): nobody is watching it, and it keeps the web view and the
+ * GPU process composing frames. It goes on from where it stopped. Loaders and spinners are not
+ * decoration: they say the app is working, and they keep moving.
  */
 export function useWindowIdle(): void {
   useEffect(() => {
