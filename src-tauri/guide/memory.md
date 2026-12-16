@@ -4,7 +4,7 @@ Ataraxia keeps one memory for every agent and every chat of the developer: a gra
 You reach it through the tools of the `ataraxia` MCP server (`memory_search`, `memory_get`,
 `memory_create`, `memory_update`, `memory_delete`, `memory_link`, `memory_unlink`, `memory_merge`,
 `memory_context_get`, `memory_context_put`).
-They are real tools: call them, not curl. Unlike decisions and flows, you do not ask before saving a
+They are real tools: call them, not curl. Unlike decisions, you do not ask before saving a
 memory: you keep it as you work. The developer can read, edit and delete every one in Settings
 (Memory) and sees them as a graph from the header.
 

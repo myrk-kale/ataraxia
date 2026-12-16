@@ -53,7 +53,7 @@
   --cg-mark-demo-bg: #ecece8;
   --cg-mark-demo-fg: #50534e;
   --cg-backdrop: rgba(33, 35, 33, 0.18);
-  /* One tint per agent on the workbench, so each is told apart by more than its name. Measured
+  /* One tint per agent of a crew, so each is told apart by more than its name. Measured
      against 4.5:1 for the initial on its tint, in both themes. */
   --cg-agent-1-bg: #f6e9e2;
   --cg-agent-1-fg: #8a4a2f;
@@ -521,22 +521,42 @@ html[data-window-idle] *::after {
   }
 }
 
-/* The agent's chat slides in from the edge of the workbench. */
-@keyframes workbench-drawer-in {
+/* The crew's log rises over the transcript from the row of the crew. */
+@keyframes crew-sheet-in {
   from {
     opacity: 0;
-    transform: translateX(14px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
-.workbench-drawer {
-  animation: workbench-drawer-in 180ms ease-out;
+.crew-sheet {
+  animation: crew-sheet-in 180ms ease-out;
+}
+
+/* An agent at work: an arc of its ring goes round. One that waits for the developer breathes. */
+@keyframes crew-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes crew-breathe {
+  50% {
+    opacity: 0.4;
+  }
+}
+.crew-orbit {
+  animation: crew-orbit 1.8s linear infinite;
+}
+.crew-breathe {
+  animation: crew-breathe 1.8s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .workbench-drawer {
+  .crew-sheet,
+  .crew-orbit,
+  .crew-breathe {
     animation: none;
   }
 }

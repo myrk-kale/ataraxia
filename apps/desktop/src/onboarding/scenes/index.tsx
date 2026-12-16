@@ -10,9 +10,9 @@ import { SCENE } from "./kit";
 import { BrowserScene, MemoryScene, YoursScene } from "./more";
 import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsScene, MonitorsScene, SubagentsScene, MultitaskScene, PreviewScene, RemoteScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
-import { BtwScene, DecisionsScene, FlowScene, ReviewScene } from "./work";
+import { BtwScene, DecisionsScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -20,7 +20,6 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   chat: { component: ChatScene, seconds: 8, still: 190 },
   review: { component: ReviewScene, seconds: 8, still: 200 },
   decisions: { component: DecisionsScene, seconds: 7, still: 165 },
-  flow: { component: FlowScene, seconds: 7, still: 175 },
   btw: { component: BtwScene, seconds: 7, still: 175 },
   browser: { component: BrowserScene, seconds: 8, still: 200 },
   memory: { component: MemoryScene, seconds: 8, still: 190 },

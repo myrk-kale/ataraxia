@@ -108,7 +108,6 @@ export function endNotice(report: Cleanup): string {
   if (report.kept.length > 0) {
     parts.push(`Left as they are: ${report.kept.map((worker) => (worker.note ? `${worker.name} (${worker.note})` : worker.name)).join("; ")}.`);
   }
-  parts.push("What the agents said stays on the workbench.");
   return parts.join(" ");
 }
 

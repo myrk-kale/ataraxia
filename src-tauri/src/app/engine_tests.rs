@@ -994,7 +994,7 @@ fn btw_does_what_it_was_asked_in_ataraxia_and_the_main_agent_hears_what_was_done
     let lowest = before.units.last().unwrap().clone();
     assert_ne!(top, lowest.name);
 
-    // Nothing happens to the queue, the decisions or the diagrams until someone asks.
+    // Nothing happens to the queue or the decisions until someone asks.
     assert!(w.db.list_review_comments(checkpoint.id).unwrap().is_empty());
     assert!(w.db.list_unit_priorities(checkpoint.id).unwrap().is_empty());
 
@@ -1008,7 +1008,7 @@ fn btw_does_what_it_was_asked_in_ataraxia_and_the_main_agent_hears_what_was_done
         .btw_start(
             w.session.id,
             BtwMode::Ask,
-            "comment on the first component, raise it, and generate decisions and a diagram [fake:actions]",
+            "comment on the first component, raise it, and generate decisions [fake:actions]",
             &context,
             ReturnPolicy::OnCompletion,
             false,
@@ -1038,10 +1038,6 @@ fn btw_does_what_it_was_asked_in_ataraxia_and_the_main_agent_hears_what_was_done
     );
     assert!(
         summary.contains("Started generating decisions") && summary.contains("focused on: retries"),
-        "{summary}"
-    );
-    assert!(
-        summary.contains("Started drawing a diagram") && summary.contains("the entry point"),
         "{summary}"
     );
 
@@ -1085,17 +1081,12 @@ fn btw_does_what_it_was_asked_in_ataraxia_and_the_main_agent_hears_what_was_done
         99
     );
 
-    // Decisions and the diagram were started, with what BTW was told to look at.
+    // Decisions were started, with what BTW was told to look at.
     let runs =
         w.db.list_artifacts(w.session.id, Some(ArtifactKind::Decision))
             .unwrap();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].provenance["focus"], "retries");
-    let flows =
-        w.db.list_artifacts(w.session.id, Some(ArtifactKind::Flow))
-            .unwrap();
-    assert_eq!(flows.len(), 1);
-    assert_eq!(flows[0].provenance["extra"], "the entry point");
 
     // And the main chat received the summary, including what Ataraxia did.
     let heard = format!("{:?}", w.host.snapshot(&w.session.id).unwrap().items);
@@ -1151,7 +1142,7 @@ fn a_btw_runs_on_the_provider_and_model_that_were_chosen_for_it() {
 fn a_btw_knows_what_every_space_has_open_and_is_a_subagent_of_the_chat() {
     let w = world();
     w.host.start_session(&w.session).unwrap();
-    // Summoned from Code, with a decision and a diagram open in the other spaces.
+    // Summoned from Code, with a decision and a file open in the other spaces.
     let context = BtwContext {
         space: "code".into(),
         item: Some(ContextItem {
@@ -1172,8 +1163,8 @@ fn a_btw_knows_what_every_space_has_open_and_is_a_subagent_of_the_chat() {
                 text: Some("Security decision #3 (pending): Tokens expire in 15 minutes".into()),
             },
             ContextItem {
-                kind: "flow".into(),
-                label: "Flow diagram: Request lifecycle".into(),
+                kind: "file".into(),
+                label: "File: src/router.rs".into(),
                 path: None,
                 start_line: None,
                 end_line: None,
@@ -1196,7 +1187,7 @@ fn a_btw_knows_what_every_space_has_open_and_is_a_subagent_of_the_chat() {
         "Component issue_token",
         "Also open in Ataraxia right now",
         "Tokens expire in 15 minutes",
-        "Flow diagram: Request lifecycle",
+        "File: src/router.rs",
     ] {
         assert!(
             task.context_text.contains(needle),
@@ -1333,56 +1324,6 @@ fn a_btw_that_finishes_while_the_main_agent_is_busy_is_queued_without_waiting() 
     });
     assert_eq!(heard.matches("[BTW subagent update").count(), 1, "{heard}");
     assert!(heard.contains("what is a token?"));
-    let _ = std::fs::remove_dir_all(&w.repo);
-}
-
-#[test]
-fn flow_presets_are_seeded_edited_and_never_generate_by_themselves() {
-    let w = world();
-    let presets = w.engine.flow_presets(w.session.repository_id).unwrap();
-    assert_eq!(presets.len(), 4);
-    assert!(presets.iter().all(|p| p.builtin));
-
-    let mine = w
-        .engine
-        .save_flow_preset(
-            None,
-            Some(w.session.repository_id),
-            "Auth path",
-            "Trace login.",
-        )
-        .unwrap();
-    let edited = w
-        .engine
-        .save_flow_preset(Some(mine.id), None, "Auth path", "Trace login and logout.")
-        .unwrap();
-    assert_eq!(edited.version, 2);
-    assert!(w.engine.save_flow_preset(None, None, " ", "x").is_err());
-    assert!(w.engine.delete_flow_preset(presets[0].id).is_err());
-    // Creating and editing presets produced no diagram.
-    assert!(w.engine.flows(w.session.id).unwrap().is_empty());
-
-    let artifact = w
-        .engine
-        .flow_generate(w.session.id, edited.id, "focus on the happy path")
-        .unwrap();
-    assert_eq!(artifact.version, 1);
-    let ready = wait_for("flow", || {
-        let a = w.db.get_artifact(artifact.id).unwrap().unwrap();
-        (a.status == ArtifactStatus::Ready).then_some(a)
-    });
-    assert_eq!(ready.content["nodes"].as_array().unwrap().len(), 3);
-    assert_eq!(ready.provenance["presetName"], "Auth path");
-    assert_eq!(ready.provenance["extra"], "focus on the happy path");
-    assert_eq!(ready.content["nodes"][0]["verified"], true);
-    assert_eq!(ready.content["nodes"][1]["verified"], false);
-
-    // The code moves on: the diagram says it is out of date.
-    agent_turn_editing(&w, "README.md", "# something else entirely\n");
-    wait_for("flow stale", || {
-        let a = w.db.get_artifact(artifact.id).unwrap().unwrap();
-        (a.status == ArtifactStatus::Stale).then_some(())
-    });
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
