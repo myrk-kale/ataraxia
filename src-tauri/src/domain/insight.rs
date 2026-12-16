@@ -1,4 +1,4 @@
-//! Artifacts derived from an agent's work: checkpoints, decisions, review priorities, flows and
+//! Artifacts derived from an agent's work: checkpoints, decisions, review priorities and
 //! BTW investigations. Provenance: Repository -> Worktree -> Chat Session -> Checkpoint -> Artifact.
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,6 @@ macro_rules! uuid_id {
 uuid_id!(ArtifactId);
 uuid_id!(DecisionId);
 uuid_id!(BtwTaskId);
-uuid_id!(FlowPresetId);
 
 /// Lifecycle of generated work, shared by checkpoints and artifacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +70,6 @@ impl ArtifactStatus {
 pub enum ArtifactKind {
     Decision,
     ReviewPriority,
-    Flow,
 }
 
 impl ArtifactKind {
@@ -79,7 +77,6 @@ impl ArtifactKind {
         match self {
             Self::Decision => "decision",
             Self::ReviewPriority => "review_priority",
-            Self::Flow => "flow",
         }
     }
 
@@ -87,7 +84,6 @@ impl ArtifactKind {
         match value {
             "decision" => Some(Self::Decision),
             "review_priority" => Some(Self::ReviewPriority),
-            "flow" => Some(Self::Flow),
             _ => None,
         }
     }
@@ -507,19 +503,6 @@ pub struct BtwTask {
     /// When the latest interaction summary was added to the parent chat queue.
     pub returned_at: Option<String>,
     pub status: ArtifactStatus,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FlowPreset {
-    pub id: FlowPresetId,
-    /// `None` = available in every repository.
-    pub repository_id: Option<RepositoryId>,
-    pub name: String,
-    pub prompt: String,
-    pub version: u32,
-    pub builtin: bool,
     pub created_at: String,
     pub updated_at: String,
 }

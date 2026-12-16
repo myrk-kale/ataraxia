@@ -1324,6 +1324,9 @@ impl AgentHost {
                     crate::adapters::worktrees::shim_path().as_deref(),
                 ));
                 sent.push_str(&guide::workspace_note(&self.workspace_members(session_id)));
+                if let Some(folder) = workspace.and_then(|id| self.workspace_files(id)) {
+                    sent.push_str(&guide::workspace_folder_note(&folder));
+                }
                 sent.push_str(&guide::chats_note(&self.other_chat_titles(session_id)));
             }
         }
@@ -1594,6 +1597,13 @@ impl AgentHost {
             others.into_iter().take(guide::CHATS_NOTE_TITLES).collect(),
             total,
         )
+    }
+
+    /// The folder of a workspace for what belongs to no repository of it, made when it is not there.
+    /// Only where the app has its configuration folder, so a test host leaves the user's alone.
+    fn workspace_files(&self, workspace: crate::domain::ids::WorkspaceId) -> Option<PathBuf> {
+        self.inner.config_dir.lock().as_ref()?;
+        super::workspace_files::ensure(&super::config::user_config_dir()?, workspace)
     }
 
     fn workspace_members(&self, session_id: &SessionId) -> Vec<(String, PathBuf)> {
@@ -1985,6 +1995,14 @@ impl AgentRuntime for AgentHost {
                 // The agent reaches the app's servers with the chat's API token.
                 policy.app_runs_servers =
                     self.inner.mcp_hub.get().is_some() && self.inner.api.lock().is_some();
+                // The instructions of every repository of the chat's workspace, its own first.
+                if !contextual_review {
+                    policy.project_roots = self
+                        .workspace_members(&session.id)
+                        .into_iter()
+                        .map(|(_, path)| path)
+                        .collect();
+                }
                 AgentConfiguration::load_with(
                     &cwd,
                     session.id,
@@ -2129,6 +2147,11 @@ impl AgentRuntime for AgentHost {
             .map(|item| item.path)
             .filter(|path| path.is_dir())
             .collect();
+        // And the folder for what belongs to none of them, which the agent may write as it likes.
+        let mut extra_dirs = extra_dirs;
+        if !contextual_review && session.kind == crate::domain::SessionKind::Chat {
+            extra_dirs.extend(session.workspace_id.and_then(|id| self.workspace_files(id)));
+        }
         let started = match backend.start(BackendContext {
             session_id,
             cwd,
@@ -2141,8 +2164,8 @@ impl AgentRuntime for AgentHost {
             model: session.model.clone(),
             effort: session.effort.clone(),
             agent: session.agent.clone(),
-            // The conversation of the last run, kept only while the model is the one it began
-            // under (changing the model forgets it).
+            // The conversation of the last run. A new model does not end it: the harness is
+            // started under the new one and picks the conversation up.
             resume: self
                 .inner
                 .store
@@ -2275,21 +2298,11 @@ impl AgentRuntime for AgentHost {
             .lock()
             .get(session_id)
             .map(|live| Arc::clone(&live.backend));
-        // Only the model decides whether the conversation goes on: a new one begins when it
-        // changes (also when it goes back to an earlier one), never for effort or agent. A
-        // harness that takes the new model in its running session goes on with it instead.
-        let keeps_conversation = live_backend
-            .as_ref()
-            .is_some_and(|backend| backend.keeps_conversation_on_model_change());
-        let starts_over = session.model != model && !keeps_conversation;
-        if starts_over {
-            self.inner.store.set_session_agent_ref(*session_id, None)?;
-        }
-
+        // A new model, effort or agent never ends the conversation. A harness that takes it in
+        // its running session goes on with it; the others are started again under it and pick
+        // the same conversation up (`restart` hands them the one kept for the chat).
         if let Some(backend) = live_backend {
-            if starts_over
-                || !backend.apply_settings(model.as_deref(), effort.as_deref(), agent.as_deref())
-            {
+            if !backend.apply_settings(model.as_deref(), effort.as_deref(), agent.as_deref()) {
                 self.restart(session_id, &updated)?;
             }
         }
@@ -3776,7 +3789,8 @@ mod tests {
     fn unsteady(refusals: u32) -> Arc<Unsteady> {
         Arc::new(Unsteady {
             refusals: Mutex::new(refusals),
-            inner: FakeBackend::new(Duration::ZERO),
+            // A harness that has to be started again to take a new model.
+            inner: FakeBackend::new(Duration::ZERO).restarting_on_settings(),
         })
     }
 
@@ -4003,51 +4017,49 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_model_begins_a_new_conversation_each_time_even_back_to_an_earlier_model() {
+    fn changing_the_model_goes_on_with_the_same_conversation_each_time_and_back_again() {
+        // This harness has to be started again to take a model, and picks its conversation up.
         let h = resumable_chat();
-        h.host
-            .configure_session(&h.session.id, Some("opus".into()), None, None)
-            .expect("to opus");
         let first = kept(&h).expect("conversation");
-        assert!(
-            shown_as_reference(&h) > 0,
-            "the old messages are only reference now"
+        let before = h
+            .host
+            .snapshot(&h.session.id)
+            .expect("snapshot")
+            .items
+            .len();
+        for model in ["opus", "sonnet", "opus"] {
+            h.host
+                .configure_session(&h.session.id, Some(model.into()), None, None)
+                .expect("change the model");
+            assert_eq!(kept(&h).as_deref(), Some(first.as_str()), "{model}");
+            assert_eq!(
+                shown_as_reference(&h),
+                0,
+                "{model}: the agent remembers, so no notice"
+            );
+        }
+        assert_eq!(
+            h.host
+                .snapshot(&h.session.id)
+                .expect("snapshot")
+                .items
+                .len(),
+            before
         );
-
-        h.host
-            .configure_session(&h.session.id, Some("sonnet".into()), None, None)
-            .expect("to sonnet");
-        let second = kept(&h).expect("conversation");
-        assert_ne!(first, second);
-
-        // Back to the model it had before: still a new conversation, not the earlier one.
-        h.host
-            .configure_session(&h.session.id, Some("opus".into()), None, None)
-            .expect("back to opus");
-        let third = kept(&h).expect("conversation");
-        assert_ne!(third, first);
-        assert_ne!(third, second);
-        assert!(shown_as_reference(&h) > 0);
+        assert_eq!(
+            h.store
+                .get_session(h.session.id)
+                .unwrap()
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("opus")
+        );
     }
 
     #[test]
-    fn a_model_change_starts_over_even_when_the_harness_could_apply_it_live() {
-        // This harness takes a new model without restarting; the conversation still ends.
+    fn a_harness_that_takes_the_model_live_goes_on_without_restarting() {
         let h = harness_with(FakeBackend::new(Duration::ZERO).resumable());
-        let first = kept(&h).expect("conversation");
-        h.host
-            .configure_session(&h.session.id, Some("opus".into()), None, None)
-            .expect("configure");
-        assert_ne!(kept(&h).expect("conversation"), first);
-    }
-
-    #[test]
-    fn a_harness_that_switches_model_live_goes_on_with_the_same_conversation() {
-        let h = harness_with(
-            FakeBackend::new(Duration::ZERO)
-                .resumable()
-                .switching_model_live(),
-        );
         let first = kept(&h).expect("conversation");
         let running =
             |h: &Harness| Arc::clone(&h.host.inner.sessions.lock()[&h.session.id].backend);
@@ -4058,6 +4070,46 @@ mod tests {
         assert!(Arc::ptr_eq(&before, &running(&h)), "the harness restarted");
         assert_eq!(kept(&h).as_deref(), Some(first.as_str()));
         assert_eq!(shown_as_reference(&h), 0);
+    }
+
+    #[test]
+    fn a_harness_that_must_restart_for_a_model_is_a_new_process_on_the_same_conversation() {
+        let h = resumable_chat();
+        let running =
+            |h: &Harness| Arc::clone(&h.host.inner.sessions.lock()[&h.session.id].backend);
+        let before = running(&h);
+        h.host
+            .configure_session(&h.session.id, Some("opus".into()), None, None)
+            .expect("configure");
+        assert!(
+            !Arc::ptr_eq(&before, &running(&h)),
+            "it was not started again"
+        );
+        assert!(running(&h).resumed());
+    }
+
+    #[test]
+    fn a_harness_that_cannot_pick_a_conversation_up_shows_the_old_messages_as_reference() {
+        // The only case left where a model change is a new agent: it has nothing to resume.
+        let h = harness_with(FakeBackend::new(Duration::ZERO).restarting_on_settings());
+        h.host.prompt(&h.session.id, "hello").expect("prompt");
+        h.sink
+            .wait_for("permission", |events| pending_request(events).is_some());
+        h.host.cancel(&h.session.id, None).expect("cancel");
+        h.sink
+            .wait_for("turn done", |events| turn_done(events).is_some());
+        let before = h
+            .host
+            .snapshot(&h.session.id)
+            .expect("snapshot")
+            .items
+            .len();
+        h.host
+            .configure_session(&h.session.id, Some("opus".into()), None, None)
+            .expect("configure");
+        let snapshot = h.host.snapshot(&h.session.id).expect("snapshot");
+        assert_eq!(snapshot.items.len(), before, "the transcript is kept");
+        assert_eq!(snapshot.restored_count, before);
     }
 
     #[test]

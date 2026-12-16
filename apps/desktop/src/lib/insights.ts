@@ -8,10 +8,9 @@ export type CheckpointId = string;
 export type ArtifactId = string;
 export type DecisionId = string;
 export type BtwTaskId = string;
-export type FlowPresetId = string;
 
 export type ArtifactStatus = "queued" | "running" | "ready" | "failed" | "stale";
-export type ArtifactKind = "decision" | "review_priority" | "flow";
+export type ArtifactKind = "decision" | "review_priority";
 export type FileChange = "added" | "modified" | "deleted" | "renamed";
 
 export type ChangedFile = {
@@ -279,34 +278,6 @@ export type BtwTask = {
   updated_at: string;
 };
 
-export type FlowPreset = {
-  id: FlowPresetId;
-  repository_id: RepositoryId | null;
-  name: string;
-  prompt: string;
-  version: number;
-  builtin: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-export type FlowRef = { path: string; start_line: number | null; end_line: number | null };
-export type FlowNodeData = {
-  id: string;
-  label: string;
-  kind: string;
-  description: string;
-  refs: FlowRef[];
-  verified: boolean;
-};
-export type FlowEdgeData = { id: string; source: string; target: string; label: string };
-export type FlowContent = {
-  summary?: string;
-  nodes?: FlowNodeData[];
-  edges?: FlowEdgeData[];
-  generatedAt?: string;
-};
-
 export type InsightEvent =
   | { type: "checkpoint"; sessionId: SessionId; checkpointId: CheckpointId }
   | {
@@ -523,21 +494,6 @@ export const btwSession = (taskId: BtwTaskId) => invoke<ChatSession>("btw_sessio
 export const btwAllowEdits = (taskId: BtwTaskId) => invoke<ChatSession>("btw_allow_edits", { taskId });
 export const sessionGet = (sessionId: SessionId) => invoke<ChatSession>("session_get", { sessionId });
 
-// flow
-export const flowPresets = (repositoryId: RepositoryId) =>
-  invoke<FlowPreset[]>("flow_presets", { repositoryId });
-export const flowSavePreset = (
-  presetId: FlowPresetId | null,
-  repositoryId: RepositoryId | null,
-  name: string,
-  prompt: string,
-) => invoke<FlowPreset>("flow_save_preset", { presetId, repositoryId, name, prompt });
-export const flowDeletePreset = (presetId: FlowPresetId) =>
-  invoke<void>("flow_delete_preset", { presetId });
-export const flowGenerate = (sessionId: SessionId, presetId: FlowPresetId, extra: string) =>
-  invoke<Artifact>("flow_generate", { sessionId, presetId, extra });
-export const flowList = (sessionId: SessionId) => invoke<Artifact[]>("flow_list", { sessionId });
-
 // diff target
 export const codeRefs = (sessionId: SessionId, repositoryId: RepositoryId | null = null) =>
   invoke<GitRefs>("code_refs", { sessionId, repositoryId });
@@ -563,6 +519,6 @@ export const reviewUntriage = (checkpointId: CheckpointId) => invoke<void>("revi
 export const reviewResetPriority = (checkpointId: CheckpointId, path: string, name: string) =>
   invoke<void>("review_reset_priority", { checkpointId, path, name });
 
-/** Deletes everything derived for a chat (checkpoints, queues, decisions, diagrams, marks, comments). */
+/** Deletes everything derived for a chat (checkpoints, queues, decisions, marks, comments). */
 export const artifactsDeleteAll = (sessionId: SessionId, confirm: string) =>
-  invoke<{ checkpoints: number; decisions: number; diagrams: number }>("artifacts_delete_all", { sessionId, confirm });
+  invoke<{ checkpoints: number; decisions: number }>("artifacts_delete_all", { sessionId, confirm });

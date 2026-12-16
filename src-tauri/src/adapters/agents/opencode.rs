@@ -1963,12 +1963,6 @@ impl BackendSession for AcpSession {
         self.shared.wait_open().is_ok() && self.shared.apply(model, effort, agent).is_ok()
     }
 
-    /// Cursor switches model in about a second and a half, against five or so for a new process
-    /// and session.
-    fn keeps_conversation_on_model_change(&self) -> bool {
-        self.shared.dialect == Dialect::Cursor
-    }
-
     fn options(&self) -> SessionOptions {
         // The agent lists them when its session opens.
         let _ = self.shared.wait_open();

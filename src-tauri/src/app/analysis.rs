@@ -3,7 +3,7 @@
 //! The model organizes and explains; what it returns is validated against facts the app
 //! already knows (files that exist) before anything is stored.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,7 +11,6 @@ use serde_json::Value;
 use crate::domain::{Alternative, ChangedFile, CodeRef, DecisionKind, Error, ErrorCode, Result};
 
 pub const MAX_DECISIONS: usize = 12;
-pub const MAX_FLOW_NODES: usize = 60;
 
 /// First JSON value found in model output: a fenced block, or the first balanced `{}`/`[]`.
 pub fn extract_json(text: &str) -> Option<Value> {
@@ -201,117 +200,6 @@ pub fn parse_decisions(text: &str, changed: &[ChangedFile]) -> Result<Vec<DraftD
     Ok(drafts)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FlowNode {
-    pub id: String,
-    pub label: String,
-    pub kind: String,
-    pub description: String,
-    pub refs: Vec<CodeRef>,
-    /// At least one reference points at a file that exists in the checkpoint.
-    pub verified: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FlowEdge {
-    pub id: String,
-    pub source: String,
-    pub target: String,
-    pub label: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FlowGraph {
-    pub summary: String,
-    pub nodes: Vec<FlowNode>,
-    pub edges: Vec<FlowEdge>,
-}
-
-/// Parses a diagram. Nodes keep only references to files that exist, edges only connect
-/// nodes that survived, and duplicate ids are dropped.
-pub fn parse_flow(text: &str, known_files: &HashSet<String>) -> Result<FlowGraph> {
-    let value = extract_json(text)
-        .ok_or_else(|| Error::new(ErrorCode::Invalid, "the answer contained no JSON"))?;
-    let raw_nodes = value
-        .get("nodes")
-        .and_then(Value::as_array)
-        .ok_or_else(|| Error::new(ErrorCode::Invalid, "no `nodes` list in the answer"))?;
-    let mut seen = HashSet::new();
-    let mut nodes = Vec::new();
-    for item in raw_nodes.iter().take(MAX_FLOW_NODES) {
-        let id = string(item, "id");
-        let label = string(item, "label");
-        if id.is_empty() || label.is_empty() || !seen.insert(id.clone()) {
-            continue;
-        }
-        let refs: Vec<CodeRef> = item
-            .get("refs")
-            .or_else(|| item.get("files"))
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(code_ref)
-                    .filter(|reference| known_files.contains(&reference.path))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let kind = string(item, "kind");
-        nodes.push(FlowNode {
-            id,
-            label,
-            kind: if kind.is_empty() { "step".into() } else { kind },
-            description: string(item, "description"),
-            verified: !refs.is_empty(),
-            refs,
-        });
-    }
-    if nodes.is_empty() {
-        return Err(Error::new(
-            ErrorCode::Invalid,
-            "the diagram has no usable nodes",
-        ));
-    }
-    let ids: HashSet<&str> = nodes.iter().map(|node| node.id.as_str()).collect();
-    let edges = value
-        .get("edges")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .enumerate()
-                .filter_map(|(index, edge)| {
-                    let source = string(edge, "source");
-                    let source = if source.is_empty() {
-                        string(edge, "from")
-                    } else {
-                        source
-                    };
-                    let target = string(edge, "target");
-                    let target = if target.is_empty() {
-                        string(edge, "to")
-                    } else {
-                        target
-                    };
-                    (ids.contains(source.as_str()) && ids.contains(target.as_str())).then(|| {
-                        FlowEdge {
-                            id: format!("e{index}"),
-                            source,
-                            target,
-                            label: string(edge, "label"),
-                        }
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(FlowGraph {
-        summary: string(&value, "summary"),
-        nodes,
-        edges,
-    })
-}
-
 pub const DECISIONS_INSTRUCTIONS: &str = "\
 You review the work an AI coding agent just did and extract the ENGINEERING DECISIONS it made. \
 A decision is a choice a reviewer should consciously accept or reject (not every edit is one). \
@@ -331,16 +219,6 @@ Decisions are threads that stay open while the code changes. The open decisions 
 as `#number title`. When a change is another chapter of one of them, do not open a new decision: \
 return an entry with `\"relates_to\":number`, a `summary` of what changed about it and the `files` \
 involved. Leave `relates_to` out for a genuinely new decision.";
-
-pub const FLOW_INSTRUCTIONS: &str = "\
-You draw a diagram of how this code works. This is a read-only task: do not modify any file. \
-Answer with JSON only, no prose:
-{\"summary\":\"one sentence\",\"nodes\":[{\"id\":\"n1\",\"label\":\"short name\",\
-\"kind\":\"entry|component|function|data|external|step\",\"description\":\"what it does\",\
-\"refs\":[{\"path\":\"relative/path\",\"line\":12}]}],\
-\"edges\":[{\"source\":\"n1\",\"target\":\"n2\",\"label\":\"calls | reads | emits ...\"}]}
-Ground every node in real files: refs must be paths that appear in the repository listing below. \
-Do not invent files. Keep the diagram readable: at most 30 nodes.";
 
 /// Diff text cut to a budget, biggest-priority files first (the caller orders them).
 pub fn diff_budget(diffs: &[(String, String)], budget: usize) -> String {
@@ -407,140 +285,6 @@ pub fn decisions_prompt(
     )
 }
 
-pub fn flow_prompt(preset_prompt: &str, extra: &str, structure: &str) -> String {
-    let extra = if extra.trim().is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\nAdditional instructions for this run:\n{}\n",
-            extra.trim()
-        )
-    };
-    format!(
-        "ATARAXIA_TASK:flow\n{FLOW_INSTRUCTIONS}\n\nWhat to diagram:\n{}\n{extra}\n{structure}",
-        preset_prompt.trim()
-    )
-}
-
-const SOURCE_EXTENSIONS: &[&str] = &["ts", "tsx", "js", "jsx", "mjs", "rs", "py"];
-
-/// Relative imports of one source file that resolve to a file of the repository.
-fn imports_of(path: &str, text: &str, known: &HashSet<String>) -> Vec<String> {
-    let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let extension = path.rsplit('.').next().unwrap_or("");
-    let mut found: Vec<String> = Vec::new();
-    let mut push = |candidate: String| {
-        let normalized = normalize(&candidate);
-        let options = [
-            normalized.clone(),
-            format!("{normalized}.ts"),
-            format!("{normalized}.tsx"),
-            format!("{normalized}.js"),
-            format!("{normalized}.jsx"),
-            format!("{normalized}.rs"),
-            format!("{normalized}.py"),
-            format!("{normalized}/index.ts"),
-            format!("{normalized}/index.tsx"),
-            format!("{normalized}/mod.rs"),
-        ];
-        if let Some(hit) = options.into_iter().find(|option| known.contains(option)) {
-            if hit != path && !found.contains(&hit) {
-                found.push(hit);
-            }
-        }
-    };
-    for raw in text.lines().take(400) {
-        let line = raw.trim();
-        match extension {
-            "ts" | "tsx" | "js" | "jsx" | "mjs" => {
-                let quoted = line
-                    .split(['"', '\''])
-                    .nth(1)
-                    .filter(|_| line.starts_with("import") || line.contains("require("));
-                if let Some(target) = quoted.filter(|target| target.starts_with('.')) {
-                    push(join(dir, target));
-                }
-            }
-            "rs" => {
-                if let Some(name) = line
-                    .strip_prefix("mod ")
-                    .or_else(|| line.strip_prefix("pub mod "))
-                    .and_then(|rest| rest.strip_suffix(';'))
-                {
-                    push(join(dir, name));
-                }
-            }
-            "py" => {
-                if let Some(rest) = line.strip_prefix("from .") {
-                    let module = rest.split_whitespace().next().unwrap_or("");
-                    if !module.is_empty() {
-                        push(join(dir, &module.replace('.', "/")));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    found
-}
-
-fn join(dir: &str, relative: &str) -> String {
-    if dir.is_empty() {
-        relative.to_string()
-    } else {
-        format!("{dir}/{relative}")
-    }
-}
-
-fn normalize(path: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            other => parts.push(other),
-        }
-    }
-    parts.join("/")
-}
-
-/// Static evidence for a diagram: the file listing plus the import edges between source files.
-pub fn structure_summary(files: &[String], read: &dyn Fn(&str) -> Option<String>) -> String {
-    let known: HashSet<String> = files.iter().cloned().collect();
-    let mut out = String::from("Repository listing (relative paths):\n");
-    for file in files.iter().take(400) {
-        out.push_str(file);
-        out.push('\n');
-    }
-    if files.len() > 400 {
-        out.push_str(&format!("… and {} more files\n", files.len() - 400));
-    }
-    let mut edges: HashMap<&str, Vec<String>> = HashMap::new();
-    for file in files.iter().take(600) {
-        let extension = file.rsplit('.').next().unwrap_or("");
-        if !SOURCE_EXTENSIONS.contains(&extension) {
-            continue;
-        }
-        if let Some(text) = read(file) {
-            let imports = imports_of(file, &text, &known);
-            if !imports.is_empty() {
-                edges.insert(file.as_str(), imports);
-            }
-        }
-    }
-    if !edges.is_empty() {
-        out.push_str("\nImport edges found by static analysis (file -> imports):\n");
-        let mut keys: Vec<&&str> = edges.keys().collect();
-        keys.sort();
-        for key in keys.into_iter().take(300) {
-            out.push_str(&format!("{key} -> {}\n", edges[*key].join(", ")));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -588,50 +332,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn flows_drop_invented_files_and_dangling_edges() {
-        let known: HashSet<String> = ["a.ts".to_string(), "b.ts".to_string()].into();
-        let text = r#"{"summary":"s","nodes":[
-          {"id":"1","label":"A","refs":[{"path":"a.ts","line":2}]},
-          {"id":"2","label":"B","refs":[{"path":"invented.ts"}]},
-          {"id":"1","label":"duplicate"}],
-          "edges":[{"source":"1","target":"2","label":"calls"},{"from":"1","to":"9"}]}"#;
-        let graph = parse_flow(text, &known).unwrap();
-        assert_eq!(graph.nodes.len(), 2);
-        assert!(graph.nodes[0].verified);
-        assert!(!graph.nodes[1].verified);
-        assert!(graph.nodes[1].refs.is_empty());
-        assert_eq!(graph.edges.len(), 1);
-        assert_eq!(graph.edges[0].label, "calls");
-        assert!(parse_flow("{\"nodes\":[]}", &known).is_err());
-    }
-
-    #[test]
-    fn structure_summary_finds_relative_imports() {
-        let files: Vec<String> = [
-            "src/app.ts",
-            "src/util/format.ts",
-            "src/lib.rs",
-            "src/model.rs",
-        ]
-        .iter()
-        .map(|path| path.to_string())
-        .collect();
-        let summary = structure_summary(&files, &|path| match path {
-            "src/app.ts" => {
-                Some("import { f } from \"./util/format\";\nimport x from \"react\";".into())
-            }
-            "src/lib.rs" => Some("pub mod model;\n".into()),
-            _ => None,
-        });
-        assert!(
-            summary.contains("src/app.ts -> src/util/format.ts"),
-            "{summary}"
-        );
-        assert!(summary.contains("src/lib.rs -> src/model.rs"), "{summary}");
-        assert!(!summary.contains("react"));
     }
 
     #[test]

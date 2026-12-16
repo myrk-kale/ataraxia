@@ -53,7 +53,7 @@
   --cg-mark-demo-bg: #ecece8;
   --cg-mark-demo-fg: #50534e;
   --cg-backdrop: rgba(33, 35, 33, 0.18);
-  /* One tint per agent on the workbench, so each is told apart by more than its name. Measured
+  /* One tint per agent of a crew, so each is told apart by more than its name. Measured
      against 4.5:1 for the initial on its tint, in both themes. */
   --cg-agent-1-bg: #f6e9e2;
   --cg-agent-1-fg: #8a4a2f;
@@ -384,10 +384,11 @@ select:focus-visible {
   will-change: transform;
 }
 
-/* A window that is not the one in use does not animate: it goes on from here when it comes back. */
-html[data-window-idle] *,
-html[data-window-idle] *::before,
-html[data-window-idle] *::after {
+/* A window that is not the one in use stops its decoration: it goes on from here when it comes back.
+   Only the decoration. What says the app is working (the three dots, the spinners, the recording dot)
+   keeps going, or the app looks frozen to someone who glanced at it from another window; and an
+   animation of a message that arrives meanwhile must not wait half done for the focus. */
+html[data-window-idle] .ascii-drift {
   animation-play-state: paused !important;
 }
 
@@ -521,22 +522,42 @@ html[data-window-idle] *::after {
   }
 }
 
-/* The agent's chat slides in from the edge of the workbench. */
-@keyframes workbench-drawer-in {
+/* The crew's log rises over the transcript from the row of the crew. */
+@keyframes crew-sheet-in {
   from {
     opacity: 0;
-    transform: translateX(14px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
     transform: none;
   }
 }
-.workbench-drawer {
-  animation: workbench-drawer-in 180ms ease-out;
+.crew-sheet {
+  animation: crew-sheet-in 180ms ease-out;
+}
+
+/* An agent at work: an arc of its ring goes round. One that waits for the developer breathes. */
+@keyframes crew-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes crew-breathe {
+  50% {
+    opacity: 0.4;
+  }
+}
+.crew-orbit {
+  animation: crew-orbit 1.8s linear infinite;
+}
+.crew-breathe {
+  animation: crew-breathe 1.8s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .workbench-drawer {
+  .crew-sheet,
+  .crew-orbit,
+  .crew-breathe {
     animation: none;
   }
 }
@@ -560,5 +581,25 @@ html.pet-window #root {
   @keyframes pet-letter-in {
     from { opacity: 0; transform: translateX(-8px) rotate(-2deg); }
     to { opacity: 1; transform: none; }
+  }
+}
+
+/* The card that reminds of a newer agent rises from its corner. */
+@keyframes harness-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.harness-card {
+  animation: harness-card-in 260ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .harness-card {
+    animation: none;
   }
 }

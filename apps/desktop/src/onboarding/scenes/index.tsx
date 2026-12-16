@@ -4,15 +4,16 @@ import { AntigravityQuotasScene, AntigravityReviewScene } from "./antigravity";
 import { ChatBranchesScene } from "./branches";
 import { RemoteDesktopScene } from "./remote-desktop";
 import { RemoteAgentScene, RemoteAwayScene } from "./release48";
+import { AgentUpdatesScene, CrewInChatScene } from "./release49";
 import { ChatChangesScene, HandoffCommandScene, RemotePushScene, ThinkingLimitScene } from "./release47";
 import { RemotePhoneScene } from "./remote-phone";
 import { SCENE } from "./kit";
 import { BrowserScene, MemoryScene, YoursScene } from "./more";
 import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsScene, MonitorsScene, SubagentsScene, MultitaskScene, PreviewScene, RemoteScene, RulesScene, ScheduledScene, WindowsScene } from "./new";
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
-import { BtwScene, DecisionsScene, FlowScene, ReviewScene } from "./work";
+import { BtwScene, DecisionsScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "flow" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent" | "agent-updates" | "crew-in-chat";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -20,7 +21,6 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   chat: { component: ChatScene, seconds: 8, still: 190 },
   review: { component: ReviewScene, seconds: 8, still: 200 },
   decisions: { component: DecisionsScene, seconds: 7, still: 165 },
-  flow: { component: FlowScene, seconds: 7, still: 175 },
   btw: { component: BtwScene, seconds: 7, still: 175 },
   browser: { component: BrowserScene, seconds: 8, still: 200 },
   memory: { component: MemoryScene, seconds: 8, still: 190 },
@@ -50,6 +50,8 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   "remote-push": { component: RemotePushScene, seconds: 6, still: 120 },
   "remote-away": { component: RemoteAwayScene, seconds: 7, still: 150 },
   "remote-agent": { component: RemoteAgentScene, seconds: 6, still: 120 },
+  "agent-updates": { component: AgentUpdatesScene, seconds: 7, still: 170 },
+  "crew-in-chat": { component: CrewInChatScene, seconds: 7, still: 150 },
 };
 
 /**

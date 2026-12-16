@@ -14,7 +14,6 @@ import { back, go } from "../lib/route";
 import { copyText, exportFile, fileName, sessionLink } from "../lib/share";
 import { useChat } from "../lib/useChat";
 import { BranchSheet, type WorktreeChoice } from "../ui/BranchSheet";
-import { ConnectionPill } from "../ui/ConnectionBar";
 import { Meters } from "../ui/Meters";
 import { useMenuSource, useMenus, type MenuItem } from "../ui/menu";
 import { useSnackbar } from "../ui/snackbar";
@@ -38,7 +37,7 @@ export function Chat({
   overview?: Overview | null;
   onReloadOverview?: () => Promise<void>;
 }) {
-  const { status, call } = useConnection();
+  const { call } = useConnection();
   const {
     state,
     send,
@@ -271,7 +270,7 @@ export function Chat({
               ) : null}
             </div>
           </div>
-          {status.kind !== "connected" ? <ConnectionPill /> : null}
+          
           {state.loaded ? <Meters provider={chat?.provider ?? null} contextUsage={state.contextUsage} /> : null}
           <button
             type="button"

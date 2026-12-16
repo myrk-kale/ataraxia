@@ -1,4 +1,4 @@
-// Browser-only sample data for Code, Decisions, Flow, BTW and artifacts (see tauriMock.ts).
+// Browser-only sample data for Code, Decisions, BTW and artifacts (see tauriMock.ts).
 import { SEARCH_KINDS, type SearchResult } from "../lib/search";
 
 export {};
@@ -197,42 +197,11 @@ const candidatePool = [
 let generated = 0;
 let generating: Record<string, unknown> | null = null;
 
-const flowContent = {
-  summary: "A request enters the API, is validated, queued and processed by a worker.",
-  generatedAt: now,
-  nodes: [
-    { id: "api", label: "POST /documents", kind: "entry", description: "Receives the request and answers 202.", refs: [{ path: "src/studio/documents/service.py", start_line: 8, end_line: 8 }], verified: true },
-    { id: "validate", label: "Validate payload", kind: "function", description: "Checks the payload against the schema.", refs: [], verified: false },
-    { id: "repo", label: "DocumentRepository", kind: "component", description: "Persists the job.", refs: [{ path: "src/studio/documents/repositories.py", start_line: 1, end_line: 3 }], verified: true },
-    { id: "queue", label: "worker.enqueue", kind: "function", description: "Hands the job to the worker.", refs: [{ path: "src/studio/documents/service.py", start_line: 4, end_line: 5 }], verified: true },
-    { id: "worker", label: "Worker", kind: "component", description: "Generates the document and records progress.", refs: [], verified: false },
-    { id: "store", label: "Object storage", kind: "external", description: "Holds the finished file.", refs: [], verified: false },
-  ],
-  edges: [
-    { id: "e0", source: "api", target: "validate", label: "calls" },
-    { id: "e1", source: "validate", target: "repo", label: "creates job" },
-    { id: "e2", source: "repo", target: "queue", label: "job id" },
-    { id: "e3", source: "queue", target: "worker", label: "enqueues" },
-    { id: "e4", source: "worker", target: "store", label: "writes" },
-  ],
-};
-
-let flows: Record<string, unknown>[] = [];
-let flowCount = 0;
-
-const presets = [
-  ["Execution flow", "Trace how execution moves through the code."],
-  ["Architecture", "Show the components of the system and how they depend on each other."],
-  ["Data flow", "Follow the data from where it enters to where it is stored."],
-  ["API request cycle", "Show the life of an API request."],
-].map(([name, prompt], index) => ({ id: `p${index + 1}`, repository_id: null, name, prompt, version: 1, builtin: true, created_at: now, updated_at: now }));
-
 const artifactList = () => [
   { id: "a3", session_id: sessionId, checkpoint_id: "cp2", kind: "review_priority", dedupe_key: "", version: 1, status: "ready", content: priority, provenance: {}, error: null, created_at: now, updated_at: now },
   { id: "a2", session_id: sessionId, checkpoint_id: "cp2", kind: "decision", dedupe_key: "", version: 1, status: "ready", content: { count: 2 }, provenance: {}, error: null, created_at: now, updated_at: now },
   { id: "a1", session_id: sessionId, checkpoint_id: "cp1", kind: "decision", dedupe_key: "", version: 1, status: "failed", content: {}, provenance: {}, error: "The agent took too long to answer", created_at: now, updated_at: now },
   ...(generating ? [generating] : []),
-  ...flows,
 ];
 
 type Task = Record<string, unknown> & { status: string; summary: string | null };
@@ -248,7 +217,7 @@ export function searchableInsights(): InsightSearchItem[] {
     })),
     ...artifactList().flatMap<InsightSearchItem>((item) => {
       const kind = item.kind;
-      if (kind !== "flow" && kind !== "decision" && kind !== "review_priority") {
+      if (kind !== "decision" && kind !== "review_priority") {
         return [];
       }
       return [{
@@ -403,7 +372,7 @@ export function handleInsights(cmd: string, args: Record<string, unknown> | unde
     case "btw_preview_context": return ok("Repository: archipelago-backend\nBranch: feature/course-mask\nChat: Refactor document generation\nSpace: code\nFile: src/studio/auth/tokens.py:6-15\n```\ndef issue_token(user_id: int) -> str:\n    ...\n```\n");
     case "btw_start": {
       const question = String(args?.question ?? "");
-      const acts = /comment|priority|decision|diagram|flow/i.test(question);
+      const acts = /comment|priority|decision/i.test(question);
       const task: Task = { id: crypto.randomUUID(), parent_session_id: sessionId, session_id: "btw-" + btwTasks.length, mode: args?.mode, question, context_text: "", return_policy: "on-completion", summary: null, returned_at: null, status: "running", created_at: now, updated_at: now };
       btwTasks = [task, ...btwTasks];
       const block = '\n\n```ataraxia-actions\n[{"type":"comment","path":"src/studio/auth/tokens.py","unit":"issue_token","text":"Why a fast hash here?"},{"type":"priority","path":"src/studio/auth/tokens.py","unit":"verify","score":90,"reason":"it gates every request"}]\n```';
@@ -427,36 +396,6 @@ export function handleInsights(cmd: string, args: Record<string, unknown> | unde
     }
     case "btw_list": return ok(btwTasks.map((item) => ({ ...item })));
     case "btw_session": return ok({ id: "btw-0", repository_id: "r1", worktree_id: "w1", provider: "fake", title: "BTW: " + String(btwTasks[0]?.question ?? ""), status: "ready", model: null, effort: null, agent: null, kind: "btw", parent_session_id: sessionId, created_at: now, updated_at: now, last_opened_at: null });
-    case "flow_presets": return ok(presets);
-    case "flow_save_preset": {
-      const saved = { id: String(args?.presetId ?? "p" + (presets.length + 1)), repository_id: args?.repositoryId ?? null, name: args?.name, prompt: args?.prompt, version: 1, builtin: false, created_at: now, updated_at: now };
-      const at = presets.findIndex((p) => p.id === saved.id);
-      if (at >= 0) { Object.assign(presets[at]!, { name: saved.name, prompt: saved.prompt, version: presets[at]!.version + 1 }); return ok(presets[at]); }
-      presets.push(saved as (typeof presets)[number]);
-      return ok(saved);
-    }
-    case "flow_delete_preset": return ok(null);
-    case "flow_list": return ok(flows);
-    case "dev_agent_flow": {
-      // What the agent does through the local API: a diagram appears with nobody pressing Generate.
-      flowCount += 1;
-      const artifact = { id: "f" + flowCount, session_id: sessionId, checkpoint_id: "cp2", kind: "flow", dedupe_key: String(flowCount), version: flowCount, status: "ready", content: flowContent, provenance: { presetName: "Drawn by the agent", prompt: "", extra: "" }, error: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
-      flows = [artifact, ...flows];
-      emit("insight://event", { type: "artifact", sessionId, artifactId: artifact.id, kind: "flow", status: "ready" });
-      return ok(artifact);
-    }
-    case "flow_generate": {
-      flowCount += 1;
-      const preset = presets.find((p) => p.id === args?.presetId)!;
-      const artifact = { id: "f" + flowCount, session_id: sessionId, checkpoint_id: "cp2", kind: "flow", dedupe_key: String(flowCount), version: flowCount, status: "running", content: {}, provenance: { presetName: preset.name, prompt: preset.prompt, extra: args?.extra }, error: null, created_at: now, updated_at: now };
-      flows = [artifact, ...flows];
-      setTimeout(() => {
-        artifact.status = "ready";
-        artifact.content = flowContent;
-        emit("insight://event", { type: "artifact", sessionId, artifactId: artifact.id, kind: "flow", status: "ready" });
-      }, 900);
-      return ok(artifact);
-    }
     default: return { handled: false };
   }
 }

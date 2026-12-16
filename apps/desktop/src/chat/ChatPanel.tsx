@@ -76,10 +76,14 @@ import { togglePet } from "../pet/store";
 import { ProfileMark } from "./ProfileMark";
 import { ProfileSelect } from "./ProfileSelect";
 import { multitaskCleanupPlan, multitaskEnd, multitaskStart } from "../lib/workbench";
+import { CrewLog } from "../workbench/CrewLog";
+import { CrewOrbs } from "../workbench/CrewOrbs";
 import { MultitaskBar } from "../workbench/MultitaskBar";
-import { endNotice } from "../workbench/model";
+import { endNotice, newerThan } from "../workbench/model";
+import { useCrew } from "../workbench/useCrew";
 import { useEndRun } from "../workbench/useEndRun";
 import { useMultitask } from "../workbench/useMultitask";
+import { useNow } from "../workbench/useWorkbench";
 import { QueuedMessages } from "./QueuedMessages";
 import { ScheduledTasks } from "./ScheduledTasks";
 import { WaitingMonitors } from "./WaitingMonitors";
@@ -147,7 +151,10 @@ export function ChatPanel({
   ownRoot = null,
   onOpenFile,
   onOpenDecisions,
-  onOpenWorkbench,
+  workspaceId = null,
+  onOpenChat,
+  renderChat,
+  dock,
   jumpTo,
   browserPreview,
 }: {
@@ -167,8 +174,14 @@ export function ChatPanel({
   /** Opens a file the chat named in the editor. Without it, files named in messages are plain text. */
   onOpenFile?: (cite: FileCite) => void;
   onOpenDecisions?: () => void;
-  /** Goes to the workbench, where a multitask run is followed. */
-  onOpenWorkbench?: () => void;
+  /** The workspace the chat is open in, where the run it manages is read. */
+  workspaceId?: string | null;
+  /** Opens another chat of the app (the manager of a run, from one of its workers). */
+  onOpenChat?: (sessionId: string) => void;
+  /** A worker's chat, drawn in place of this one while it is picked from the crew. `dock` is the crew's row. */
+  renderChat?: (sessionId: string, dock: ReactNode) => ReactNode;
+  /** The crew's row of the chat that is showing this one, kept above the composer. */
+  dock?: ReactNode;
   jumpTo?: ConversationJump;
   browserPreview?: ReactNode;
 }) {
@@ -221,6 +234,18 @@ export function ChatPanel({
   const monitors = useMonitors(sessionId);
   // Whether this chat is the manager of a multitask run, or a worker of one.
   const multitask = useMultitask(sessionId);
+  // The workers of the run this chat manages, and the one of them whose chat is on screen.
+  const crew = useCrew(workspaceId ?? session.workspace_id ?? null, sessionId, multitask.state);
+  const [crewLogOpen, setCrewLogOpen] = useState(false);
+  const [crewSeenSeq, setCrewSeenSeq] = useState(0);
+  const crewNow = useNow(crewLogOpen);
+  const crewLatest = crew.crew?.latestSeq ?? 0;
+  useEffect(() => {
+    if (crewLogOpen) {
+      setCrewSeenSeq(crewLatest);
+    }
+  }, [crewLogOpen, crewLatest]);
+  useEffect(() => setCrewLogOpen(false), [sessionId]);
   // What was sent to the queue and is not in the app's list yet.
   const [queuedHere, setQueuedHere] = useState<QueuedLocally[]>([]);
   const shownQueue = useMemo(() => withLocal(queue, queuedHere), [queue, queuedHere]);
@@ -1097,6 +1122,59 @@ export function ChatPanel({
   const background = useBackground();
   const emptyChat = state.loaded && state.items.length === 0 && !activeSubagent;
 
+  // The crew sits in the row of the subagents. A worker is picked there, and its chat takes this one's place.
+  const crewDetail = crew.crew;
+  const crewNode =
+    crewDetail && crew.workers.length > 0 ? (
+      <CrewOrbs
+        collisions={crewDetail.shared.filter((row) => row.severity === "collision").length}
+        logOpen={crewLogOpen}
+        members={crewDetail.members}
+        newMessages={crewLogOpen ? 0 : newerThan(crewDetail.entries, crewSeenSeq)}
+        selected={crew.pick}
+        shared={crewDetail.shared.length}
+        workers={crew.workers}
+        onSelect={(id) => {
+          setCrewLogOpen(false);
+          crew.setPick((current) => (current === id ? null : id));
+        }}
+        onToggleLog={() => setCrewLogOpen((open) => !open)}
+      />
+    ) : null;
+  const crewSheet =
+    crewDetail && crewLogOpen ? (
+      <CrewLog
+        crew={crewDetail}
+        now={crewNow}
+        onCleared={() => void crew.reload()}
+        onClose={() => setCrewLogOpen(false)}
+        onOpenChat={(id) => (crew.workers.some((member) => member.sessionId === id) ? crew.setPick(id) : onOpenChat?.(id))}
+        onOpenFile={(path, line, endLine) => onOpenFile?.({ path, line, endLine })}
+      />
+    ) : null;
+  // A worker whose chat the app does not have (it was cleared away) leaves this one on screen.
+  const workerChat =
+    crew.open && renderChat
+      ? renderChat(
+          crew.open.sessionId,
+          <SubagentBar
+            busy={false}
+            crew={crewNode}
+            mainActive={false}
+            mainLabel={MAIN_AGENT}
+            provider={session.provider}
+            selected={null}
+            subagents={[]}
+            onClose={closeSubagent}
+            onSelect={() => crew.setPick(null)}
+            onStop={cancelTurn}
+          />,
+        )
+      : null;
+  if (workerChat) {
+    return <>{workerChat}</>;
+  }
+
   return (
     <FileLinksContext.Provider value={fileLinks}>
     <section className="cg-chat relative flex h-full min-h-0 flex-col" onKeyDown={onPanelKeyDown}>
@@ -1374,8 +1452,11 @@ export function ChatPanel({
         }}
       />
 
+      {dock}
       <SubagentBar
         busy={busy && view !== null && !activeBtwSubagent}
+        crew={crewNode}
+        crewSheet={crewSheet}
         mainLabel={MAIN_AGENT}
         provider={session.provider}
         selected={activeSubagent ? activeSubagent.id : null}
@@ -1408,7 +1489,7 @@ export function ChatPanel({
       >
         {activeSubagent ? null : (
           <>
-            <MultitaskBar state={multitask.state} ending={endRun} onOpenWorkbench={onOpenWorkbench} />
+            <MultitaskBar state={multitask.state} ending={endRun} onOpenManager={onOpenChat} />
             <WaitingMonitors
               monitors={monitors}
               onCancel={(id) => {
@@ -1536,7 +1617,7 @@ export function ChatPanel({
             <div className="flex flex-none items-center gap-3 max-md:flex-wrap max-md:justify-end">
               <ModeSelect
                 busy={switchingMode || endRun.asking || !state.loaded}
-                lock={multitask.state?.role === "worker" ? { kind: "worker" } : onOpenWorkbench ? undefined : { kind: "unavailable" }}
+                lock={multitask.state?.role === "worker" ? { kind: "worker" } : undefined}
                 mode={multitask.state ? "multitask" : "chat"}
                 onChange={(mode) => void changeMode(mode)}
               />

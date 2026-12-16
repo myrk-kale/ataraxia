@@ -6,6 +6,53 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-16
+
+### Added
+
+- Ataraxia tells you when an agent you have installed has a newer version, and updates it for you. A card in the
+  corner, under a band of ASCII waves, shows `2.1.325 → 2.1.348` for Claude Code, Codex, OpenCode and the Cursor
+  CLI. Update runs what the agent offers (`claude update`, `opencode upgrade`, `cursor-agent update`, or, for
+  Codex, the package manager it was installed with) and shows its output; Later puts that release off, and
+  More > Agent updates brings the card back. Chats already open keep the old version until they restart. An agent
+  with no checked source of releases (Antigravity, the Grok Build CLI) is left out, and a Codex installed in a way
+  Ataraxia cannot update only gets the reminder.
+- Multitask is followed in the manager's own chat. The workers sit in the row of the subagents, each a disc inside
+  a ring that says if it is working, waits for you or is done; pick one to read its chat and answer its approvals,
+  and open the crew log for what they said to each other and the files more than one of them changed.
+- In the Code tab's file tree, Ctrl or Cmd click picks several items and Shift click the rows between them. A bar
+  then moves them all to the Trash after one confirmation (also with Delete or from the context menu), and says
+  which ones could not go.
+- Agents are given the `CLAUDE.md` as well as the `AGENTS.md` of every repository of the workspace, not only the
+  `AGENTS.md` of the chat's own. What the two repeat is given once.
+- Each workspace has a folder of its own, outside the repositories and never shown in Ataraxia, where the agent is
+  told to keep scripts, notes, downloads and generated data that belong to no repository. It is deleted with the
+  workspace.
+- On the phone (Remote), the installed app offers notifications once, right after it connects.
+
+### Changed
+
+- Changing the model of a chat no longer starts a new conversation, in any agent. Codex and the ACP agents take
+  the model in the running session; Claude Code is started again under it and picks the conversation up.
+- The BTW conversation, private or not, takes nearly the width of the window.
+- The new manta symbol is the app icon and the favicon, on the desktop and on Remote.
+- Remote no longer goes back to a loading screen when the connection is made again: what is on the screen stays,
+  and when the connection cannot be made a red bar at the top says so and offers "Try again". The "Offline" label
+  in the chat header is gone, since the bar replaces it.
+
+### Removed
+
+- The Flow tab, with its API (`POST /v1/flows`), its commands and its guide for agents. The diagrams it had drawn
+  are deleted; diagrams drawn in the chat (Mermaid, SVG) stay.
+- The Workbench tab and its shortcut (Ctrl or Cmd Shift E): multitask is followed in the chat now.
+
+### Fixed
+
+- The three-dot loader and the spinners no longer stop when the window loses focus, which made it look as if the
+  app had hung. Only the decorative background pauses.
+- Coming back to Remote is quicker: a phone that had to use the relay asks for it at once (no wait for a direct
+  link), and a reconnection that was waiting out its retry starts the moment you return to the app.
+
 ## [0.48.0] - 2026-12-15
 
 ### Added

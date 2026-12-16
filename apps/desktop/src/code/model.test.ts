@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Checkpoint, ReviewPriority, Unit } from "../lib/insights";
 import {
+  outermost,
+  rangeBetween,
+  type TreeNode,
   ancestors,
   describeTarget,
   shownLabel,
@@ -179,5 +182,22 @@ describe("diff target and unit queue", () => {
     } as unknown as ReviewPriority);
     expect(queue.map((item) => item.id)).toEqual(["d", "c", "b", "a"]);
     expect(unitQueue(null)).toEqual([]);
+  });
+});
+
+describe("choosing several files in the tree", () => {
+  const rows = ["a", "a/b.ts", "a/c.ts", "d.ts"].map((path) => ({ node: { name: path, path, kind: "file", children: [] } as TreeNode }));
+
+  it("takes every row between two, whichever comes first", () => {
+    expect(rangeBetween(rows, "a/b.ts", "d.ts")).toEqual(["a/b.ts", "a/c.ts", "d.ts"]);
+    expect(rangeBetween(rows, "d.ts", "a/b.ts")).toEqual(["a/b.ts", "a/c.ts", "d.ts"]);
+    expect(rangeBetween(rows, "gone", "d.ts")).toEqual(["d.ts"]);
+    expect(rangeBetween(rows, "a", "gone")).toEqual([]);
+  });
+
+  it("acts on a folder alone when something inside it is chosen too", () => {
+    expect(outermost(["a/b.ts", "a", "d.ts", "a/c.ts"])).toEqual(["a", "d.ts"]);
+    expect(outermost(["ab.ts", "a"])).toEqual(["a", "ab.ts"]);
+    expect(outermost([])).toEqual([]);
   });
 });

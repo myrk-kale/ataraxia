@@ -47,7 +47,7 @@ export function Button({
   );
 }
 
-/** Ataraxia's geometric A emblem from `favicon.svg`. */
+/** Ataraxia's geometric A emblem (the in-app mark, not the app icon). */
 export function AtaraxiaMark({ size = 24, className }: { size?: number; className?: string }) {
   return (
     <svg
