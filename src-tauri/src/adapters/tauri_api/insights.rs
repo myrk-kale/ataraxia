@@ -9,8 +9,8 @@ use crate::domain::agent::{MentionChat, MentionPath};
 use crate::domain::ids::{CheckpointId, RepositoryId, SessionId, TurnId, WorktreeId};
 use crate::domain::{
     Artifact, ArtifactId, BtwMode, BtwTask, BtwTaskId, ChangeSummary, ChatSession, Checkpoint,
-    CodeRef, Decision, DecisionId, DecisionKind, DecisionMessage, DecisionState, FlowPreset,
-    FlowPresetId, ReturnPolicy, ReviewComment, ReviewMark, ReviewState,
+    CodeRef, Decision, DecisionId, DecisionKind, DecisionMessage, DecisionState, ReturnPolicy,
+    ReviewComment, ReviewMark, ReviewState,
 };
 use crate::ports::{FileContent, ProjectFileAction};
 
@@ -456,56 +456,6 @@ pub fn btw_allow_edits(state: tauri::State<'_, AppState>, task_id: BtwTaskId) ->
 #[tauri::command(async)]
 pub fn btw_session(state: tauri::State<'_, AppState>, task_id: BtwTaskId) -> Res<ChatSession> {
     state.engine.btw_session(task_id).map_err(map_error)
-}
-
-// ------------------------------------------------------------------ flow
-
-#[tauri::command(async)]
-pub fn flow_presets(
-    state: tauri::State<'_, AppState>,
-    repository_id: RepositoryId,
-) -> Res<Vec<FlowPreset>> {
-    state.engine.flow_presets(repository_id).map_err(map_error)
-}
-
-#[tauri::command(async)]
-pub fn flow_save_preset(
-    state: tauri::State<'_, AppState>,
-    preset_id: Option<FlowPresetId>,
-    repository_id: Option<RepositoryId>,
-    name: String,
-    prompt: String,
-) -> Res<FlowPreset> {
-    state
-        .engine
-        .save_flow_preset(preset_id, repository_id, &name, &prompt)
-        .map_err(map_error)
-}
-
-#[tauri::command(async)]
-pub fn flow_delete_preset(state: tauri::State<'_, AppState>, preset_id: FlowPresetId) -> Res<()> {
-    state
-        .engine
-        .delete_flow_preset(preset_id)
-        .map_err(map_error)
-}
-
-#[tauri::command(async)]
-pub fn flow_generate(
-    state: tauri::State<'_, AppState>,
-    session_id: SessionId,
-    preset_id: FlowPresetId,
-    extra: String,
-) -> Res<Artifact> {
-    state
-        .engine
-        .flow_generate(session_id, preset_id, &extra)
-        .map_err(map_error)
-}
-
-#[tauri::command(async)]
-pub fn flow_list(state: tauri::State<'_, AppState>, session_id: SessionId) -> Res<Vec<Artifact>> {
-    state.engine.flows(session_id).map_err(map_error)
 }
 
 // ------------------------------------------------------------------ diff target

@@ -19,7 +19,7 @@ describe("the mode selector of the message field", () => {
     expect(out).toContain(">Chat<");
     expect(out).toContain(">Multitask<");
     expect(out).toContain("One agent works on what you ask.");
-    expect(out).toContain("Ctrl/⌘ Shift E");
+    expect(out).toContain("They appear beside this chat&#x27;s subagents.");
     expect(out).toContain('aria-selected="true"');
   });
 
@@ -33,13 +33,6 @@ describe("the mode selector of the message field", () => {
     const out = html({ mode: "multitask", lock: { kind: "worker" } });
     expect(out).toMatch(/<button[^>]*aria-label="Mode"[^>]*disabled=""/);
     expect(out).toContain("A worker of a run: the manager sets its mode.");
-  });
-
-  it("turns Multitask off, saying why in the row, where there is no workbench to follow a run in", () => {
-    const out = html({ lock: { kind: "unavailable" } });
-    expect(out).toContain("Not available in this window");
-    expect(out).toMatch(/<button[^>]*aria-disabled="true"[^>]*disabled=""[^>]*role="option"[^>]*>[\s\S]*?Multitask/);
-    expect(out).not.toMatch(/<button[^>]*aria-label="Mode"[^>]*disabled=""/);
   });
 
   it("holds still while a change is being applied", () => {

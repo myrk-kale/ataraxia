@@ -4,19 +4,16 @@ import { SPACES, type SpaceId } from "./spaces";
 function Dot({
   label,
   active,
-  small,
   attention = 0,
   onSelect,
 }: {
   label: string;
   active: boolean;
-  small: boolean;
   /** How many things wait for the person in this space: an amber mark says so. */
   attention?: number;
   onSelect: () => void;
 }) {
-  // Artifact spaces are a size smaller than workspaces; both idle dots keep 3:1 against the panel.
-  const size = small ? "h-1.5 w-1.5" : "h-2 w-2";
+  const size = "h-2 w-2";
   const idle = "bg-cg-control";
   return (
     <button
@@ -85,37 +82,21 @@ export function EdgeNav({
     return () => element.removeEventListener("wheel", onWheel);
   }, []);
 
-  const workspaces = SPACES.filter((item) => item.group === "workspace");
-  const artifacts = SPACES.filter((item) => item.group === "artifact");
   return (
     <nav
       ref={nav}
       aria-label="Spaces"
-      className="fixed top-1/2 right-3 z-40 flex w-[25px] -translate-y-1/2 flex-col items-center gap-3 rounded-cg-lg border border-cg-line bg-cg-float py-3.5 shadow-cg-lift"
+      className="fixed top-1/2 right-3 z-40 flex w-[25px] -translate-y-1/2 flex-col items-center gap-2 rounded-cg-lg border border-cg-line bg-cg-float py-3.5 shadow-cg-lift"
     >
-      <div className="flex w-full flex-col items-center gap-2">
-        {workspaces.map((item) => (
-          <Dot
-            key={item.id}
-            active={item.id === space}
-            attention={attention[item.id]}
-            label={item.label}
-            small={false}
-            onSelect={() => onSelect(item.id)}
-          />
-        ))}
-      </div>
-      <div className="relative flex w-full flex-col items-center gap-2 pt-3.5 before:absolute before:top-px before:h-[9px] before:w-px before:bg-cg-control before:content-['']">
-        {artifacts.map((item) => (
-          <Dot
-            key={item.id}
-            active={item.id === space}
-            label={item.label}
-            small
-            onSelect={() => onSelect(item.id)}
-          />
-        ))}
-      </div>
+      {SPACES.map((item) => (
+        <Dot
+          key={item.id}
+          active={item.id === space}
+          attention={attention[item.id]}
+          label={item.label}
+          onSelect={() => onSelect(item.id)}
+        />
+      ))}
     </nav>
   );
 }

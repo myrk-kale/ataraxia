@@ -276,10 +276,9 @@ export const PAGES: readonly Slide[] = [
     points: [
       "Pick Multitask beside the message field: the chat becomes a manager and splits the work",
       "Each worker has its own chat and worktree, and they tell each other what they decided",
-      "The Workbench draws them as drops of liquid, with messages crossing between them",
+      "They show up in the chat's row of subagents, each with a ring for what it is doing, and a log of what they said",
       "The manager merges, runs the checks and reports to you",
     ],
-    keys: [{ keys: ["Ctrl/⌘", "Shift", "E"], label: "Workbench" }],
     visual: { scene: "multitask" },
   },
   {

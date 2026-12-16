@@ -1,4 +1,4 @@
-//! `InsightStore` over SQLite: checkpoints, artifacts, decisions, reviews, BTW and flow presets.
+//! `InsightStore` over SQLite: checkpoints, artifacts, decisions, reviews and BTW.
 
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -10,8 +10,7 @@ use crate::domain::{
     Alternative, Artifact, ArtifactId, ArtifactKind, ArtifactStatus, BtwMode, BtwTask, BtwTaskId,
     ChangedFile, ChatSession, Checkpoint, CheckpointSource, CodeRef, Decision, DecisionCommit,
     DecisionId, DecisionKind, DecisionMessage, DecisionRevision, DecisionState, Error, ErrorCode,
-    FlowPreset, FlowPresetId, Result, ReturnPolicy, ReviewComment, ReviewMark, ReviewState,
-    SubagentRecord, UnitPriority,
+    Result, ReturnPolicy, ReviewComment, ReviewMark, ReviewState, SubagentRecord, UnitPriority,
 };
 use crate::ports::InsightStore;
 
@@ -147,23 +146,6 @@ fn map_btw(row: &Row<'_>) -> rusqlite::Result<BtwTask> {
             .ok_or_else(|| bad("btw status"))?,
         created_at: row.get(11)?,
         updated_at: row.get(12)?,
-    })
-}
-
-fn map_preset(row: &Row<'_>) -> rusqlite::Result<FlowPreset> {
-    let repository_id = match row.get::<_, Option<String>>(1)? {
-        Some(value) => Some(RepositoryId(uuid(&value)?)),
-        None => None,
-    };
-    Ok(FlowPreset {
-        id: FlowPresetId(uuid(&row.get::<_, String>(0)?)?),
-        repository_id,
-        name: row.get(2)?,
-        prompt: row.get(3)?,
-        version: row.get(4)?,
-        builtin: row.get::<_, i64>(5)? != 0,
-        created_at: row.get(6)?,
-        updated_at: row.get(7)?,
     })
 }
 
@@ -364,28 +346,6 @@ impl InsightStore for SqliteStore {
                 )
                 .map_err(db)?;
             collect_rows(rows)
-        })
-    }
-
-    fn mark_artifacts_stale(
-        &self,
-        session_id: SessionId,
-        kind: ArtifactKind,
-        keep: CheckpointId,
-        updated_at: &str,
-    ) -> Result<usize> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE artifacts SET status = 'stale', updated_at = ?4
-                 WHERE session_id = ?1 AND kind = ?2 AND checkpoint_id != ?3 AND status = 'ready'",
-                params![
-                    session_id.0.to_string(),
-                    kind.as_str(),
-                    keep.0.to_string(),
-                    updated_at
-                ],
-            )
-            .map_err(db)
         })
     }
 
@@ -913,72 +873,6 @@ impl InsightStore for SqliteStore {
                 .query_map(params![parent.0.to_string()], map_btw)
                 .map_err(db)?;
             collect_rows(rows)
-        })
-    }
-
-    fn list_flow_presets(&self, repository_id: RepositoryId) -> Result<Vec<FlowPreset>> {
-        self.with_conn(|conn| {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, repository_id, name, prompt, version, builtin, created_at, updated_at
-                     FROM flow_presets
-                     WHERE repository_id IS NULL OR repository_id = ?1
-                     ORDER BY builtin DESC, created_at ASC, name ASC",
-                )
-                .map_err(db)?;
-            let rows = stmt
-                .query_map(params![repository_id.0.to_string()], map_preset)
-                .map_err(db)?;
-            collect_rows(rows)
-        })
-    }
-
-    fn get_flow_preset(&self, id: FlowPresetId) -> Result<Option<FlowPreset>> {
-        self.with_conn(|conn| {
-            conn.query_row(
-                "SELECT id, repository_id, name, prompt, version, builtin, created_at, updated_at
-                 FROM flow_presets WHERE id = ?1",
-                params![id.0.to_string()],
-                map_preset,
-            )
-            .optional()
-            .map_err(db)
-        })
-    }
-
-    fn upsert_flow_preset(&self, preset: &FlowPreset) -> Result<()> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO flow_presets
-                   (id, repository_id, name, prompt, version, builtin, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                 ON CONFLICT(id) DO UPDATE SET
-                   name = excluded.name, prompt = excluded.prompt,
-                   version = excluded.version, updated_at = excluded.updated_at",
-                params![
-                    preset.id.0.to_string(),
-                    preset.repository_id.map(|id| id.0.to_string()),
-                    preset.name,
-                    preset.prompt,
-                    preset.version,
-                    preset.builtin as i64,
-                    preset.created_at,
-                    preset.updated_at
-                ],
-            )
-            .map_err(db)?;
-            Ok(())
-        })
-    }
-
-    fn delete_flow_preset(&self, id: FlowPresetId) -> Result<()> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM flow_presets WHERE id = ?1 AND builtin = 0",
-                params![id.0.to_string()],
-            )
-            .map_err(db)?;
-            Ok(())
         })
     }
 

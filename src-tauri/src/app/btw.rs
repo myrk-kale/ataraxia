@@ -62,11 +62,11 @@ pub fn split_actions(answer: &str) -> (String, Option<std::result::Result<Vec<Va
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BtwContext {
-    /// `chat`, `code`, `decisions` or `flow`.
+    /// `chat`, `code` or `decisions`.
     pub space: String,
     #[serde(default)]
     pub item: Option<ContextItem>,
-    /// What the other spaces have open (the file or component in Code, the decision, the diagram),
+    /// What the other spaces have open (the file or component in Code, the decision),
     /// so BTW knows it whichever space it was summoned from.
     #[serde(default)]
     pub active: Vec<ContextItem>,
@@ -75,7 +75,7 @@ pub struct BtwContext {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextItem {
-    /// `file`, `selection`, `decision`, `flow-node`, ...
+    /// `file`, `selection`, `decision`, ...
     pub kind: String,
     pub label: String,
     #[serde(default)]
@@ -515,15 +515,9 @@ impl Engine {
              \"unit\":\"name\",\"reset\":true}.\n\
              - generate_decisions: {\"type\":\"generate_decisions\",\"focus\":\"optional\"} opens decision \
              threads for the latest changes.\n\
-             - generate_flow: {\"type\":\"generate_flow\",\"preset\":\"name\",\"focus\":\"optional\"} draws a \
-             diagram.\n\
              Use component names and files exactly as listed below, and say in your answer what \
              you are doing.\n",
         );
-        if let Ok(presets) = self.flow_presets(parent.repository_id) {
-            let names: Vec<String> = presets.into_iter().map(|preset| preset.name).collect();
-            brief.push_str(&format!("Diagram presets: {}.\n", names.join(", ")));
-        }
         match self.db.latest_checkpoint(parent.id) {
             Ok(Some(checkpoint)) => {
                 let priority = self.shown_priority(&checkpoint);
@@ -631,7 +625,6 @@ impl Engine {
                         }
                     })
                 }
-                "generate_flow" => self.btw_generate_flow(parent, action),
                 other => Err(Error::new(
                     ErrorCode::Invalid,
                     format!("`{other}` is not something BTW can do here"),
@@ -663,34 +656,6 @@ impl Engine {
             });
         }
         lines
-    }
-
-    fn btw_generate_flow(self: &Arc<Self>, parent: &ChatSession, action: &Value) -> Result<String> {
-        let wanted = actions::text_of(action, "preset").to_lowercase();
-        let presets = self.flow_presets(parent.repository_id)?;
-        let preset = presets
-            .iter()
-            .find(|preset| !wanted.is_empty() && preset.name.to_lowercase() == wanted)
-            .or_else(|| {
-                presets.iter().find(|preset| {
-                    !wanted.is_empty() && preset.name.to_lowercase().contains(&wanted)
-                })
-            })
-            .or_else(|| presets.first())
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "there is no diagram preset"))?;
-        let focus = actions::text_of(action, "focus");
-        self.flow_generate(parent.id, preset.id, &focus)?;
-        Ok(if focus.is_empty() {
-            format!(
-                "Started drawing a diagram with the preset \"{}\"",
-                preset.name
-            )
-        } else {
-            format!(
-                "Started drawing a diagram with the preset \"{}\", focused on: {focus}",
-                preset.name
-            )
-        })
     }
 
     /// Called when a BTW conversation finishes a turn: reads what it answered, does what it was

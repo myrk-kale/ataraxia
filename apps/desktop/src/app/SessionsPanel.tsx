@@ -231,7 +231,7 @@ export function SessionsPanel({
                             )}
                             <span className="min-w-0">
                               {asking
-                                ? "Its messages, decisions and diagrams are deleted. The code is not touched."
+                                ? "Its messages and decisions are deleted. The code is not touched."
                                 : [
                                     PROVIDER_LABELS[session.provider],
                                     member?.role === "worker" ? "worker" : member?.role === "manager" ? "manager" : null,

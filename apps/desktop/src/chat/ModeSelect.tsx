@@ -15,21 +15,17 @@ const MODES: Record<ChatMode, ModeInfo> = {
   },
   multitask: {
     label: "Multitask",
-    description: "Splits a big change among agents that work in parallel, each in a worktree of its own. Follow them on the Workbench (Ctrl/⌘ Shift E).",
+    description: "Splits a big change among agents that work in parallel, each in a worktree of its own. They appear beside this chat's subagents.",
     icon: <Users size={12} />,
   },
 };
 
 const ORDER: readonly ChatMode[] = ["chat", "multitask"];
 
-/** Why the choice cannot be made, when it cannot. A locked mode is the whole selector; an unavailable one is a row. */
-export type ModeLock =
-  | { kind: "worker" }
-  /** There is no Workbench in this window to follow a run in, so there is no run to start. */
-  | { kind: "unavailable" };
+/** Why the choice cannot be made, when it cannot: the whole selector is locked. */
+export type ModeLock = { kind: "worker" };
 
 const WORKER_REASON = "A worker of a run: the manager sets its mode.";
-const UNAVAILABLE_REASON = "Not available in this window: there is no Workbench to follow the agents in.";
 
 /**
  * What the message field does with what is sent: the mode of the chat. It sits with the other
@@ -51,13 +47,11 @@ export function ModeSelect({
 }) {
   const options: SelectOption[] = ORDER.map((id) => {
     const info = MODES[id];
-    const unavailable = id === "multitask" && lock?.kind === "unavailable";
     return {
       value: id,
       label: info.label,
       icon: info.icon,
-      description: unavailable ? UNAVAILABLE_REASON : info.description,
-      disabled: unavailable,
+      description: info.description,
     };
   });
   const locked = lock?.kind === "worker";

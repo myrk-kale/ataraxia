@@ -6,7 +6,6 @@ export const SEARCH_KINDS = {
   message: "Message",
   subagent: "Subagent",
   checkpoint: "Checkpoint",
-  flow: "Flow diagram",
   decision: "Decision artifact",
   decision_item: "Decision",
   review_priority: "Review priority",

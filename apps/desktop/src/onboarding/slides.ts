@@ -112,10 +112,9 @@ export const SLIDES: readonly Slide[] = [
     points: [
       "Pick Multitask beside the message field: the chat becomes a manager that splits the work",
       "Each worker gets its own chat and worktree, and they tell each other what they decided",
-      "Any agent can also call on a subagent of another harness, such as Codex from Claude Code",
+      "Follow them in that chat, in the row where subagents are: a ring shows who is working, waiting or done",
       "The manager merges, runs the checks and reports to you",
     ],
-    keys: [{ keys: ["Ctrl/⌘", "Shift", "E"], label: "Workbench" }],
     visual: { scene: "multitask" },
   },
   {
@@ -139,19 +138,11 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "decisions" },
   },
   {
-    id: "flow",
-    eyebrow: "Flow",
-    title: "Diagrams tied to real code",
-    problem: "Nobody can hold how a change works in their head.",
-    points: ["Ask for a diagram of how it works", "Every node points at a file that exists", "It tells you when the code has moved on and it is out of date"],
-    visual: { scene: "flow" },
-  },
-  {
     id: "btw",
     eyebrow: "BTW",
     title: "Ask on the side, from anywhere",
     problem: "A quick question should not derail the agent's work.",
-    points: ["It knows what you have open: the file, the decision, the diagram", "Read-only by default, and the main agent hears a short summary", "A private one never reaches the main chat"],
+    points: ["It knows what you have open: the file, the decision", "Read-only by default, and the main agent hears a short summary", "A private one never reaches the main chat"],
     keys: [
       { keys: ["Ctrl/⌘", "K"], label: "BTW" },
       { keys: ["Ctrl/⌘", "Shift", "K"], label: "Private BTW" },
