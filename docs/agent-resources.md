@@ -167,9 +167,13 @@ Subagents are not kept across a restart of the app: an id from before it is gone
 
 ## Instructions
 
-User-wide guidance goes in `$XDG_CONFIG_HOME/ataraxia/AGENTS.md`. Repository-wide guidance uses
-the conventional `AGENTS.md` at the repository root. Ataraxia loads those two files in that order
-and introduces them to the agent at the start of a fresh process. Keep each file below 64 KiB.
+User-wide guidance goes in `$XDG_CONFIG_HOME/ataraxia/AGENTS.md`. Each repository of the chat's
+workspace (the chat's own first) is read for the conventional `AGENTS.md` at its root and then for
+`CLAUDE.md`, so a project that only has the one Claude Code reads is still understood by every agent.
+Ataraxia introduces them to the agent at the start of a fresh process, each under the path it came from.
+What the two files repeat is given once: a `CLAUDE.md` that is a link or a copy of `AGENTS.md`, or a
+line of it that only imports `@AGENTS.md`, adds nothing. Keep each file below 64 KiB. A file edited
+while a chat goes on is read the next time its agent process starts.
 
 The Ataraxia configuration root contains `AGENTS.md` and `mcp.json`; skills stay in the standard
 `~/.agents/skills` and repository `.agents/skills` locations so they remain portable between

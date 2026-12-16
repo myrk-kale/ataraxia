@@ -1985,6 +1985,14 @@ impl AgentRuntime for AgentHost {
                 // The agent reaches the app's servers with the chat's API token.
                 policy.app_runs_servers =
                     self.inner.mcp_hub.get().is_some() && self.inner.api.lock().is_some();
+                // The instructions of every repository of the chat's workspace, its own first.
+                if !contextual_review {
+                    policy.project_roots = self
+                        .workspace_members(&session.id)
+                        .into_iter()
+                        .map(|(_, path)| path)
+                        .collect();
+                }
                 AgentConfiguration::load_with(
                     &cwd,
                     session.id,
