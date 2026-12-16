@@ -1324,6 +1324,9 @@ impl AgentHost {
                     crate::adapters::worktrees::shim_path().as_deref(),
                 ));
                 sent.push_str(&guide::workspace_note(&self.workspace_members(session_id)));
+                if let Some(folder) = workspace.and_then(|id| self.workspace_files(id)) {
+                    sent.push_str(&guide::workspace_folder_note(&folder));
+                }
                 sent.push_str(&guide::chats_note(&self.other_chat_titles(session_id)));
             }
         }
@@ -1594,6 +1597,13 @@ impl AgentHost {
             others.into_iter().take(guide::CHATS_NOTE_TITLES).collect(),
             total,
         )
+    }
+
+    /// The folder of a workspace for what belongs to no repository of it, made when it is not there.
+    /// Only where the app has its configuration folder, so a test host leaves the user's alone.
+    fn workspace_files(&self, workspace: crate::domain::ids::WorkspaceId) -> Option<PathBuf> {
+        self.inner.config_dir.lock().as_ref()?;
+        super::workspace_files::ensure(&super::config::user_config_dir()?, workspace)
     }
 
     fn workspace_members(&self, session_id: &SessionId) -> Vec<(String, PathBuf)> {
@@ -2129,6 +2139,11 @@ impl AgentRuntime for AgentHost {
             .map(|item| item.path)
             .filter(|path| path.is_dir())
             .collect();
+        // And the folder for what belongs to none of them, which the agent may write as it likes.
+        let mut extra_dirs = extra_dirs;
+        if !contextual_review && session.kind == crate::domain::SessionKind::Chat {
+            extra_dirs.extend(session.workspace_id.and_then(|id| self.workspace_files(id)));
+        }
         let started = match backend.start(BackendContext {
             session_id,
             cwd,

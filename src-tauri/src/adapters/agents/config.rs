@@ -41,7 +41,7 @@ pub struct ResourcePolicy {
 }
 
 /// The folder of the user's Ataraxia configuration (`~/.config/ataraxia` or under `XDG_CONFIG_HOME`).
-pub(super) fn user_config_dir() -> Option<PathBuf> {
+pub(crate) fn user_config_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)

@@ -24,6 +24,7 @@ pub mod registry;
 pub mod resources;
 pub mod rpc;
 pub mod subagent_tail;
+pub mod workspace_files;
 
 pub use antigravity::AntigravityBackend;
 pub use claude::ClaudeBackend;
