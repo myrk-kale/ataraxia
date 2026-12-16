@@ -118,6 +118,18 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "multitask" },
   },
   {
+    id: "agent-updates",
+    eyebrow: "Agents",
+    title: "Your agents, kept current",
+    problem: "An agent you installed months ago does not tell you it has a better version.",
+    points: [
+      "A card says when Claude Code, Codex, OpenCode or Cursor has a newer version, and which one",
+      "Update runs what that agent offers and shows its output; Later puts that release off",
+      "More > Agent updates brings the card back",
+    ],
+    visual: { scene: "agent-updates" },
+  },
+  {
     id: "review",
     eyebrow: "Code review",
     title: "A queue ranked by risk",

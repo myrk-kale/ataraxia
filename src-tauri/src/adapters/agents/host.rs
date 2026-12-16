@@ -3789,7 +3789,8 @@ mod tests {
     fn unsteady(refusals: u32) -> Arc<Unsteady> {
         Arc::new(Unsteady {
             refusals: Mutex::new(refusals),
-            inner: FakeBackend::new(Duration::ZERO),
+            // A harness that has to be started again to take a new model.
+            inner: FakeBackend::new(Duration::ZERO).restarting_on_settings(),
         })
     }
 
