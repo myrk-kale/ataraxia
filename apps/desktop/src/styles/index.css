@@ -384,10 +384,11 @@ select:focus-visible {
   will-change: transform;
 }
 
-/* A window that is not the one in use does not animate: it goes on from here when it comes back. */
-html[data-window-idle] *,
-html[data-window-idle] *::before,
-html[data-window-idle] *::after {
+/* A window that is not the one in use stops its decoration: it goes on from here when it comes back.
+   Only the decoration. What says the app is working (the three dots, the spinners, the recording dot)
+   keeps going, or the app looks frozen to someone who glanced at it from another window; and an
+   animation of a message that arrives meanwhile must not wait half done for the focus. */
+html[data-window-idle] .ascii-drift {
   animation-play-state: paused !important;
 }
 
