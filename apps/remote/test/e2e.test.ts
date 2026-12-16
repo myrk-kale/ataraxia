@@ -306,7 +306,7 @@ describe("remote mode, end to end", () => {
     again.host.stop();
   });
 
-  it("comes back from another app by the relay in seconds, not after the long wait for a direct link", async () => {
+  it("comes back from another app by the relay at once, not after the wait for a direct link", async () => {
     const pc = makeHost();
     await pc.host.start();
     await pc.host.startPairing();
@@ -328,7 +328,9 @@ describe("remote mode, end to end", () => {
     const back = Date.now();
     phone.client.back();
     await until(() => phone.status().kind === "connected", "the phone to come back", 30_000);
-    expect(Date.now() - back).toBeLessThan(5_000);
+    const took = Date.now() - back;
+    // A phone that had to use the relay asks for it straight away: no direct-link wait, no wait on the retry timer.
+    expect(took).toBeLessThan(2_000);
     phone.client.disconnect();
     again.host.stop();
   }, 60_000);
