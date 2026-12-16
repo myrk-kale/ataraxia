@@ -26,8 +26,7 @@ memory of what they learn about you and your code.
   unless it is asked to edit, and then with the usual permissions), and its answer comes back in the call or, when the
   agent went on with something else, as a message that wakes it. The developer sees each one among the chat's subagents
   and can talk to it; stopping the chat stops them.
-- **Decisions and Flow.** The choices that deserve your verdict, kept as cards you approve or reject, and
-  diagrams whose nodes point at files that exist.
+- **Decisions.** The choices that deserve your verdict, kept as cards you approve or reject.
 - **Memory.** One graph of notes shared by every chat, for Claude Code, Codex and OpenCode, that you can read,
   edit and delete.
 - **Rules.** IF/THEN rules over your usage limits, the conversation and the clock, and a guard that stops
@@ -111,17 +110,6 @@ the chat is told in one message. A decision can be reopened, and its next verdic
 Decisions are never generated behind your back. After a review or a piece of work, the agent asks whether
 you want them, and writes them only if you say yes. Approving a decision is separate from approving the code.
 
-## See how it fits together
-
-Flow draws a diagram of how a request or an action moves through the code. Each node points at a file that
-exists, and a node that cannot be tied to the code is marked, so a diagram cannot quietly invent a module.
-When the code moves on, the diagram says it is out of date.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.png">
-  <img alt="A flow diagram from POST /documents to object storage, with a node selected and its description open" src="docs/images/flow-light.png" width="900">
-</picture>
-
 ## Let the agent see all your repositories
 
 A feature that crosses an API and its client lives in two repositories. A workspace groups them: the agent
@@ -139,14 +127,15 @@ worktrees are made with [parhel](https://github.com/myrk-kale/parhel), which is 
 dependencies and build output of your project come along with copy-on-write: a worker builds and tests at
 once, and nothing is installed. The agents work at the same time, even on the same files, and tell each other
 what they decide and finish. When all are done, the manager merges their branches, runs the checks and reports
-to you. You follow it on the Workbench, which reads like a chat and is read-only: you speak only to the manager.
+to you. You follow it in the manager's own chat, in the row where subagents are: one ring per worker that says whether it
+is working, waits for you or is done, and a log of what they said that is read-only, since you speak only to the manager.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workbench-dark.png">
-  <img alt="The Workbench: three workers and the manager, each with its status, branch and lines changed, and the messages the agents sent each other" src="docs/images/workbench-light.png" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/crew-dark.png">
+  <img alt="The manager's chat with its three workers in the row above the composer, each with a ring for its status, and the log of what the agents said to each other" src="docs/images/crew-light.png" width="900">
 </picture>
 
-The roster says what each agent is doing, on which branch and how much it changed, and a line warns when two
+Each worker says what it is doing and how much it changed, and a line in the log warns when two
 agents touched the same file, or the same lines. A worker that disagrees with another posts a proposal, and the
 manager's decision on a topic stands over theirs.
 
@@ -174,7 +163,7 @@ diagram drawn on the graphics card (Mermaid, with animations) or an SVG the agen
   <img alt="The chat with Codex: a reply with a code block and two tool calls, and the composer below" src="docs/images/chat-light.png" width="900">
 </picture>
 
-Every agent is also told what Ataraxia is. Only after you agree to decisions, flows or review comments does
+Every agent is also told what Ataraxia is. Only after you agree to decisions or review comments does
 it read its guide, which explains a small HTTP API that Ataraxia serves on localhost while it runs. The
 agent calls it from bash with curl, and its token belongs to that one chat. Memory is the exception: it has
 tools of its own, which the agent uses as it works.

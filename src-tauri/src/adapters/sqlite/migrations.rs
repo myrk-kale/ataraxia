@@ -45,6 +45,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         20,
         include_str!("../../../migrations/020_memory_context.sql"),
     ),
+    (21, include_str!("../../../migrations/021_remove_flow.sql")),
 ];
 
 fn io(error: rusqlite::Error) -> Error {

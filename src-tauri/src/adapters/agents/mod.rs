@@ -13,6 +13,7 @@ pub mod definitions;
 pub mod fake;
 pub mod guide;
 pub mod handoff;
+pub mod harness_updates;
 pub mod host;
 pub mod isolated_home;
 pub mod mcp_hub;
@@ -24,6 +25,7 @@ pub mod registry;
 pub mod resources;
 pub mod rpc;
 pub mod subagent_tail;
+pub mod workspace_files;
 
 pub use antigravity::AntigravityBackend;
 pub use claude::ClaudeBackend;

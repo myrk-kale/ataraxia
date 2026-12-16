@@ -167,13 +167,30 @@ Subagents are not kept across a restart of the app: an id from before it is gone
 
 ## Instructions
 
-User-wide guidance goes in `$XDG_CONFIG_HOME/ataraxia/AGENTS.md`. Repository-wide guidance uses
-the conventional `AGENTS.md` at the repository root. Ataraxia loads those two files in that order
-and introduces them to the agent at the start of a fresh process. Keep each file below 64 KiB.
+User-wide guidance goes in `$XDG_CONFIG_HOME/ataraxia/AGENTS.md`. Each repository of the chat's
+workspace (the chat's own first) is read for the conventional `AGENTS.md` at its root and then for
+`CLAUDE.md`, so a project that only has the one Claude Code reads is still understood by every agent.
+Ataraxia introduces them to the agent at the start of a fresh process, each under the path it came from.
+What the two files repeat is given once: a `CLAUDE.md` that is a link or a copy of `AGENTS.md`, or a
+line of it that only imports `@AGENTS.md`, adds nothing. Keep each file below 64 KiB. A file edited
+while a chat goes on is read the next time its agent process starts.
 
 The Ataraxia configuration root contains `AGENTS.md` and `mcp.json`; skills stay in the standard
 `~/.agents/skills` and repository `.agents/skills` locations so they remain portable between
 compatible agent tools.
+
+## Workspace folder
+
+Each workspace has a folder of its own, `$XDG_CONFIG_HOME/ataraxia/workspaces/<workspace id>` (under
+`~/.config` when the variable is not set), that belongs to no repository and that Ataraxia never shows:
+there is no tree, tab or list for it. The agent of a chat is told its path at the start of a fresh process
+and to keep there what is not a natural part of any repository (helper scripts, notes and plans, downloads,
+generated data, throwaway experiments), in a subfolder for each subject, never what a repository needs and
+no secrets. Because the developer cannot browse it, the agent is also told to say where it left something they
+need, or to share it as a file. Every harness may write it, as it may the other repositories of the workspace:
+it is passed as one more directory of the chat. The folder is made on first use, open to its owner alone, and
+is deleted with the workspace. It sits outside the app's data folder on purpose: an agent that searches wide on
+a Mac walks through `~/Library`, where macOS asks the developer to allow access to other apps' data.
 
 ## Provider isolation
 

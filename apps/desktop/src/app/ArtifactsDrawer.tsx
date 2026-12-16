@@ -21,22 +21,17 @@ import type { SpaceId } from "./spaces";
 const KIND_LABEL = {
   decision: "Decisions",
   review_priority: "Review priority",
-  flow: "Flow diagram",
 } as const;
 
 /** Where each artifact opens: a space, or the decisions review over the chat. */
 const KIND_TARGET: Record<Artifact["kind"], SpaceId | "decisions"> = {
   decision: "decisions",
   review_priority: "code",
-  flow: "flow",
 };
 
 function detail(artifact: Artifact): string {
   if (artifact.kind === "decision" && artifact.status === "ready") {
     return `${String(artifact.content.count ?? 0)} found`;
-  }
-  if (artifact.kind === "flow") {
-    return `v${artifact.version} · ${String(artifact.provenance.presetName ?? "")}`;
   }
   return "";
 }
@@ -244,7 +239,6 @@ export function ArtifactsDrawer({
               decisions: artifacts
                 .filter((item) => item.kind === "decision")
                 .reduce((sum, item) => sum + (typeof item.content.count === "number" ? item.content.count : 0), 0),
-              diagrams: artifacts.filter((item) => item.kind === "flow").length,
             }}
             isOpen={deleting}
             sessionId={session.id}

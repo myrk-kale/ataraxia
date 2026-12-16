@@ -913,14 +913,6 @@ pub trait InsightStore: Send + Sync {
         session_id: SessionId,
         kind: Option<crate::domain::ArtifactKind>,
     ) -> Result<Vec<crate::domain::Artifact>>;
-    /// Marks the ready artifacts of `kind` older than `checkpoint` as stale.
-    fn mark_artifacts_stale(
-        &self,
-        session_id: SessionId,
-        kind: crate::domain::ArtifactKind,
-        keep: CheckpointId,
-        updated_at: &str,
-    ) -> Result<usize>;
     /// Artifacts a previous run left `queued` or `running` (the app closed meanwhile).
     fn interrupted_artifacts(&self) -> Result<Vec<crate::domain::Artifact>>;
 
@@ -976,17 +968,6 @@ pub trait InsightStore: Send + Sync {
     fn btw_task_for_session(&self, session_id: SessionId)
     -> Result<Option<crate::domain::BtwTask>>;
     fn list_btw_tasks(&self, parent: SessionId) -> Result<Vec<crate::domain::BtwTask>>;
-
-    fn list_flow_presets(
-        &self,
-        repository_id: RepositoryId,
-    ) -> Result<Vec<crate::domain::FlowPreset>>;
-    fn get_flow_preset(
-        &self,
-        id: crate::domain::FlowPresetId,
-    ) -> Result<Option<crate::domain::FlowPreset>>;
-    fn upsert_flow_preset(&self, preset: &crate::domain::FlowPreset) -> Result<()>;
-    fn delete_flow_preset(&self, id: crate::domain::FlowPresetId) -> Result<()>;
 
     /// Hidden child sessions of a chat, newest first.
     fn list_child_sessions(&self, parent: SessionId) -> Result<Vec<crate::domain::ChatSession>>;

@@ -25,7 +25,6 @@ pub struct FakeBackend {
     live_settings: bool,
     exit_on_shutdown: bool,
     resumable: bool,
-    live_model: bool,
 }
 
 impl FakeBackend {
@@ -35,7 +34,6 @@ impl FakeBackend {
             live_settings: true,
             exit_on_shutdown: false,
             resumable: false,
-            live_model: false,
         }
     }
 
@@ -49,12 +47,6 @@ impl FakeBackend {
     /// Reports an error as it is shut down, the way a killed process reports its exit (tests).
     pub fn exiting_on_shutdown(mut self) -> Self {
         self.exit_on_shutdown = true;
-        self
-    }
-
-    /// Takes a new model in the running conversation, the way Cursor does (tests).
-    pub fn switching_model_live(mut self) -> Self {
-        self.live_model = true;
         self
     }
 
@@ -84,7 +76,6 @@ impl AgentBackend for FakeBackend {
             emit: ctx.emit,
             step_delay: self.step_delay,
             live_settings: self.live_settings,
-            live_model: self.live_model,
             exit_on_shutdown: self.exit_on_shutdown,
             read_only: ctx.read_only,
             state: Arc::new(Mutex::new(FakeState::default())),
@@ -110,7 +101,6 @@ struct FakeSession {
     emit: Emitter,
     step_delay: Duration,
     live_settings: bool,
-    live_model: bool,
     exit_on_shutdown: bool,
     read_only: bool,
     state: Arc<Mutex<FakeState>>,
@@ -132,10 +122,6 @@ impl BackendSession for FakeSession {
         _agent: Option<&str>,
     ) -> bool {
         self.live_settings
-    }
-
-    fn keeps_conversation_on_model_change(&self) -> bool {
-        self.live_model
     }
 
     fn message_subagent(
@@ -459,16 +445,6 @@ fn scripted_answer(text: &str, read_only: bool) -> Option<String> {
     if text.contains("ATARAXIA_TASK:title") {
         return Some("Title: \"Fix the login redirect.\"".to_string());
     }
-    if text.contains("ATARAXIA_TASK:flow") {
-        return Some(
-            "{\"summary\":\"Request enters, is validated, then stored.\",\"nodes\":[\
-{\"id\":\"entry\",\"label\":\"Entry point\",\"kind\":\"entry\",\"description\":\"Receives the request.\",\"refs\":[{\"path\":\"README.md\",\"line\":1}]},\
-{\"id\":\"validate\",\"label\":\"Validate\",\"kind\":\"function\",\"description\":\"Checks the input.\",\"refs\":[]},\
-{\"id\":\"store\",\"label\":\"Store\",\"kind\":\"data\",\"description\":\"Persists the result.\",\"refs\":[]}],\
-\"edges\":[{\"source\":\"entry\",\"target\":\"validate\",\"label\":\"calls\"},{\"source\":\"validate\",\"target\":\"store\",\"label\":\"writes\"}]}"
-                .to_string(),
-        );
-    }
     if text.contains("[fake:actions]") {
         // Does what the question says to the first component of the review queue the prompt lists.
         let first = text
@@ -487,8 +463,7 @@ fn scripted_answer(text: &str, read_only: bool) -> Option<String> {
 {{\"type\":\"comment\",\"path\":\"{path}\",\"unit\":\"{name}\",\"text\":\"Fake comment on {name}\"}},\
 {{\"type\":\"priority\",\"path\":\"{path}\",\"unit\":\"{name}\",\"score\":99,\"reason\":\"fake reason\"}},\
 {{\"type\":\"comment\",\"path\":\"{path}\",\"unit\":\"no_such_component\",\"text\":\"lost\"}},\
-{{\"type\":\"generate_decisions\",\"focus\":\"retries\"}},\
-{{\"type\":\"generate_flow\",\"preset\":\"Execution flow\",\"focus\":\"the entry point\"}}]\n```"
+{{\"type\":\"generate_decisions\",\"focus\":\"retries\"}}]\n```"
         ));
     }
     read_only

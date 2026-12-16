@@ -211,7 +211,6 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         api.set_browser(browser.clone() as Arc<dyn crate::api::Browsing>);
         debug_access(api);
     }
-    engine.ensure_builtin_presets()?;
     engine.recover();
     engine.start_scheduler();
     let wake_mode = store

@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  ArrowUpCircle,
   CalendarClock,
   Ellipsis,
   Keyboard,
@@ -16,9 +17,8 @@ import {
   ShieldAlert,
   Sun,
   TerminalSquare,
-  Users,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -34,10 +34,6 @@ import { CodeSpace } from "../code/CodeSpace";
 import { DecisionsReview } from "../decisions/DecisionsReview";
 import { useIsHostWindow } from "../lib/useHostWindow";
 import { useWindowIdle } from "../lib/useWindowIdle";
-import { FlowSpace } from "../flow/FlowSpace";
-import { waitingForApproval } from "../workbench/model";
-import { useWorkbench } from "../workbench/useWorkbench";
-import { WorkbenchSpace } from "../workbench/WorkbenchSpace";
 import { BrowserNotice } from "../browser/BrowserNotice";
 import { BrowserPictureInPicture } from "../browser/BrowserPictureInPicture";
 import { browserActivate } from "../lib/browser";
@@ -98,6 +94,7 @@ import { play, watchForTouch } from "./sound/sound";
 import type { ChatSession } from "../lib/workspace";
 import { useLiveStatus } from "./useLiveStatus";
 import { useRoster } from "../workbench/useRoster";
+import { useHarnessUpdates } from "../lib/useHarnessUpdates";
 import { SessionsPanel } from "./SessionsPanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { revealProject, setProjectRoot } from "./reveal";
@@ -105,6 +102,7 @@ import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
 import { useUsageLimitStop } from "./UsageLimitGuard";
 import { RulesRuntime } from "../rules/RulesRuntime";
+import { HarnessUpdates } from "./HarnessUpdates";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
 import { isSearchKey, isSpaceKey, resolveShortcut, SHORTCUT_EVENT, type ShortcutAction } from "./shortcuts";
@@ -255,24 +253,14 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
   // Each space writes into its own bridge: the visible one answers the shortcuts, and BTW reads what
   // every space has open, whichever one it was summoned from.
   const codeBridge = useRef(newBridge());
-  const flowBridge = useRef(newBridge());
   const bridges: SpaceBridges = {
     code: codeBridge.current,
-    flow: flowBridge.current,
   };
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot>(emptyWorkspace);
   const companionChats = useMemo(
     () => [...workspace.sessions.filter((item) => !drafts.has(item.id)), ...(workspace.other_sessions ?? [])].map((item) => ({ id: item.id, title: item.title })),
     [workspace.sessions, workspace.other_sessions, drafts],
   );
-  // The multitask run of the chat on screen, read here so the nav can say when a worker waits for the
-  // developer's approval. `crewPick` is the run chosen on the screen; none is the one that goes on.
-  const [crewPick, setCrewPick] = useState<string | null>(null);
-  const board = useWorkbench(workspace.selected_workspace_id, workspace.selected_session_id, space === "workbench", crewPick);
-  const workbenchNeeds = waitingForApproval(board.view?.crew);
-  useEffect(() => {
-    setCrewPick(null);
-  }, [workspace.selected_workspace_id, workspace.selected_session_id]);
   const [boot, setBoot] = useState<LoadState>({ kind: "loading" });
   const [providers, setProviders] = useState<ProviderDescriptor[] | null>(null);
   const [preferredProvider, setPreferredProvider] = useState<ProviderKind | null>(readStoredProvider);
@@ -282,14 +270,15 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
   useUsageLimitStop(allSessions, setError);
   const liveStatuses = useLiveStatus(allSessions);
   const roster = useRoster(workspace.selected_workspace_id);
+  const harnessUpdates = useHarnessUpdates();
   // The first window open hosts the built-in browser's pages; the others say so instead of showing it.
   const hostsBrowser = useIsHostWindow();
   useWindowIdle();
-  // A chat read on its own, in the workbench's drawer.
-  const sideChat = (item: ChatSession) => (
+  // A worker's chat, read in the chat of the run's manager. `dock` is the crew bar, kept above its composer.
+  const sideChat = (item: ChatSession, dock?: ReactNode) => (
     <ErrorBoundary key={item.id} label="Side chat">
       <ChatPanel
-        key={item.id} session={item} contextLabel={null} bare
+        key={item.id} session={item} contextLabel={null} bare dock={dock}
         provider={providers?.find((candidate) => candidate.kind === item.provider) ?? null}
         ownRoot={workspace.worktrees.find((candidate) => candidate.id === item.worktree_id)?.path ?? null}
         onSessionChange={(updated) => setWorkspace((current) => ({ ...current,
@@ -368,7 +357,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
 
   useEffect(() => {
     function run(action: ShortcutAction) {
-      const current = space === "code" ? codeBridge.current : space === "flow" ? flowBridge.current : null;
+      const current = space === "code" ? codeBridge.current : null;
       switch (action.type) {
         case "space":
           setSpace((current) => nextSpace(current, action.delta));
@@ -390,9 +379,6 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
           break;
         case "browser":
           setSpace((current) => (current === "browser" ? "chat" : "browser"));
-          break;
-        case "workbench":
-          setSpace((current) => (current === "workbench" ? "chat" : "workbench"));
           break;
         case "new-window":
           void windowOpen().catch((err: unknown) => setError(errorMessage(err)));
@@ -504,7 +490,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
     setSpace("code");
   }
 
-  // A chat the workbench names: open it in the chat space.
+  // A chat the crew bar names (a worker's, or the manager's): open it in the chat space.
   function openChat(id: string) {
     void runWorkspace(async () => {
       const snapshot = await workspaceOpenSession(id);
@@ -575,8 +561,6 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
         }));
       }
       setSpace("code");
-    } else if (result.kind === "flow") {
-      setSpace("flow");
     } else {
       setSpace("chat");
       if (task) {
@@ -1075,7 +1059,12 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
             setDecisionsOpen(true);
           }}
           onOpenFile={openCite}
-          onOpenWorkbench={() => setSpace("workbench")}
+          workspaceId={workspace.selected_workspace_id}
+          onOpenChat={openChat}
+          renderChat={(id, dock) => {
+            const item = allSessions.find((candidate) => candidate.id === id);
+            return item ? sideChat(item, dock) : null;
+          }}
           onPreviousWorkspace={workspacePreviousWorkspace}
           onSessionChange={(updated) =>
             setWorkspace((current) => ({
@@ -1265,13 +1254,11 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
                   onSelect: () => setArtifactsOpen(true),
                 },
                 {
-                  label: "Workbench",
-                  hint: "Ctrl/⌘ Shift E",
-                  icon: <Users size={14} />,
-                  attention: workbenchNeeds,
-                  pressed: space === "workbench",
-                  disabled: !workspace.selected_workspace_id,
-                  onSelect: () => setSpace((current) => (current === "workbench" ? "chat" : "workbench")),
+                  label: "Agent updates",
+                  icon: <ArrowUpCircle size={14} />,
+                  attention: harnessUpdates.behind,
+                  disabled: harnessUpdates.behind === 0,
+                  onSelect: harnessUpdates.reopen,
                 },
                 { label: "Memory graph", hint: "Ctrl/⌘ Shift G", icon: <Network size={14} />, pressed: memoryOpen, onSelect: () => setMemoryOpen((open) => !open) },
               ],
@@ -1299,13 +1286,13 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
             ]}
             icon={<Ellipsis aria-hidden="true" size={16} />}
             label="More"
-            tip="More: tasks, artifacts, workbench, memory, terminal, MCP servers and the rest"
+            tip="More: tasks, artifacts, memory, terminal, MCP servers and the rest"
           />
         </div>
       </header>
 
-      {/* The dots float over the diagram; every other space leaves them a gutter. */}
-      <div className={`relative min-h-0 flex-1 ${space === "flow" ? "" : "pr-10.5"}`}>
+      {/* The dots float at the edge: every space leaves them a gutter. */}
+      <div className="relative min-h-0 flex-1 pr-10.5">
         {space === "chat" ? (
           <div className="h-full min-w-0" data-space="chat"><ErrorBoundary label="Chat">{chatSpace()}</ErrorBoundary></div>
         ) : null}
@@ -1349,38 +1336,6 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
             </ErrorBoundary>
           </div>
         ) : null}
-        {visited.has("workbench") ? (
-          <div className={space === "workbench" ? "h-full" : "hidden"}>
-            <ErrorBoundary label="Workbench">
-              <WorkbenchSpace
-                board={board}
-                crewId={crewPick}
-                visible={space === "workbench"}
-                onOpenChat={openChat}
-                onOpenFile={(path, line, endLine) => void openInCode(path, line, endLine)}
-                onPickCrew={setCrewPick}
-                renderChat={(id) => {
-                  const item = allSessions.find((candidate) => candidate.id === id);
-                  return item ? sideChat(item) : null;
-                }}
-              />
-            </ErrorBoundary>
-          </div>
-        ) : null}
-        {visited.has("flow") ? (
-          <div className={space === "flow" ? "h-full" : "hidden"}>
-            <ErrorBoundary label="Flow">
-              <FlowSpace
-                bridge={flowBridge}
-                searchTarget={searchTarget?.kind === "flow" && searchTarget.sessionId === chatId ? searchTarget : null}
-                session={selectedSession}
-                onError={setError}
-                onOpenFile={openInCode}
-              />
-            </ErrorBoundary>
-          </div>
-        ) : null}
-
         {sessionsOpen ? (
           <SessionsPanel
             statuses={liveStatuses}
@@ -1423,7 +1378,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
         />
       ) : null}
 
-      <EdgeNav attention={{ workbench: workbenchNeeds }} space={space} onSelect={setSpace} />
+      <EdgeNav space={space} onSelect={setSpace} />
       <BtwPalette
         isOpen={btwOpen}
         item={activeItem(bridges, space)}
@@ -1560,6 +1515,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
         onSaved={setWorkspace}
       />
       <UpdatePrompt />
+      <HarnessUpdates state={harnessUpdates} />
       <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
       <BrowserNotice inBrowser={space === "browser" || space === "chat"} workspaceId={workspace.selected_workspace_id} onWatch={() => setSpace("browser")} />

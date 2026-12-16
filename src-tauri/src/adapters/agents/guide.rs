@@ -12,7 +12,6 @@ use crate::domain::{Error, ErrorCode, Result};
 const FILES: &[(&str, &str)] = &[
     ("README.md", include_str!("../../../guide/README.md")),
     ("decisions.md", include_str!("../../../guide/decisions.md")),
-    ("flow.md", include_str!("../../../guide/flow.md")),
     ("svg.md", include_str!("../../../guide/svg.md")),
     ("review.md", include_str!("../../../guide/review.md")),
     ("schedule.md", include_str!("../../../guide/schedule.md")),
@@ -109,13 +108,13 @@ const MEMORY_PROTOCOL: &str = "\nMemory protocol. This is not optional and not o
 
 fn base_preamble(index: &Path) -> String {
     format!(
-        "[Context from Ataraxia] This chat runs inside Ataraxia, an app where the developer reviews the code you write: a review queue of changed components ranked by priority, Decisions (choices that deserve their verdict) and Flow diagrams.\n\
+        "[Context from Ataraxia] This chat runs inside Ataraxia, an app where the developer reviews the code you write: a review queue of changed components ranked by priority and Decisions (choices that deserve their verdict).\n\
          - Never generate or record any of these on your own.\n\
-         - When you finish reviewing code, or writing or changing code, end your reply with one short question, in the developer's language, asking whether they want you to generate decisions, a flow diagram, review comments or priorities. Do not ask after an exchange that neither reviewed nor changed code.\n\
+         - When you finish reviewing code, or writing or changing code, end your reply with one short question, in the developer's language, asking whether they want you to generate decisions, review comments or priorities. Do not ask after an exchange that neither reviewed nor changed code.\n\
          - Write a TLDR last. After reviewing or changing code, the last thing in your reply, right before that question, is a TLDR of two to four short lines in the developer's language: what changed, why, and what to check first to validate it. Skip it after an exchange that neither reviewed nor changed code.\n\
          - Stay inside this workspace's folders. Do not read, list or search outside them (home, Documents, Desktop, Downloads, other projects): macOS asks the developer for permission each time. Exceptions: files Ataraxia names by path, temporary folders, paths the developer gives you.\n\
          - Only once the developer says yes, or asks for any of them, read {} (it says what each is and how to call the API), then do what they chose. Do not read it before.\n\
-         - A diagram asked for with no kind is a Mermaid diagram (a mermaid code block in your reply). Make a Flow diagram (saved in Ataraxia's Flow tab) only when the developer says Flow, and do not ask which.\n\
+         - A diagram you are asked for is a Mermaid diagram (a mermaid code block in your reply), unless another kind is named; do not ask which.\n\
          - For Mermaid flowcharts, use the animated renderer's compatible subset: `flowchart TD` or `flowchart LR`, simple node IDs and quoted plain-text labels, and `-->` links with optional `|label|`. Avoid HTML, backticks, escaped newlines, styling, subgraphs and special link syntax; keep labels short and diagrams under 60 nodes and 100 edges. Do not replace an explicitly requested non-flowchart diagram type. Rendering also depends on device support.\n\
          - When explaining structure, relations or three or more things compared, or when asked for an SVG or mind map, add an SVG in a ```svg code block (the chat shows an image). Before your first in a chat, read {} (how, and when not).\n\
          - To come back to something later (a deploy still running, a retry in minutes), do not use cron, wakeup or /loop tools: they are off. To wait on a CI run or a build, register a monitor (`POST /v1/monitors`); terminal watchers and polling loops are refused. {} says how.\n\
@@ -160,9 +159,22 @@ pub fn workspace_note(members: &[(String, PathBuf)]) -> String {
         ));
     }
     out.push_str(
-        "When you name a file to Ataraxia (decisions, flow diagrams, comments), write it as <repository>/<path> for any repository except the first.\n\n",
+        "When you name a file to Ataraxia (decisions, comments), write it as <repository>/<path> for any repository except the first.\n\n",
     );
     out
+}
+
+/// Where the agent keeps what belongs to no repository of the workspace, and what goes there. It is
+/// told the developer does not see the folder, so that it says what it leaves for them.
+pub fn workspace_folder_note(folder: &Path) -> String {
+    format!(
+        "[Workspace folder] {} belongs to no repository of this workspace, and the developer does not see it in Ataraxia. \
+Keep there what is not a natural part of any repository: helper scripts, notes and plans, downloads, logs, generated data, exports, throwaway experiments. \
+Make a subfolder for each subject, and look at what is there before making something new. \
+Never put there what a repository needs (its source, tests, docs or configuration) nor any secret. \
+The developer cannot browse it: when you leave something they need to read or run, say where it is in your answer, or share it as a file.\n\n",
+        folder.display()
+    )
 }
 
 /// How many titles of the workspace's other chats the first message names.
@@ -214,7 +226,7 @@ mod tests {
         assert!(prompt.contains("/v1/queue/pause"));
         assert!(prompt.contains("hold their queue"));
         assert!(prompt.contains("Do not pause when the work is done"));
-        assert!(prompt.contains("Flow diagram") && prompt.contains("Mermaid diagram"));
+        assert!(prompt.contains("Mermaid diagram") && !prompt.contains("Flow"));
         // Drawings: the fence to use, and the page that teaches how to make them well.
         assert!(prompt.contains("```svg"));
         assert!(prompt.contains(&index.with_file_name("svg.md").display().to_string()));
@@ -279,14 +291,25 @@ mod tests {
     }
 
     #[test]
-    fn a_request_for_a_diagram_with_no_kind_is_a_mermaid_diagram_and_flow_only_when_it_is_named() {
+    fn the_agent_is_told_where_what_belongs_to_no_repository_goes_and_that_the_developer_cannot_see_it()
+     {
+        let text = workspace_folder_note(Path::new("/home/me/.config/ataraxia/workspaces/w1"));
+        assert!(text.contains("/home/me/.config/ataraxia/workspaces/w1 belongs to no repository"));
+        assert!(text.contains("does not see it in Ataraxia"));
+        assert!(text.contains("helper scripts"));
+        assert!(text.contains("Never put there what a repository needs"));
+        assert!(text.contains("say where it is in your answer"));
+        assert!(text.ends_with("\n\n"));
+    }
+
+    #[test]
+    fn a_request_for_a_diagram_is_a_mermaid_diagram_and_never_asks_which() {
         let text = preamble(Path::new("/data/guide/README.md"), true, None);
         let line = text
             .lines()
-            .find(|line| line.contains("asked for with no kind"))
+            .find(|line| line.contains("A diagram you are asked for"))
             .expect("a line about diagrams");
         assert!(line.contains("is a Mermaid diagram"));
-        assert!(line.contains("only when the developer says Flow"));
         // It never asks which one: the default answers that.
         assert!(line.contains("do not ask which"));
         assert!(!line.contains("ask first"));

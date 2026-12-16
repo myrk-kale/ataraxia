@@ -5,18 +5,19 @@ import { fateLine, plural } from "./model";
 import type { EndRun } from "./useEndRun";
 
 /**
- * Above the composer of a chat that is on a multitask run: what the chat is in it, and the way to
- * the workbench. The manager ends the run from here (or by going back to Chat in the mode selector):
+ * Above the composer of a chat that is on a multitask run: what the chat is in it. A worker has the
+ * way back to its manager; the manager's workers are in the row of its subagents. The manager ends the run from here (or by going back to Chat in the mode selector):
  * before it does, it is shown what that clears away (the workers that are merged) and what stays, so
  * ending never throws away work.
  */
 export function MultitaskBar({
   state,
-  onOpenWorkbench,
+  onOpenManager,
   ending,
 }: {
   state: MultitaskState | null;
-  onOpenWorkbench?: () => void;
+  /** Opens the chat of the manager, from one of its workers. */
+  onOpenManager?: (sessionId: string) => void;
   ending: EndRun;
 }) {
   if (!state) {
@@ -41,9 +42,9 @@ export function MultitaskBar({
           </span>
         </p>
         <div className="flex flex-none items-center gap-1">
-          {onOpenWorkbench ? (
-            <Button size="sm" variant="quiet" onClick={onOpenWorkbench}>
-              Follow
+          {!manager && onOpenManager ? (
+            <Button size="sm" variant="quiet" onClick={() => onOpenManager(state.manager)}>
+              Open the manager
             </Button>
           ) : null}
           {manager && !plan ? (
