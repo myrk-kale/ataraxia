@@ -24,6 +24,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(tauri_api::PendingUpdate::default())
+        .manage(tauri_api::HarnessReleases::default())
         .setup(|app| {
             adapters::webkit_guard::install();
             let state = tauri_api::build_app_state(app.handle())
@@ -249,6 +250,9 @@ pub fn run() {
             tauri_api::multitask_cleanup_plan,
             tauri_api::multitask_end,
             tauri_api::multitask_state,
+            tauri_api::harness_updates_check,
+            tauri_api::harness_updates_list,
+            tauri_api::harness_update_run,
             tauri_api::update_check,
             tauri_api::update_install,
         ])

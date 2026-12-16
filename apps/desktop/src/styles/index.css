@@ -583,3 +583,23 @@ html.pet-window #root {
     to { opacity: 1; transform: none; }
   }
 }
+
+/* The card that reminds of a newer agent rises from its corner. */
+@keyframes harness-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.harness-card {
+  animation: harness-card-in 260ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .harness-card {
+    animation: none;
+  }
+}
