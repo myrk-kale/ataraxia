@@ -21,8 +21,8 @@ To give back the computed value, send `"reset": true` instead of a score.
 
 ## Reading
 
-`GET /v1/artifacts` (optionally with `?kind=decision`, `review_priority` or `flow`) and
+`GET /v1/artifacts` (optionally with `?kind=decision` or `review_priority`) and
 `GET /v1/artifacts/{artifact_id}` read what exists for this chat: the decisions run, the review
-priority and the flows.
+priority.
 
 `api.md` has a complete script for a comment and for a priority change.

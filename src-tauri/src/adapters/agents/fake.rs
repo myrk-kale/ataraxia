@@ -459,16 +459,6 @@ fn scripted_answer(text: &str, read_only: bool) -> Option<String> {
     if text.contains("ATARAXIA_TASK:title") {
         return Some("Title: \"Fix the login redirect.\"".to_string());
     }
-    if text.contains("ATARAXIA_TASK:flow") {
-        return Some(
-            "{\"summary\":\"Request enters, is validated, then stored.\",\"nodes\":[\
-{\"id\":\"entry\",\"label\":\"Entry point\",\"kind\":\"entry\",\"description\":\"Receives the request.\",\"refs\":[{\"path\":\"README.md\",\"line\":1}]},\
-{\"id\":\"validate\",\"label\":\"Validate\",\"kind\":\"function\",\"description\":\"Checks the input.\",\"refs\":[]},\
-{\"id\":\"store\",\"label\":\"Store\",\"kind\":\"data\",\"description\":\"Persists the result.\",\"refs\":[]}],\
-\"edges\":[{\"source\":\"entry\",\"target\":\"validate\",\"label\":\"calls\"},{\"source\":\"validate\",\"target\":\"store\",\"label\":\"writes\"}]}"
-                .to_string(),
-        );
-    }
     if text.contains("[fake:actions]") {
         // Does what the question says to the first component of the review queue the prompt lists.
         let first = text
@@ -487,8 +477,7 @@ fn scripted_answer(text: &str, read_only: bool) -> Option<String> {
 {{\"type\":\"comment\",\"path\":\"{path}\",\"unit\":\"{name}\",\"text\":\"Fake comment on {name}\"}},\
 {{\"type\":\"priority\",\"path\":\"{path}\",\"unit\":\"{name}\",\"score\":99,\"reason\":\"fake reason\"}},\
 {{\"type\":\"comment\",\"path\":\"{path}\",\"unit\":\"no_such_component\",\"text\":\"lost\"}},\
-{{\"type\":\"generate_decisions\",\"focus\":\"retries\"}},\
-{{\"type\":\"generate_flow\",\"preset\":\"Execution flow\",\"focus\":\"the entry point\"}}]\n```"
+{{\"type\":\"generate_decisions\",\"focus\":\"retries\"}}]\n```"
         ));
     }
     read_only

@@ -491,7 +491,7 @@ impl Engine {
     }
 
     /// What a new checkpoint gets without anyone asking: the review queue, which is computed from
-    /// the code in an instant, and staleness of older diagrams. Decisions are never generated
+    /// the code in an instant. Decisions are never generated
     /// here: the reviewer asks for them (or the agent records them in the chat).
     pub(crate) fn process_checkpoint(self: &Arc<Self>, checkpoint: &Checkpoint) {
         let now = self.now();
@@ -512,20 +512,6 @@ impl Engine {
         };
         if let Ok((stored, _)) = self.db.ensure_artifact(&review) {
             self.emit_artifact(&stored);
-        }
-        // Diagrams drawn for an older checkpoint no longer describe the code.
-        if let Ok(count) = self.db.mark_artifacts_stale(
-            checkpoint.session_id,
-            ArtifactKind::Flow,
-            checkpoint.id,
-            &now,
-        ) {
-            if count > 0 {
-                self.sink.emit_insight(InsightEvent::Checkpoint {
-                    session_id: checkpoint.session_id,
-                    checkpoint_id: checkpoint.id,
-                });
-            }
         }
         let _ = self
             .db

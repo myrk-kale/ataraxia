@@ -19,7 +19,7 @@ export function DeleteArtifactsDialog({
   isOpen: boolean;
   sessionId: string;
   title: string;
-  counts: { checkpoints: number; decisions: number; diagrams: number };
+  counts: { checkpoints: number; decisions: number };
   onClose: () => void;
   onDeleted: () => void;
 }) {
@@ -67,7 +67,7 @@ export function DeleteArtifactsDialog({
         <p className="text-ui leading-6 text-cg-ink">
           This permanently deletes {plural(counts.checkpoints, "checkpoint", "checkpoints")} and everything recorded on
           them: the review queues, {plural(counts.decisions, "decision", "decisions")} with their threads and linked
-          commits, {plural(counts.diagrams, "diagram", "diagrams")}, and the review marks, comments and priorities.
+          commits, and the review marks, comments and priorities.
         </p>
         <p className="text-ui leading-6 text-cg-muted-strong">
           The chat, your code and git are not touched. This cannot be undone.

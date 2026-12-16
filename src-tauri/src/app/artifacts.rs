@@ -58,7 +58,6 @@ pub struct RepoChanges {
 pub struct ClearedArtifacts {
     pub checkpoints: usize,
     pub decisions: usize,
-    pub diagrams: usize,
 }
 
 /// Which side of a checkpoint to read a file from.
@@ -323,7 +322,7 @@ impl Engine {
     }
 
     /// Deletes everything derived for a chat: its checkpoints and, with them, the review queues,
-    /// decisions and their threads, diagrams, marks, comments and set priorities. The chat itself,
+    /// decisions and their threads, marks, comments and set priorities. The chat itself,
     /// the code and git are untouched. It cannot be undone, so the chat's title has to be typed
     /// back, and it waits while something is still being generated.
     pub fn delete_artifacts(
@@ -357,10 +356,6 @@ impl Engine {
         let cleared = ClearedArtifacts {
             checkpoints: self.db.list_checkpoints(session_id)?.len(),
             decisions: self.db.list_decisions(session_id)?.len(),
-            diagrams: self
-                .db
-                .list_artifacts(session_id, Some(ArtifactKind::Flow))?
-                .len(),
         };
         self.db.delete_session_checkpoints(session_id)?;
         self.sink.emit_insight(InsightEvent::Cleared { session_id });
@@ -378,7 +373,6 @@ impl Engine {
         }
         match artifact.kind {
             ArtifactKind::Decision => self.rerun_decisions(artifact),
-            ArtifactKind::Flow => self.rerun_flow(artifact),
             // The review queue is computed from the code, so there is nothing to retry.
             ArtifactKind::ReviewPriority => Ok(artifact),
         }

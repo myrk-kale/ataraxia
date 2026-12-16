@@ -212,7 +212,7 @@ export function SettingsDialog({
               <SettingRow
                 hint={
                   <>
-                    The review queue is computed on this machine from the syntax tree and git. Decisions, diagrams and BTW
+                    The review queue is computed on this machine from the syntax tree and git. Decisions and BTW
                     questions run only when you start them, on the provider you pick
                     {provider ? ` (this chat uses ${PROVIDER_LABELS[provider]})` : ""}, and that provider then receives the diff. Dictation runs on this computer, and the recording is deleted once it is text.
                   </>
