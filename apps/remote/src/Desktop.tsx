@@ -13,8 +13,9 @@ export function Desktop({ fallback }: { fallback: React.ReactNode }) {
   const connected = status.kind === "connected";
   const [enabled, setEnabled] = useState<boolean>();
   useEffect(() => {
+    // What was known stays while the connection is made again: forgetting it would put the whole
+    // screen back to "Opening Ataraxia" for a link that dropped while the app was in the background.
     if (!connected) {
-      setEnabled(undefined);
       return;
     }
     let live = true;

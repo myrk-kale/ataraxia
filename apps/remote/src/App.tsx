@@ -2,7 +2,6 @@ import { Lock, MessagesSquare, RefreshCw, Settings, SquarePen } from "lucide-rea
 import { useEffect, useState } from "react";
 import { Desktop } from "./Desktop";
 import { useConnection } from "./lib/connection";
-import { syncPushIfEnabled } from "./lib/push";
 import { go, useRoute } from "./lib/route";
 import { useOverview } from "./lib/useOverview";
 import { useWide } from "./lib/useWide";
@@ -12,9 +11,11 @@ import { NewChat } from "./screens/NewChat";
 import { Pair } from "./screens/Pair";
 import { SettingsScreen } from "./screens/Settings";
 import { Unlock } from "./screens/Unlock";
+import { ConnectionNotice } from "./ui/ConnectionNotice";
 import { Chrome } from "./ui/Chrome";
 import type { WorktreeChoice } from "./ui/BranchSheet";
 import { useMenuSource } from "./ui/menu";
+import { PushPrompt } from "./ui/PushPrompt";
 import { SessionsList } from "./ui/SessionsList";
 import { useSnackbar } from "./ui/snackbar";
 import { TabBar } from "./ui/TabBar";
@@ -32,14 +33,8 @@ function WorkspaceShell() {
   const route = useRoute();
   const wide = useWide();
   const overview = useOverview();
-  const { client, call, status } = useConnection();
+  const { client } = useConnection();
   const snackbar = useSnackbar();
-
-  useEffect(() => {
-    if (status.kind === "connected") {
-      void syncPushIfEnabled(call);
-    }
-  }, [call, status.kind]);
 
   useEffect(() => {
     const clearBadge = () => {
@@ -190,12 +185,18 @@ export function App() {
     );
   }
   return (
-    <Desktop
-      fallback={
-        <Chrome>
-          <WorkspaceShell />
-        </Chrome>
-      }
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      <ConnectionNotice />
+      {status.kind === "connected" && <PushPrompt />}
+      <div className="min-h-0 flex-1">
+        <Desktop
+          fallback={
+            <Chrome>
+              <WorkspaceShell />
+            </Chrome>
+          }
+        />
+      </div>
+    </div>
   );
 }

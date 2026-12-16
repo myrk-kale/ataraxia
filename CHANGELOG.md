@@ -6,6 +6,17 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- Remote no longer goes back to a loading screen when the connection is made again: what is on the screen stays,
+  and when the connection cannot be made a red bar at the top says so and offers "Try again". The "Offline" label
+  in the chat header is gone, since the bar replaces it.
+
+### Fixed
+
+- Coming back to Remote is quicker: a phone that had to use the relay asks for it at once (no wait for a direct
+  link), and a reconnection that was waiting out its retry starts the moment you return to the app.
+
 ## [0.48.0] - 2026-12-15
 
 ### Added

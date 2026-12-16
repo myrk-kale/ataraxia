@@ -1,6 +1,7 @@
 import type { MethodName, Methods } from "@ataraxia/remote-core";
 
 const OPT_IN_KEY = "ataraxia.remote.push";
+const PROMPT_KEY = "ataraxia.remote.pushPromptShown";
 
 type CallFn = <M extends MethodName>(method: M, params: Methods[M]["params"]) => Promise<Methods[M]["result"]>;
 
@@ -13,10 +14,28 @@ function isIos(): boolean {
   return /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 }
 
-function isStandalone(): boolean {
+export function isStandalone(): boolean {
   if (typeof window === "undefined") return false;
   const nav = navigator as Navigator & { standalone?: boolean };
   return nav.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches === true;
+}
+
+export function shouldOfferPush(): boolean {
+  const support = getPushSupport();
+  if (!support.supported || support.permission !== "default" || !isStandalone()) return false;
+  try {
+    return localStorage.getItem(PROMPT_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+
+export function markPushPromptShown(): void {
+  try {
+    localStorage.setItem(PROMPT_KEY, "1");
+  } catch {
+    // Storage may be full even when reads work.
+  }
 }
 
 export function getPushSupport(): PushSupport {

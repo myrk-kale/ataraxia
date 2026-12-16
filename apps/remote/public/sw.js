@@ -1,7 +1,7 @@
 // Keeps the shell of the app so it opens at once and without a network. Everything live (the
 // signaling socket, the ICE servers) never touches it: those are not GET requests for files.
-const CACHE = "ataraxia-remote-v4";
-const SHELL = ["/", "/manifest.webmanifest", "/favicon.svg"];
+const CACHE = "ataraxia-remote-v5";
+const SHELL = ["/", "/manifest.webmanifest", "/favicon.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
