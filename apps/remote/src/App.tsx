@@ -12,6 +12,7 @@ import { NewChat } from "./screens/NewChat";
 import { Pair } from "./screens/Pair";
 import { SettingsScreen } from "./screens/Settings";
 import { Unlock } from "./screens/Unlock";
+import { ConnectionNotice } from "./ui/ConnectionNotice";
 import { Chrome } from "./ui/Chrome";
 import type { WorktreeChoice } from "./ui/BranchSheet";
 import { useMenuSource } from "./ui/menu";
@@ -190,12 +191,17 @@ export function App() {
     );
   }
   return (
-    <Desktop
-      fallback={
-        <Chrome>
-          <WorkspaceShell />
-        </Chrome>
-      }
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      <ConnectionNotice />
+      <div className="min-h-0 flex-1">
+        <Desktop
+          fallback={
+            <Chrome>
+              <WorkspaceShell />
+            </Chrome>
+          }
+        />
+      </div>
+    </div>
   );
 }
