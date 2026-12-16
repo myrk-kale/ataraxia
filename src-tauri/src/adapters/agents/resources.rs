@@ -266,6 +266,7 @@ impl ResourceManager {
             disabled_mcps: off(Kind::Mcp),
             tool_rules: effective_tool_rules(&layers),
             app_runs_servers: false,
+            project_roots: Vec::new(),
         }
     }
 
