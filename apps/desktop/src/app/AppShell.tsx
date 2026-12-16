@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  ArrowUpCircle,
   CalendarClock,
   Ellipsis,
   Keyboard,
@@ -98,6 +99,7 @@ import { play, watchForTouch } from "./sound/sound";
 import type { ChatSession } from "../lib/workspace";
 import { useLiveStatus } from "./useLiveStatus";
 import { useRoster } from "../workbench/useRoster";
+import { useHarnessUpdates } from "../lib/useHarnessUpdates";
 import { SessionsPanel } from "./SessionsPanel";
 import { SettingsDialog } from "./SettingsDialog";
 import { revealProject, setProjectRoot } from "./reveal";
@@ -105,6 +107,7 @@ import { ShortcutLegend } from "./ShortcutLegend";
 import { Toast } from "./Toast";
 import { useUsageLimitStop } from "./UsageLimitGuard";
 import { RulesRuntime } from "../rules/RulesRuntime";
+import { HarnessUpdates } from "./HarnessUpdates";
 import { UpdatePrompt } from "./UpdatePrompt";
 import { activeItem, newBridge, otherItems, type SpaceBridges } from "./spaceCommands";
 import { isSearchKey, isSpaceKey, resolveShortcut, SHORTCUT_EVENT, type ShortcutAction } from "./shortcuts";
@@ -282,6 +285,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
   useUsageLimitStop(allSessions, setError);
   const liveStatuses = useLiveStatus(allSessions);
   const roster = useRoster(workspace.selected_workspace_id);
+  const harnessUpdates = useHarnessUpdates();
   // The first window open hosts the built-in browser's pages; the others say so instead of showing it.
   const hostsBrowser = useIsHostWindow();
   useWindowIdle();
@@ -1273,6 +1277,13 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
                   disabled: !workspace.selected_workspace_id,
                   onSelect: () => setSpace((current) => (current === "workbench" ? "chat" : "workbench")),
                 },
+                {
+                  label: "Agent updates",
+                  icon: <ArrowUpCircle size={14} />,
+                  attention: harnessUpdates.behind,
+                  disabled: harnessUpdates.behind === 0,
+                  onSelect: harnessUpdates.reopen,
+                },
                 { label: "Memory graph", hint: "Ctrl/⌘ Shift G", icon: <Network size={14} />, pressed: memoryOpen, onSelect: () => setMemoryOpen((open) => !open) },
               ],
               [
@@ -1560,6 +1571,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
         onSaved={setWorkspace}
       />
       <UpdatePrompt />
+      <HarnessUpdates state={harnessUpdates} />
       <RulesRuntime chats={[...workspace.sessions, ...(workspace.other_sessions ?? [])]} openId={workspace.selected_session_id} />
       <Toast message={error} onDismiss={() => setError(null)} />
       <BrowserNotice inBrowser={space === "browser" || space === "chat"} workspaceId={workspace.selected_workspace_id} onWatch={() => setSpace("browser")} />

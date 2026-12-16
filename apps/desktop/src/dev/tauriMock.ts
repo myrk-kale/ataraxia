@@ -2,6 +2,7 @@ import type { Job, JobDraft } from "../automations/api";
 // Browser-only stand-in for the Tauri IPC so the UI can be reviewed with `pnpm dev`.
 // Never loaded inside the real app (main.tsx checks for __TAURI_INTERNALS__).
 import { handleInsights, removeFile, searchableInsights } from "./insightsMock";
+import { handleHarness } from "./harnessMock";
 import { handleWorkbench } from "./workbenchMock";
 import type { SearchRequest, SearchResult } from "../lib/search";
 
@@ -940,6 +941,10 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "agent_stop_mcp_process": return null;
     case "terminal_ensure": return { sessionId: "p1", created: true };
     default: {
+      const harness = handleHarness(cmd, args, emit);
+      if (harness.handled) {
+        return harness.value;
+      }
       const board = handleWorkbench(cmd, args, emit);
       if (board.handled) {
         return board.value;
