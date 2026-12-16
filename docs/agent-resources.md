@@ -179,6 +179,19 @@ The Ataraxia configuration root contains `AGENTS.md` and `mcp.json`; skills stay
 `~/.agents/skills` and repository `.agents/skills` locations so they remain portable between
 compatible agent tools.
 
+## Workspace folder
+
+Each workspace has a folder of its own, `$XDG_CONFIG_HOME/ataraxia/workspaces/<workspace id>` (under
+`~/.config` when the variable is not set), that belongs to no repository and that Ataraxia never shows:
+there is no tree, tab or list for it. The agent of a chat is told its path at the start of a fresh process
+and to keep there what is not a natural part of any repository (helper scripts, notes and plans, downloads,
+generated data, throwaway experiments), in a subfolder for each subject, never what a repository needs and
+no secrets. Because the developer cannot browse it, the agent is also told to say where it left something they
+need, or to share it as a file. Every harness may write it, as it may the other repositories of the workspace:
+it is passed as one more directory of the chat. The folder is made on first use, open to its owner alone, and
+is deleted with the workspace. It sits outside the app's data folder on purpose: an agent that searches wide on
+a Mac walks through `~/Library`, where macOS asks the developer to allow access to other apps' data.
+
 ## Provider isolation
 
 Ataraxia gives each harness the servers and skills selected for the chat. It keeps the harness's

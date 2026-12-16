@@ -164,6 +164,19 @@ pub fn workspace_note(members: &[(String, PathBuf)]) -> String {
     out
 }
 
+/// Where the agent keeps what belongs to no repository of the workspace, and what goes there. It is
+/// told the developer does not see the folder, so that it says what it leaves for them.
+pub fn workspace_folder_note(folder: &Path) -> String {
+    format!(
+        "[Workspace folder] {} belongs to no repository of this workspace, and the developer does not see it in Ataraxia. \
+Keep there what is not a natural part of any repository: helper scripts, notes and plans, downloads, logs, generated data, exports, throwaway experiments. \
+Make a subfolder for each subject, and look at what is there before making something new. \
+Never put there what a repository needs (its source, tests, docs or configuration) nor any secret. \
+The developer cannot browse it: when you leave something they need to read or run, say where it is in your answer, or share it as a file.\n\n",
+        folder.display()
+    )
+}
+
 /// How many titles of the workspace's other chats the first message names.
 pub const CHATS_NOTE_TITLES: usize = 8;
 
@@ -275,6 +288,18 @@ mod tests {
         assert!(text.contains("- app: /w/app (your working directory)"));
         assert!(text.contains("- api: /w/api\n"));
         assert!(text.contains("<repository>/<path>"));
+    }
+
+    #[test]
+    fn the_agent_is_told_where_what_belongs_to_no_repository_goes_and_that_the_developer_cannot_see_it()
+     {
+        let text = workspace_folder_note(Path::new("/home/me/.config/ataraxia/workspaces/w1"));
+        assert!(text.contains("/home/me/.config/ataraxia/workspaces/w1 belongs to no repository"));
+        assert!(text.contains("does not see it in Ataraxia"));
+        assert!(text.contains("helper scripts"));
+        assert!(text.contains("Never put there what a repository needs"));
+        assert!(text.contains("say where it is in your answer"));
+        assert!(text.ends_with("\n\n"));
     }
 
     #[test]
