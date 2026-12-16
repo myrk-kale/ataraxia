@@ -137,4 +137,4 @@ The direction (dials, palette, type, radii, motion, rules for new screens) is in
 
 - The demo ("Fake") provider is only offered by `pnpm tauri:dev` and the browser preview; a release build hides it and, with no coding agent installed, says what to install.
 - The window ships with a Content Security Policy (`src-tauri/tauri.conf.json`): same-origin scripts, no remote images, fonts or frames. Add a source there if a feature needs one.
-- The app icon and the favicon are drawn from the logo's A (`apps/desktop/public/favicon.svg`; regenerate the bundle icons with `pnpm tauri icon <1024px png>`).
+- The app icon and the favicons are the manta ray symbol on a white rounded square (`apps/desktop/public/favicon.png`, `apps/remote/public/favicon.png`). Bundle icons use the Apple grid: the square is 80.5% of the canvas with a 22.4% corner radius, transparent around it. The Remote's `apple-touch-icon` and `maskable` icons are full bleed, because iOS and Android apply their own mask. The in-app `A` mark in the Remote UI is separate.
