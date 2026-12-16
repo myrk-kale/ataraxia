@@ -184,9 +184,14 @@ pub fn workspace_delete_workspace(
     window: WorkspaceWindow,
     workspace_id: WorkspaceId,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, &window.0, |workspace| {
+    let snapshot = with_workspace(&state, &window.0, |workspace| {
         workspace.delete_workspace(workspace_id)
-    })
+    })?;
+    // What the agents kept in the workspace's folder goes with it.
+    if let Some(root) = crate::adapters::agents::config::user_config_dir() {
+        crate::adapters::agents::workspace_files::forget(&root, workspace_id);
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
