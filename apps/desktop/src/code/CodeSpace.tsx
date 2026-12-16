@@ -823,6 +823,56 @@ export function CodeSpace({
     }
   }
 
+  /** Moves several items to the Trash, one after another. Those that went are gone from the screen even when another one failed. */
+  async function trashProjectFiles(paths: readonly string[]) {
+    if (!worktreeId || latestTreeContext.current !== treeContext) {
+      throw new Error("The project changed. Choose the items again.");
+    }
+    if (savingFile.current || changingFile.current) {
+      throw new Error("Wait for the current file operation to finish.");
+    }
+    const current = docRef.current;
+    const affected = current && !current.fixed && paths.some((path) => withinPath(current.path, path)) ? current : null;
+    if (affected?.disk && affected.buffer !== affected.disk.text) {
+      throw new Error("Save your edits before moving these items.");
+    }
+
+    changingFile.current = true;
+    openingFile.current += 1;
+    const gone: string[] = [];
+    const failed: string[] = [];
+    try {
+      for (const path of paths) {
+        try {
+          await codeChangeFile(worktreeId, { kind: "trash", path });
+          gone.push(path);
+        } catch (err) {
+          failed.push(`${path}: ${errorText(err)}`);
+        }
+      }
+      if (latestTreeContext.current === treeContext) {
+        if (gone.length > 0) {
+          setOpenFolders((open) => new Set([...open].filter((folder) => !gone.some((path) => withinPath(folder, path)))));
+          if (affected && docRef.current?.path === affected.path && gone.some((path) => withinPath(affected.path, path))) {
+            setDoc(null);
+            setActiveUnit(null);
+            setConflict(false);
+            setCommenting(false);
+          }
+        }
+        loadTree(true, true);
+      }
+    } finally {
+      changingFile.current = false;
+    }
+    if (failed.length > 0) {
+      const first = failed.slice(0, 3).join("\n");
+      throw new Error(
+        `${gone.length > 0 ? `${gone.length} moved to the Trash. ` : ""}Could not move ${failed.length}:\n${first}${failed.length > 3 ? `\nand ${failed.length - 3} more` : ""}`,
+      );
+    }
+  }
+
   // Ctrl or Cmd S saves the open file from anywhere in the Code space (the editor already does when
   // it has the focus, and then this never sees the key).
   useEffect(() => {
@@ -1322,6 +1372,7 @@ export function CodeSpace({
           request={fileRequest}
           onClose={() => setFileRequest((current) => current === fileRequest ? null : current)}
           onSubmit={changeProjectFile}
+          onTrashMany={trashProjectFiles}
         />
       ) : null}
 
