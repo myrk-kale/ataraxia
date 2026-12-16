@@ -405,7 +405,24 @@ export class RemoteClient {
       });
       return;
     }
+    // A quiet retry may be waiting out its second: do not make the person wait for it.
+    if (this.retry) {
+      clearTimeout(this.retry);
+      this.retry = null;
+      this.attempt = 0;
+      void this.begin(false);
+      return;
+    }
     this.nudge();
+  }
+
+  /** The person asked to try again (the red bar): start over now, whatever it was doing. */
+  retryNow(): void {
+    if (!this.wanted) {
+      return;
+    }
+    this.attempt = 0;
+    void this.begin(false);
   }
 
   /** A failure now is a pause: the page is away for less than the grace, or has just come back. */
@@ -572,7 +589,9 @@ export class RemoteClient {
         keys,
         relay: (out) => signaling.send(out),
         iceServers: () => (this.o.iceServers ? this.o.iceServers(paired.room) : Promise.resolve(DEFAULT_ICE)),
-        RTCPeerConnection: this.o.RTCPeerConnection as never,
+        // A phone that had to use the relay will need it again: asking for it at once saves the
+        // wait for a direct link and the fetch of the servers it would try.
+        RTCPeerConnection: (this.resuming() && this.lastTransport === "relay" ? null : this.o.RTCPeerConnection) as never,
         p2pTimeoutMs: this.o.p2pTimeoutMs ?? (this.resuming() || this.lastTransport === "relay" ? QUICK_P2P_MS : undefined),
         onMessage: (bytes) => void rpc.receive(bytes),
         onTransport: (transport) => {
