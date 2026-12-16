@@ -208,6 +208,109 @@ describe("project file actions", () => {
     expect(host.querySelector("button[title='drafts/a.ts']")).toBeNull();
     expect(host.querySelector("section header")).toBeNull();
   });
+
+  describe("choosing several items", () => {
+    let paths: string[];
+    let refuse: string | null;
+
+    function press(path: string, modifiers: MouseEventInit = {}) {
+      const button = host.querySelector<HTMLButtonElement>(`button[title='${path}']`);
+      expect(button).not.toBeNull();
+      act(() => void button?.dispatchEvent(new MouseEvent("click", { bubbles: true, ...modifiers })));
+    }
+    const chosen = () => host.querySelector("[role=toolbar] [role=status]")?.textContent ?? null;
+    const trashCalls = () => calls.filter((call) => call.cmd === "code_change_file").map((call) => (call.args?.action as { path: string }).path);
+
+    beforeEach(async () => {
+      paths = ["a.ts", "b.ts", "c.ts", "src/", "src/d.ts", "src/e.ts"];
+      refuse = null;
+      answers.code_tree = () => paths;
+      answers.code_review = () => emptyReview;
+      answers.code_read = (args) => ({ path: String(args?.path), text: "sample", mtimeMs: 1 });
+      answers.code_change_file = (args) => {
+        const path = (args?.action as { path: string }).path;
+        if (path === refuse) {
+          throw new Error("Operation not permitted");
+        }
+        paths = paths.filter((item) => item !== path && !item.startsWith(`${path}/`));
+      };
+      await space({ mode: "tree" });
+    });
+
+    it("picks with Ctrl or Cmd, takes a range with Shift, and a plain click lets go of it all", async () => {
+      expect(chosen()).toBeNull();
+      press("a.ts", { ctrlKey: true });
+      press("c.ts", { metaKey: true });
+      expect(chosen()).toBe("2 selected");
+      expect(count("code_read")).toBe(0);
+      press("c.ts", { ctrlKey: true });
+      expect(chosen()).toBe("1 selected");
+      press("b.ts", { shiftKey: true });
+      expect(chosen()).toBe("2 selected");
+      expect(host.querySelectorAll("li[data-selected=true]")).toHaveLength(2);
+
+      press("b.ts");
+      await flush();
+      expect(chosen()).toBeNull();
+      expect(count("code_read")).toBe(1);
+    });
+
+    it("moves what is picked to the Trash in one confirmation, folders without their contents listed twice", async () => {
+      press("a.ts", { ctrlKey: true });
+      press("src", { ctrlKey: true });
+      press("b.ts", { ctrlKey: true });
+      act(() => void host.querySelector<HTMLButtonElement>("[role=toolbar] button")?.click());
+      expect(document.querySelector("[role=dialog] h2")?.textContent).toBe("Move 3 items to Trash?");
+      expect([...document.querySelectorAll("[role=dialog] li")].map((item) => item.textContent)).toEqual(["a.ts", "b.ts", "src"]);
+
+      act(() => void document.querySelector<HTMLButtonElement>("[role=dialog] button[type=submit]")?.click());
+      await flush();
+      expect(trashCalls()).toEqual(["a.ts", "b.ts", "src"]);
+      expect(host.querySelector("button[title='a.ts']")).toBeNull();
+      expect(host.querySelector("button[title='c.ts']")).not.toBeNull();
+      expect(chosen()).toBeNull();
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+    });
+
+    it("says what could not be moved, and still clears away what was", async () => {
+      refuse = "b.ts";
+      press("a.ts", { ctrlKey: true });
+      press("b.ts", { ctrlKey: true });
+      act(() => void host.querySelector<HTMLButtonElement>("[role=toolbar] button")?.click());
+      act(() => void document.querySelector<HTMLButtonElement>("[role=dialog] button[type=submit]")?.click());
+      await flush();
+      const problem = document.querySelector("[role=dialog] [role=alert]")?.textContent ?? "";
+      expect(problem).toContain("1 moved to the Trash.");
+      expect(problem).toContain("b.ts: ");
+      expect(host.querySelector("button[title='a.ts']")).toBeNull();
+      expect(host.querySelector("button[title='b.ts']")).not.toBeNull();
+    });
+
+    it("trashes a single pick like any other item, and Esc or Clear drops the picking", async () => {
+      press("c.ts", { ctrlKey: true });
+      act(() => void host.querySelector<HTMLButtonElement>("[role=toolbar] button")?.click());
+      expect(document.querySelector("[role=dialog] h2")?.textContent).toBe("Move this item to Trash?");
+      act(() => void document.querySelector<HTMLButtonElement>("[role=dialog] button[type=button]")?.click());
+      await flush();
+      expect(trashCalls()).toEqual([]);
+
+      press("a.ts", { ctrlKey: true });
+      act(() => void host.querySelector("ul[aria-label='Project files']")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      expect(chosen()).toBeNull();
+    });
+
+    it("offers one menu for all the picked rows", () => {
+      press("a.ts", { ctrlKey: true });
+      press("b.ts", { ctrlKey: true });
+      const row = host.querySelector("li[data-selected=true]");
+      act(() => void row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      const entries = vi.mocked(showContextMenu).mock.lastCall?.[0] ?? [];
+      expect(entries.filter((item) => item.type === "action").map((item) => (item.type === "action" ? item.text : ""))).toEqual([
+        "Move 2 items to Trash…",
+        "Clear selection",
+      ]);
+    });
+  });
 });
 
 describe("what the Code space compares", () => {

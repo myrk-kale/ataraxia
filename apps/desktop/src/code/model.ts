@@ -306,3 +306,19 @@ export const UNIT_KIND_LABEL: Record<string, string> = {
   scope: "top level",
   file: "file",
 };
+
+/** The paths between `from` and `to`, both ends included, in the order the rows are drawn. */
+export function rangeBetween(rows: readonly { node: TreeNode }[], from: string, to: string): string[] {
+  const a = rows.findIndex((row) => row.node.path === from);
+  const b = rows.findIndex((row) => row.node.path === to);
+  if (a < 0 || b < 0) {
+    return b < 0 ? [] : [to];
+  }
+  return rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((row) => row.node.path);
+}
+
+/** What is left to act on when a folder and something inside it are both chosen: the folder alone. */
+export function outermost(paths: Iterable<string>): string[] {
+  const all = [...new Set(paths)].sort();
+  return all.filter((path, index) => !all.some((other, at) => at !== index && path.startsWith(`${other}/`)));
+}
