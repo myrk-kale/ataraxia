@@ -5,9 +5,15 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Overlay";
 
 export type FileRequest = {
-  kind: "create-file" | "create-folder" | "rename" | "move" | "trash";
+  kind: "create-file" | "create-folder" | "rename" | "move" | "trash" | "trash-many";
+  /** The item the request is about. Empty for `trash-many`, which names its own. */
   path: string;
+  /** What `trash-many` moves to the Trash: several items chosen in the tree. */
+  paths?: readonly string[];
 };
+
+/** How many of the chosen items the dialog lists before it says how many more there are. */
+const LISTED = 8;
 
 const LABELS: Record<FileRequest["kind"], string> = {
   "create-file": "New file",
@@ -15,15 +21,18 @@ const LABELS: Record<FileRequest["kind"], string> = {
   rename: "Rename",
   move: "Move",
   trash: "Move to Trash",
+  "trash-many": "Move to Trash",
 };
 
 export function ProjectFileDialog({
   request,
   onSubmit,
+  onTrashMany,
   onClose,
 }: {
   request: FileRequest;
   onSubmit: (action: ProjectFileAction) => Promise<void>;
+  onTrashMany: (paths: readonly string[]) => Promise<void>;
   onClose: () => void;
 }) {
   const { kind, path } = request;
@@ -36,7 +45,9 @@ export function ProjectFileDialog({
   const problemId = useId();
   const label = LABELS[kind];
   const creating = kind === "create-file" || kind === "create-folder";
-  const trashing = kind === "trash";
+  const many = kind === "trash-many";
+  const trashing = kind === "trash" || many;
+  const chosen = request.paths ?? [];
   const destinationFolder = creating ? path : path.slice(0, Math.max(slash, 0));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -50,14 +61,14 @@ export function ProjectFileDialog({
     }
     const destination = destinationFolder ? `${destinationFolder}/${name}` : name;
     const action: ProjectFileAction = trashing
-      ? { kind, path }
+      ? { kind: "trash", path }
       : creating
         ? { kind, path: destination }
         : { kind: "move", path, to: kind === "move" ? name : destination };
     setBusy(true);
     setProblem(null);
     try {
-      await onSubmit(action);
+      await (many ? onTrashMany(chosen) : onSubmit(action));
       onClose();
     } catch (err) {
       setProblem(errorText(err));
@@ -75,8 +86,22 @@ export function ProjectFileDialog({
   return (
     <Dialog isOpen label={label} size="sm" onClose={close}>
       <form className="flex flex-col gap-4 p-6" onSubmit={(event) => void submit(event)}>
-        <h2 className="text-heading font-semibold">{trashing ? "Move this item to Trash?" : label}</h2>
-        <p className="break-all font-mono text-small text-cg-muted-strong">{path || "Project root"}</p>
+        <h2 className="text-heading font-semibold">
+          {many ? `Move ${chosen.length} items to Trash?` : trashing ? "Move this item to Trash?" : label}
+        </h2>
+        {many ? (
+          <>
+            <ul aria-label="Items to move to Trash" className="flex flex-col gap-0.5 break-all font-mono text-small text-cg-muted-strong">
+              {chosen.slice(0, LISTED).map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+              {chosen.length > LISTED ? <li className="font-sans">and {chosen.length - LISTED} more</li> : null}
+            </ul>
+            <p className="text-small text-cg-muted">A folder goes with everything in it. You can put them back from the Trash.</p>
+          </>
+        ) : (
+          <p className="break-all font-mono text-small text-cg-muted-strong">{path || "Project root"}</p>
+        )}
         {!trashing ? (
           <label className="flex flex-col gap-1.5 text-ui" htmlFor={fieldId}>
             {kind === "move" ? "Destination path from project root" : "Name"}

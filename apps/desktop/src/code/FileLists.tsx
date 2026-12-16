@@ -1,13 +1,13 @@
 import { LogicalPosition } from "@tauri-apps/api/dpi";
-import { Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Eye, File as FileIcon, Folder } from "lucide-react";
-import { useMemo } from "react";
+import { Check, ChevronDown, ChevronRight, CircleAlert, Ellipsis, Eye, File as FileIcon, Folder, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { revealEntries, type MenuEntry } from "../app/contextMenu";
 import { showContextMenu } from "../app/contextMenuTauri";
 import { revealInProject, revealLabel, revealProject } from "../app/reveal";
 import type { ChangedFile, Level, ReviewMark, ReviewPriority, Unit } from "../lib/insights";
 import { errorText } from "../lib/useInsightEvents";
 import { Button } from "../ui/Button";
-import { buildTree, CHANGE_LETTER, visibleRows, type TreeNode } from "./model";
+import { buildTree, CHANGE_LETTER, ancestors, outermost, rangeBetween, visibleRows, type TreeNode } from "./model";
 import type { FileRequest } from "./ProjectFileDialog";
 
 const LEVEL_LABEL: Record<Level, string> = { high: "High", medium: "Medium", low: "Low" };
@@ -305,7 +305,12 @@ export function ChangedList({
   );
 }
 
-/** The project's folders and files, for reading and editing without diffs. */
+const NO_SELECTION: ReadonlySet<string> = new Set();
+
+/**
+ * The project's folders and files, for reading and editing without diffs. Ctrl or Cmd click picks
+ * several, Shift click picks the rows between, and what is picked can be moved to the Trash together.
+ */
 export function ProjectTree({
   paths,
   open,
@@ -327,8 +332,84 @@ export function ProjectTree({
 }) {
   const tree = useMemo(() => buildTree(paths), [paths]);
   const rows = useMemo(() => visibleRows(tree, open), [tree, open]);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(NO_SELECTION);
+  const anchor = useRef<string | null>(null);
+
+  // What was moved away, or renamed, is no longer picked.
+  useEffect(() => {
+    setSelected((current) => {
+      const known = new Set(paths.flatMap((path) => [path, ...ancestors(path)]));
+      const kept = [...current].filter((path) => known.has(path));
+      return kept.length === current.size ? current : kept.length === 0 ? NO_SELECTION : new Set(kept);
+    });
+  }, [paths]);
+
+  const chosen = useMemo(() => outermost(selected), [selected]);
+
+  function trashChosen() {
+    if (chosen.length === 1) {
+      onAction({ kind: "trash", path: chosen[0]! });
+    } else if (chosen.length > 1) {
+      onAction({ kind: "trash-many", path: "", paths: chosen });
+    }
+  }
+
+  function clearSelection() {
+    anchor.current = null;
+    setSelected(NO_SELECTION);
+  }
+
+  /** A press on a row: with a modifier it picks, without one it does what it always did. */
+  function press(node: TreeNode, event: MouseEvent) {
+    if (event.metaKey || event.ctrlKey) {
+      setSelected((current) => {
+        const next = new Set(current);
+        if (!next.delete(node.path)) {
+          next.add(node.path);
+        }
+        return next.size === 0 ? NO_SELECTION : next;
+      });
+      anchor.current = node.path;
+      return;
+    }
+    if (event.shiftKey && anchor.current !== null) {
+      setSelected(new Set(rangeBetween(rows, anchor.current, node.path)));
+      return;
+    }
+    if (selected.size > 0) {
+      clearSelection();
+    }
+    anchor.current = node.path;
+    if (node.kind === "dir") {
+      onToggle(node.path);
+    } else {
+      onOpen(node.path);
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (selected.size === 0 || event.metaKey || event.ctrlKey || event.altKey) {
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      clearSelection();
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      trashChosen();
+    }
+  }
 
   function showActions(node: TreeNode, x: number, y: number) {
+    // Right on one of several picked rows is about all of them.
+    if (selected.has(node.path) && chosen.length > 1) {
+      const items: MenuEntry[] = [
+        { type: "action", text: `Move ${chosen.length} items to Trash…`, run: trashChosen },
+        { type: "action", text: "Clear selection", run: clearSelection },
+      ];
+      void showContextMenu(items, new LogicalPosition(x, y)).catch((err: unknown) => onError(errorText(err)));
+      return;
+    }
     const action = (text: string, kind: FileRequest["kind"]): MenuEntry => ({
       type: "action",
       text,
@@ -355,71 +436,94 @@ export function ProjectTree({
   }
 
   return (
-    <ul aria-label="Project files" className="flex flex-col px-2 pb-4">
-      {rows.map(({ node, depth }) => {
-        const isDir = node.kind === "dir";
-        const expanded = open.has(node.path);
-        return (
-          <li
-            key={node.path}
-            className="group flex items-center rounded-cg-sm hover:bg-cg-tint"
-            onContextMenu={(event) => {
-              if (import.meta.env.DEV && event.shiftKey) {
-                return;
-              }
-              event.preventDefault();
-              showActions(node, event.clientX, event.clientY);
-            }}
-          >
-            <button
-              aria-current={!isDir && openPath === node.path ? "true" : undefined}
-              aria-expanded={isDir ? expanded : undefined}
-              className={`${ROW} min-w-0 flex-1 aria-current:bg-cg-tint aria-current:text-cg-ink`}
-              style={{ paddingLeft: 8 + depth * 14 }}
-              title={node.path}
-              type="button"
-              onClick={() => (isDir ? onToggle(node.path) : onOpen(node.path))}
-            >
-              {isDir ? (
-                expanded ? (
-                  <ChevronDown aria-hidden="true" className="flex-none text-cg-muted" size={13} />
-                ) : (
-                  <ChevronRight aria-hidden="true" className="flex-none text-cg-muted" size={13} />
-                )
-              ) : (
-                <span className="w-[13px] flex-none" />
-              )}
-              {isDir ? (
-                <Folder aria-hidden="true" className="flex-none text-cg-muted" size={13} />
-              ) : (
-                <FileIcon aria-hidden="true" className="flex-none text-cg-muted" size={13} />
-              )}
-              <span className="min-w-0 flex-1 truncate">{node.name}</span>
-              {!isDir && changed.has(node.path) ? (
-                <span
-                  aria-label={CHANGE_NAME[changed.get(node.path)!]}
-                  className={`font-mono text-small font-semibold ${CHANGE_COLOR[changed.get(node.path)!]}`}
-                  role="img"
-                >
-                  {CHANGE_LETTER[changed.get(node.path)!]}
-                </span>
-              ) : null}
-            </button>
-            <Button
-              aria-haspopup="menu"
-              aria-label={`Actions for ${node.path}`}
-              className="flex-none opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-              variant="icon"
-              onClick={(event) => {
-                const anchor = event.currentTarget.getBoundingClientRect();
-                showActions(node, anchor.left, anchor.bottom);
+    <>
+      {selected.size > 0 ? (
+        <div
+          aria-label="Selected items"
+          className="sticky top-0 z-10 mx-2 mb-1.5 flex items-center gap-1 rounded-cg-md border border-cg-line-strong bg-cg-float py-1 pr-1 pl-3 shadow-[var(--cg-shadow-lift)]"
+          role="toolbar"
+        >
+          <span className="min-w-0 flex-1 truncate text-small font-medium text-cg-ink" role="status">
+            {selected.size} selected
+          </span>
+          <Button size="sm" variant="quiet" onClick={trashChosen}>
+            <Trash2 aria-hidden="true" size={13} />
+            Move to Trash…
+          </Button>
+          <Button aria-label="Clear selection" title="Clear selection (Esc)" variant="icon" onClick={clearSelection}>
+            <X aria-hidden="true" size={14} />
+          </Button>
+        </div>
+      ) : null}
+      <ul aria-label="Project files" className="flex flex-col px-2 pb-4 select-none" onKeyDown={onKeyDown}>
+        {rows.map(({ node, depth }) => {
+          const isDir = node.kind === "dir";
+          const expanded = open.has(node.path);
+          const picked = selected.has(node.path);
+          return (
+            <li
+              key={node.path}
+              className={`group flex items-center rounded-cg-sm hover:bg-cg-tint ${picked ? "bg-cg-accent-bg hover:bg-cg-accent-bg" : ""}`}
+              data-selected={picked ? "true" : undefined}
+              onContextMenu={(event) => {
+                if (import.meta.env.DEV && event.shiftKey) {
+                  return;
+                }
+                event.preventDefault();
+                showActions(node, event.clientX, event.clientY);
               }}
             >
-              <Ellipsis aria-hidden="true" size={14} />
-            </Button>
-          </li>
-        );
-      })}
-    </ul>
+              <button
+                aria-current={!isDir && openPath === node.path ? "true" : undefined}
+                aria-expanded={isDir ? expanded : undefined}
+                className={`${ROW} min-w-0 flex-1 aria-current:bg-cg-tint aria-current:text-cg-ink`}
+                style={{ paddingLeft: 8 + depth * 14 }}
+                title={node.path}
+                type="button"
+                onClick={(event) => press(node, event)}
+              >
+                {isDir ? (
+                  expanded ? (
+                    <ChevronDown aria-hidden="true" className="flex-none text-cg-muted" size={13} />
+                  ) : (
+                    <ChevronRight aria-hidden="true" className="flex-none text-cg-muted" size={13} />
+                  )
+                ) : (
+                  <span className="w-[13px] flex-none" />
+                )}
+                {isDir ? (
+                  <Folder aria-hidden="true" className="flex-none text-cg-muted" size={13} />
+                ) : (
+                  <FileIcon aria-hidden="true" className="flex-none text-cg-muted" size={13} />
+                )}
+                <span className="min-w-0 flex-1 truncate">{node.name}</span>
+                {picked ? <span className="sr-only">selected</span> : null}
+                {!isDir && changed.has(node.path) ? (
+                  <span
+                    aria-label={CHANGE_NAME[changed.get(node.path)!]}
+                    className={`font-mono text-small font-semibold ${CHANGE_COLOR[changed.get(node.path)!]}`}
+                    role="img"
+                  >
+                    {CHANGE_LETTER[changed.get(node.path)!]}
+                  </span>
+                ) : null}
+              </button>
+              <Button
+                aria-haspopup="menu"
+                aria-label={`Actions for ${node.path}`}
+                className="flex-none opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                variant="icon"
+                onClick={(event) => {
+                  const anchor = event.currentTarget.getBoundingClientRect();
+                  showActions(node, anchor.left, anchor.bottom);
+                }}
+              >
+                <Ellipsis aria-hidden="true" size={14} />
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
