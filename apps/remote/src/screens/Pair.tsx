@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useConnection } from "../lib/connection";
 import { guessDeviceName } from "../lib/format";
 import { clearPairingLink, hadInvalidPairingLink, peekPairingLink } from "../lib/pairingLink";
+import { isStandalone } from "../lib/push";
 import { AtaraxiaMark, Button, Loader, Notice } from "../ui/primitives";
 
 type Step =
@@ -13,13 +14,6 @@ type Step =
   | { kind: "tap" }
   | { kind: "finding" }
   | { kind: "approval"; sas: string };
-
-function isStandalone(): boolean {
-  return (
-    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
-    matchMedia("(display-mode: standalone)").matches
-  );
-}
 
 /** iPhones keep a home-screen app's storage apart from Safari's, so a phone paired in a browser tab is a stranger to the app. */
 function inIosTab(): boolean {
