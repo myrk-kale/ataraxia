@@ -11,6 +11,7 @@ pub mod browser_history;
 pub mod browser_tools;
 pub mod btw;
 pub mod changes;
+pub mod checks;
 pub mod code_graph;
 pub mod decisions;
 pub mod engine;

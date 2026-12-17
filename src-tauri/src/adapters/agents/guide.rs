@@ -30,6 +30,7 @@ const FILES: &[(&str, &str)] = &[
     ("memory.md", include_str!("../../../guide/memory.md")),
     ("multitask.md", include_str!("../../../guide/multitask.md")),
     ("worktrees.md", include_str!("../../../guide/worktrees.md")),
+    ("checks.md", include_str!("../../../guide/checks.md")),
     ("api.md", include_str!("../../../guide/api.md")),
 ];
 
@@ -123,6 +124,7 @@ fn base_preamble(index: &Path) -> String {
          - For web pages (reading, acting, their HTTP calls, debugging) use the browser_* tools, never a browser of your own; read {} first.\n\
          - Without native questions, use Ataraxia's `ask_user` MCP tool or `POST /v1/questions`. See {} for curl with $ATARAXIA_API_URL and $ATARAXIA_API_TOKEN.\n\
          - {}\n\
+         - Checks (`.agents/linters`, `.agents/judges`) run on your changes: fix what Ataraxia reports, never weaken a check. Writing one: {}.\n\
          - The developer keeps numbered tasks in Ataraxia. When they name one (\"#12\", \"task 12\"), fetch it with `curl -sS \"$ATARAXIA_API_URL/v1/tasks/12\" -H \"Authorization: Bearer $ATARAXIA_API_TOKEN\"` and work from its title and notes; {} has details. Do not guess a task from its number.\n\
          The developer's message follows.\n\n",
         index.display(),
@@ -133,6 +135,7 @@ fn base_preamble(index: &Path) -> String {
         index.with_file_name("browser.md").display(),
         index.with_file_name("api.md").display(),
         crate::api::CODE_GRAPH_INSTRUCTIONS,
+        index.with_file_name("checks.md").display(),
         index.with_file_name("tasks.md").display()
     )
 }

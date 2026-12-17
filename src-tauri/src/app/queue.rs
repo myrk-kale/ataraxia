@@ -165,6 +165,23 @@ impl Engine {
         self.enqueue_entry(session_id, text, Vec::new(), false)
     }
 
+    /// Puts the app's own message first in the queue, to go out when the running turn ends (or
+    /// at once when none runs). The queue keeps its state: a queue the person paused waits.
+    pub(crate) fn queue_notice_first(&self, session_id: SessionId, text: &str) {
+        let view = {
+            let mut queues = self.queues.lock();
+            let state = queues.entry(session_id).or_default();
+            state.items.push_front(Entry {
+                id: uuid::Uuid::new_v4().to_string(),
+                text: text.to_string(),
+                images: Vec::new(),
+                human: false,
+            });
+            state.view()
+        };
+        self.emit_queue(session_id, view);
+    }
+
     fn enqueue_entry(
         &self,
         session_id: SessionId,
@@ -538,6 +555,9 @@ impl Engine {
             return Ok(Dispatch::Busy);
         }
         self.turn_started(session_id);
+        if item.human {
+            self.checks_person_spoke(session_id);
+        }
         let sent = if item.human {
             self.runtime
                 .prompt_with_images(&session_id, &item.text, item.images.clone())

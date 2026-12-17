@@ -60,6 +60,8 @@ pub struct Engine {
     pub(crate) workbench: super::workbench::State,
     /// The subagents of other harnesses that the chats' agents called on (see [`super::subagents`]).
     pub(crate) subagents: super::subagents::State,
+    /// What the checks of `.agents/` keep between turns (see [`super::checks`]).
+    pub(crate) checks: super::checks::State,
     task_timeout: Duration,
 }
 
@@ -108,6 +110,7 @@ impl Engine {
             review_helpers: Mutex::new(HashMap::new()),
             workbench: Default::default(),
             subagents: Default::default(),
+            checks: Default::default(),
             task_timeout: TASK_TIMEOUT,
         })
     }
@@ -317,6 +320,13 @@ impl Engine {
                         waits.remove(&session_id);
                     }
                 }
+                // The linters of `.agents/` read what the turn changed; what they find goes first
+                // in the queue, so the work is not over yet.
+                if ok {
+                    if let Err(error) = self.lint_turn(&session, turn_id) {
+                        eprintln!("ataraxia: could not run the linters: {error}");
+                    }
+                }
                 // With nothing queued behind it, the end of the work is where the list of the
                 // files it changed goes (a limit that will continue the work is not the end).
                 let last_of_the_work = self.queue(session_id).items.is_empty()
@@ -326,6 +336,10 @@ impl Engine {
                 if last_of_the_work {
                     if let Err(error) = self.summarize_changes(session_id, turn_id) {
                         eprintln!("ataraxia: could not list the files the agent changed: {error}");
+                    }
+                    // The judges read the whole change once it is over.
+                    if ok {
+                        self.judge_work(&session, turn_id);
                     }
                 }
                 // On a multitask run, what came for this agent while it worked reaches it now.

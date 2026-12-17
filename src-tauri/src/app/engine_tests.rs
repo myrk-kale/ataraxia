@@ -228,6 +228,79 @@ fn the_end_of_the_work_lists_the_files_changed_since_the_last_list() {
 }
 
 #[test]
+fn the_linters_of_the_repository_send_what_they_find_in_the_turn_back_to_the_agent() {
+    let w = world();
+    std::fs::create_dir_all(w.repo.join(".agents/linters")).unwrap();
+    std::fs::create_dir_all(w.repo.join(".agents/judges")).unwrap();
+    std::fs::write(
+        w.repo.join(".agents/linters/no-any.yml"),
+        "id: no-any-cast\nlanguage: ts\nseverity: error\nmessage: Type it instead\nrule:\n  pattern: $X as any\n",
+    )
+    .unwrap();
+    std::fs::write(
+        w.repo.join(".agents/judges/protocols.md"),
+        "---\nname: Existing protocols\ndescription: No invented formats\npaths: [\"src/**\"]\n---\nFlag invented message formats.\n",
+    )
+    .unwrap();
+    std::fs::write(w.repo.join("AGENTS.md"), "Be brief.\n").unwrap();
+    git(&w.repo, &["add", "."]);
+    git(&w.repo, &["commit", "-q", "-m", "checks"]);
+
+    // What the repository gives its agents, as the status panel shows it.
+    let status = w.engine.checks_status(w.session.id).unwrap();
+    let repo = &status.repositories[0];
+    assert_eq!(repo.name, "demo");
+    assert_eq!(repo.linters.len(), 1);
+    assert_eq!(repo.linters[0].id, "no-any-cast");
+    assert_eq!(repo.judges[0].name, "Existing protocols");
+    assert_eq!(repo.instructions, ["AGENTS.md"]);
+    assert!(repo.problems.is_empty(), "{:?}", repo.problems);
+    assert!(status.linted.is_none());
+
+    let linted = |w: &World| w.engine.checks_status(w.session.id).ok()?.linted;
+    agent_turn_editing(&w, "a.ts", "const x = make() as any;\n");
+    let run = wait_for("the linters", || linted(&w));
+    assert!(run.sent);
+    assert_eq!(run.checks, 1);
+    assert_eq!(run.files, 1);
+    assert_eq!(run.findings.len(), 1);
+    let finding = &run.findings[0];
+    assert_eq!(
+        (
+            finding.path.as_str(),
+            finding.line,
+            finding.repository.as_str()
+        ),
+        ("a.ts", Some(1), "demo")
+    );
+    // The findings went first in the queue: the work is not over, so nothing is summarised.
+    let queued = w.engine.queue(w.session.id).items;
+    let sent_to_agent = queued
+        .iter()
+        .any(|item| item.text.starts_with("[Checks, sent by Ataraxia after your turn]"))
+        || w.db
+            .list_chat_items(w.session.id)
+            .unwrap()
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(message) if message.text.contains("[no-any-cast] Type it instead")));
+    assert!(sent_to_agent, "{queued:?}");
+    assert!(change_paths(&w).is_empty());
+
+    // Twice in a row at most: the third time they are only shown.
+    agent_turn_editing(&w, "a.ts", "const y = make() as any;\n");
+    let second = wait_for("the second pass", || {
+        linted(&w).filter(|last| last.turn_id != run.turn_id)
+    });
+    assert!(second.sent);
+    agent_turn_editing(&w, "a.ts", "const z = make() as any;\n");
+    let third = wait_for("the third pass", || {
+        linted(&w).filter(|last| last.turn_id != second.turn_id)
+    });
+    assert!(!third.sent);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
 fn the_first_list_of_a_chat_covers_all_of_its_turns_and_its_diff_can_be_read() {
     let w = world();
     agent_turn_editing(&w, "README.md", "# demo\nline two changed\nline three\n");
