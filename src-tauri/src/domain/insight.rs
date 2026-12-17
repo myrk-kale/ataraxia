@@ -557,6 +557,12 @@ pub enum InsightEvent {
         session_id: SessionId,
         monitors: Vec<crate::domain::Monitor>,
     },
+    /// The checklist an agent keeps for a chat changed.
+    #[serde(rename_all = "camelCase")]
+    Checklist {
+        session_id: SessionId,
+        items: Vec<crate::domain::ChecklistItem>,
+    },
     /// An agent changed what is remembered: an open memory view reloads.
     Memories,
     /// Something changed on a workspace's workbench: a run began or ended, a worker was made, or

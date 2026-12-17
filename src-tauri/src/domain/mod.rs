@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod browser;
 pub mod chat;
+pub mod checklist;
 pub mod document;
 pub mod error;
 pub mod ids;
@@ -28,6 +29,7 @@ pub use chat::{
     PendingPermission, PermissionDecision, PermissionQuestion, PermissionRequestId, QuestionOption,
     SubagentRecord, SubagentStatus, SubagentUpdate, ToolCallId, ToolCallRecord, ToolStatus,
 };
+pub use checklist::{ChecklistItem, ChecklistOrigin, ChecklistStatus};
 pub use error::{Error, ErrorCode, Result};
 pub use insight::{
     Alternative, Artifact, ArtifactId, ArtifactKind, ArtifactStatus, BtwMode, BtwTask, BtwTaskId,

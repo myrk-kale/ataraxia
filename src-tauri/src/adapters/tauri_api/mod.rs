@@ -628,6 +628,10 @@ pub fn agent_switch_provider(
     provider: ProviderKind,
 ) -> std::result::Result<ChatSession, String> {
     state
+        .engine
+        .multitask_check_provider_switch(session_id)
+        .map_err(map_error)?;
+    state
         .agent_runtime()
         .switch_provider(&session_id, provider)
         .map_err(map_error)
@@ -728,6 +732,7 @@ pub fn agent_prompt(
 ) -> std::result::Result<TurnId, String> {
     // A new manual message supersedes an automatic continuation.
     state.engine.cancel_rate_wait(session_id);
+    state.engine.checklist_developer_spoke(session_id);
     autocomplete::learn(&state, session_id, &text);
     // Marks where the working tree stands, so this turn's changes become a checkpoint.
     state.engine.turn_started(session_id);
@@ -825,6 +830,15 @@ pub fn monitor_list(
     Ok(state.engine.monitors(session_id))
 }
 
+/// The checklist the chat's agent keeps, in the order it wrote it.
+#[tauri::command]
+pub fn checklist_list(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+) -> std::result::Result<Vec<crate::domain::ChecklistItem>, String> {
+    Ok(state.engine.checklist(session_id))
+}
+
 /// Cancels a monitor: it ends, and the agent is sent the message of its ending.
 #[tauri::command]
 pub fn monitor_cancel(
@@ -909,8 +923,12 @@ pub fn agent_cancel(
     turn_id: Option<TurnId>,
 ) -> std::result::Result<(), String> {
     state.engine.cancel_rate_wait(session_id);
+    // What the agent left open on its checklist waits for the developer now.
+    state.engine.checklist_stopped(session_id);
     // The agents it called on stop with it.
     state.engine.cancel_subagents(session_id);
+    // A manager that is stopped (its usage ran out, say) takes its workers with it.
+    state.engine.multitask_cancel_workers(session_id);
     state
         .agent_runtime()
         .cancel(&session_id, turn_id.as_ref())

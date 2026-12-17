@@ -81,10 +81,10 @@ impl Cleanup {
         clip(&parts.join(". "), 580)
     }
 
-    /// What the manager is told when it finishes the run.
+    /// What the manager is told when it cleans up. The run stays open.
     fn to_json(&self) -> Value {
         json!({
-            "ended": true,
+            "run_open": true,
             "removed": self.removed,
             "kept": self.kept.iter().map(|worker| json!({
                 "name": worker.name,
@@ -92,9 +92,9 @@ impl Cleanup {
                 "why": worker.note,
             })).collect::<Vec<_>>(),
             "next": if self.kept.is_empty() {
-                "Everything the workers made is merged and cleared away. Tell the developer what was done, what the checks said and what is left."
+                "Everything the workers made is merged and cleared away. The run stays open until the developer ends it. Tell the developer what was done, what the checks said and what is left."
             } else {
-                "What is listed under `kept` stays as it is: the developer decides about it. Tell them what was merged, what was not and why, and what the checks said."
+                "What is listed under `kept` stays as it is. Merge it or ask its worker to finish, then clean up again, or tell the developer. The run stays open until they end it."
             },
         })
     }
@@ -258,6 +258,38 @@ impl Engine {
         Ok(())
     }
 
+    /// Removes the workers of the plan that are merged and reports what went and what stayed. The
+    /// run is not touched: the caller decides whether it goes on.
+    fn clear_merged(&self, board: &Board, manager: &Seat, fates: Vec<WorkerFate>) -> Cleanup {
+        let mut report = Cleanup::default();
+        let manager_path = self.worktree_path(&manager.session).ok();
+        for worker in fates {
+            let seat = board.seat(worker.session_id);
+            match (worker.fate, seat, &manager_path) {
+                (Fate::Merged, Some(seat), Some(manager_path)) => {
+                    match self.remove_worker(manager_path, seat) {
+                        Ok(()) => report.removed.push(worker.name),
+                        Err(why) => report.kept.push(WorkerFate {
+                            fate: Fate::Kept,
+                            note: Some(format!("git would not remove it: {why}")),
+                            ..worker
+                        }),
+                    }
+                }
+                _ => report.kept.push(worker),
+            }
+        }
+        if (!report.removed.is_empty() || !report.kept.is_empty())
+            && let Ok(entry) = blank_entry(board.crew.id, None, EntryKind::Event, report.line())
+        {
+            let _ = self.db.workbench_entry_add(&entry);
+        }
+        self.sink.emit_insight(InsightEvent::Sessions {
+            workspace_id: board.crew.workspace_id,
+        });
+        report
+    }
+
     /// Ends the run of the chat. With `cleanup`, the workers that are merged go (see the module);
     /// the rest stay, and the report says why. The chat must be the manager.
     pub fn multitask_end(&self, session_id: SessionId, cleanup: bool) -> Result<Cleanup> {
@@ -275,47 +307,36 @@ impl Engine {
         };
         // Closed first, so nobody is woken for a run that is ending while its workers go.
         self.multitask_stop(session_id)?;
-        let mut report = Cleanup::default();
-        if cleanup {
-            let manager_path = self.worktree_path(&manager.session).ok();
-            for worker in fates {
-                let seat = board.seat(worker.session_id);
-                match (worker.fate, seat, &manager_path) {
-                    (Fate::Merged, Some(seat), Some(manager_path)) => {
-                        match self.remove_worker(manager_path, seat) {
-                            Ok(()) => report.removed.push(worker.name),
-                            Err(why) => report.kept.push(WorkerFate {
-                                fate: Fate::Kept,
-                                note: Some(format!("git would not remove it: {why}")),
-                                ..worker
-                            }),
-                        }
-                    }
-                    _ => report.kept.push(worker),
-                }
-            }
-            if !report.removed.is_empty() || !report.kept.is_empty() {
-                let entry = blank_entry(board.crew.id, None, EntryKind::Event, report.line())?;
-                self.db.workbench_entry_add(&entry)?;
-            }
-            self.sink.emit_insight(InsightEvent::Sessions {
-                workspace_id: board.crew.workspace_id,
-            });
-        }
+        let report = if cleanup {
+            self.clear_merged(&board, &manager, fates)
+        } else {
+            Cleanup::default()
+        };
         self.emit_workbench(&board.crew);
         Ok(report)
     }
 
-    /// The manager says the work is merged and checked: the run ends and what is merged is cleared
-    /// away. Refused while a worker is in the middle of a turn: the manager waits and asks again.
-    pub fn workbench_finish_by(&self, manager_id: SessionId) -> Result<Value> {
-        let plan = self.multitask_cleanup_plan(manager_id)?;
-        if let Some(working) = plan.iter().find(|worker| worker.fate == Fate::Working) {
+    /// The manager has merged and checked: the workers that are merged are cleared away and the run
+    /// goes on, so it can start new workers. Only the developer ends a run. Refused while a worker
+    /// is in the middle of a turn: the manager waits and asks again.
+    pub fn workbench_cleanup_by(&self, manager_id: SessionId) -> Result<Value> {
+        let (board, index) = self.seated(manager_id)?;
+        let manager = board.seats[index].clone();
+        if !manager.is_manager() {
+            return Err(invalid(
+                "only the chat that started the run can clear it: this one is a worker",
+            ));
+        }
+        let fates = self.fates(&board, &manager);
+        if let Some(working) = fates.iter().find(|worker| worker.fate == Fate::Working) {
             return Err(invalid(format!(
-                "\"{}\" is still working: wait until it reports done (you are woken), then finish the run",
+                "\"{}\" is still working: wait until it reports done (you are woken), then clean up",
                 working.name
             )));
         }
-        Ok(self.multitask_end(manager_id, true)?.to_json())
+        self.workbench.delegated.lock().insert(manager_id);
+        let report = self.clear_merged(&board, &manager, fates);
+        self.emit_workbench(&board.crew);
+        Ok(report.to_json())
     }
 }

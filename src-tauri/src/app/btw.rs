@@ -183,7 +183,9 @@ impl Engine {
                     let who = match message.role {
                         crate::domain::ChatRole::User => "Developer",
                         crate::domain::ChatRole::Assistant => "Agent",
-                        crate::domain::ChatRole::System | crate::domain::ChatRole::Reasoning => {
+                        crate::domain::ChatRole::System
+                        | crate::domain::ChatRole::Reasoning
+                        | crate::domain::ChatRole::Notice => {
                             continue;
                         }
                     };

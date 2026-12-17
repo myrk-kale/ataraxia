@@ -102,23 +102,15 @@ describe("what each chat in the list is doing", () => {
       provider,
       updated_at: new Date(Date.parse("2026-12-02T12:00:00Z") - minutesAgo * 60_000).toISOString(),
     });
-    const sessions = [
-      at("1", "Manager chat", 5),
-      at("2", "Works now", 1),
-      at("3", "Asks you", 7),
-      at("4", "Broke", 120, "codex"),
-      at("5", "Reported", 3 * 24 * 60),
-    ];
-    const worker = (sessionId: string, reported = false): RosterEntry => ({ sessionId, crewId: "c", manager: "1", role: "worker", reported });
+    const sessions = [at("1", "Manager chat", 5), at("4", "Broke", 120, "codex"), at("5", "Working alone", 1)];
     const statuses = new Map<SessionId, SessionStatus>([
-      ["2", "working"],
-      ["3", "waiting-permission"],
       ["4", "failed"],
+      ["5", "working"],
     ]);
     const html = renderToStaticMarkup(
       <SessionsPanel
         currentWorkspaceId="a"
-        roster={[{ sessionId: "1", crewId: "c", manager: "1", role: "manager", reported: false }, worker("2"), worker("3"), worker("4"), worker("5", true)]}
+        roster={[{ sessionId: "1", crewId: "c", manager: "1", role: "manager", reported: false }]}
         selectedId="1"
         sessions={sessions}
         statuses={statuses}
@@ -129,20 +121,72 @@ describe("what each chat in the list is doing", () => {
         onSelect={() => undefined}
       />,
     );
-    expect(html).toContain("worker · working");
-    expect(html).toContain("worker · needs approval");
-    expect(html).toContain("worker · failed");
-    expect(html).toContain("worker · done");
     expect(html).toContain("Claude Code · manager");
-    expect(html).toContain("Codex · worker · failed");
-    // The time of the manager, of the chat that broke and of the one that reported; none for the two happening now.
+    expect(html).toContain("Codex · failed");
+    expect(html).toContain("Claude Code · working");
+    // The time of the manager and of the chat that broke; none for the one happening now.
     expect(html).toContain("5 min ago");
     expect(html).toContain("2 h ago");
-    expect(html).toContain("3 d ago");
     expect(html).not.toContain("1 min ago");
-    expect(html).not.toContain("7 min ago");
-    // Workers stay under their manager.
-    expect(html.indexOf("Manager chat")).toBeLessThan(html.indexOf("Works now"));
+  });
+
+  it("lists a run as its manager alone, and leaves the workers and hidden helper chats out", () => {
+    const sessions = [
+      chat("1", "a", "Manager chat"),
+      chat("2", "a", "Worker one"),
+      chat("3", "a", "Worker two"),
+      { ...chat("4", "a", "Side question"), kind: "btw" as const },
+      chat("5", "a", "Plain chat"),
+    ];
+    const roster: RosterEntry[] = [
+      { sessionId: "1", crewId: "c", manager: "1", role: "manager", reported: false },
+      { sessionId: "2", crewId: "c", manager: "1", role: "worker", reported: false },
+      { sessionId: "3", crewId: "c", manager: "1", role: "worker", reported: true },
+    ];
+    const html = renderToStaticMarkup(
+      <SessionsPanel
+        currentWorkspaceId="a"
+        roster={roster}
+        selectedId="1"
+        sessions={sessions}
+        workspaces={[workspace("a", "Shop")]}
+        worktrees={[worktree]}
+        onClose={() => undefined}
+        onDelete={() => undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(html).toContain("Manager chat");
+    expect(html).toContain("Plain chat");
+    expect(html).not.toContain("Worker one");
+    expect(html).not.toContain("Worker two");
+    expect(html).not.toContain("Side question");
+    expect(html).not.toContain("needs approval");
+  });
+
+  it("shows on the manager that a worker waits for approval", () => {
+    const sessions = [chat("1", "a", "Manager chat"), chat("2", "a", "Worker one")];
+    const roster: RosterEntry[] = [
+      { sessionId: "1", crewId: "c", manager: "1", role: "manager", reported: false },
+      { sessionId: "2", crewId: "c", manager: "1", role: "worker", reported: false },
+    ];
+    const statuses = new Map<SessionId, SessionStatus>([["2", "waiting-permission"]]);
+    const html = renderToStaticMarkup(
+      <SessionsPanel
+        currentWorkspaceId="a"
+        roster={roster}
+        selectedId={null}
+        sessions={sessions}
+        statuses={statuses}
+        workspaces={[workspace("a", "Shop")]}
+        worktrees={[worktree]}
+        onClose={() => undefined}
+        onDelete={() => undefined}
+        onSelect={() => undefined}
+      />,
+    );
+    expect(html).toContain("manager · a worker needs approval");
+    expect(html).not.toContain("Worker one");
   });
 
   it("offers to open every chat but the open one in a window of its own", () => {

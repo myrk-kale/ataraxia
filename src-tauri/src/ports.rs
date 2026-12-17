@@ -137,6 +137,8 @@ pub trait AgentRuntime: Send + Sync {
     }
     fn start_session(&self, session: &ChatSession) -> Result<()>;
     fn prompt(&self, session_id: &SessionId, text: &str) -> Result<TurnId>;
+    /// A message from the app that the agent gets as any other and the chat does not show.
+    fn prompt_hidden(&self, session_id: &SessionId, text: &str) -> Result<TurnId>;
     /// A message with pictures. Runtimes that cannot take them refuse.
     fn prompt_with_images(
         &self,
