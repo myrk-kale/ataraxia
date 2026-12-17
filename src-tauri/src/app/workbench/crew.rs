@@ -6,6 +6,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::pick::{cheaper_model, worker_effort};
 use super::{Seat, blank_entry, clip, invalid, str_arg};
 use crate::app::engine::Engine;
 use crate::app::workspace::WorkspaceService;
@@ -226,6 +227,49 @@ impl Engine {
         Ok(())
     }
 
+    /// The developer cancelled the manager: every worker of its run stops too. Each one's turn is
+    /// cancelled, its wait for a usage limit ends and what was queued for it is dropped, so
+    /// nothing restarts it. The run stays open. Does nothing for a chat that is not the manager of
+    /// one.
+    pub fn multitask_cancel_workers(&self, manager_id: SessionId) {
+        let Ok((board, index)) = self.seated(manager_id) else {
+            return;
+        };
+        if !board.seats[index].is_manager() {
+            return;
+        }
+        let newest = board.newest_seq();
+        for worker in board.workers() {
+            let id = worker.session.id;
+            // What is already on the board does not wake it again when its turn ends.
+            self.workbench.woken.lock().insert(id, newest);
+            self.cancel_rate_wait(id);
+            self.checklist_stopped(id);
+            for item in self.queue(id).items {
+                self.queue_remove(id, &item.id);
+            }
+            self.cancel_subagents(id);
+            if let Err(error) = self.runtime.cancel(&id, None) {
+                eprintln!(
+                    "ataraxia: could not cancel worker {}: {error}",
+                    worker.label
+                );
+            }
+        }
+    }
+
+    /// Refuses to change the harness of a chat on a run: the manager and its workers must stay on
+    /// the one they started with, since a run built across two of them breaks. The model within
+    /// the same harness may change.
+    pub fn multitask_check_provider_switch(&self, session_id: SessionId) -> Result<()> {
+        match self.workbench_role(session_id) {
+            Some(_) => Err(invalid(
+                "a chat on a multitask run cannot change harness: end the run first, or change the model instead",
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// The manager makes a worker: a worktree made with `git parhel`, a chat in it, and the task as
     /// its first message.
     pub fn workbench_spawn_by(&self, manager_id: SessionId, args: &Value) -> Result<Value> {
@@ -246,6 +290,10 @@ impl Engine {
             .filter(|start| !start.trim().is_empty())
             .map(|start| clean_ref(start, "start"))
             .transpose()?;
+        let model_wanted = str_arg(args, "model")
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string);
         let allow_dirty = args
             .get("allow_dirty")
             .and_then(Value::as_bool)
@@ -279,6 +327,41 @@ impl Engine {
             })?;
 
         let session = &manager.session;
+        // The manager's live session says what models there are; a session that is not running
+        // says nothing, and the worker then gets the manager's own.
+        let options = self
+            .runtime
+            .session_options(&session.id)
+            .unwrap_or_default();
+        let model = match model_wanted {
+            Some(wanted) => {
+                let custom = self.runtime.providers().iter().any(|provider| {
+                    provider.kind == session.provider && provider.settings.custom_model
+                });
+                if !custom
+                    && !options.models.is_empty()
+                    && !options.models.iter().any(|choice| choice.id == wanted)
+                {
+                    let ids: Vec<&str> = options
+                        .models
+                        .iter()
+                        .map(|choice| choice.id.as_str())
+                        .collect();
+                    return Err(invalid(format!(
+                        "`model` is a model of your own harness: {}",
+                        clip(&ids.join(", "), 400)
+                    )));
+                }
+                Some(wanted)
+            }
+            None => cheaper_model(session.provider, &options, session.model.as_deref()),
+        };
+        let effort = worker_effort(
+            &options,
+            model.as_deref(),
+            session.model.as_deref(),
+            session.effort.as_deref(),
+        );
         let repository = self
             .db
             .get_repository(session.repository_id)?
@@ -321,8 +404,8 @@ impl Engine {
                 provider: session.provider,
                 title: name.clone(),
                 status: SessionStatus::Idle,
-                model: session.model.clone(),
-                effort: session.effort.clone(),
+                model: model.clone(),
+                effort: effort.clone(),
                 agent: None,
                 profile: session.profile.clone(),
                 kind: SessionKind::Chat,
@@ -400,13 +483,17 @@ impl Engine {
                 ),
             )
         })?;
+        // The manager used its workers: it is not told to hand the work out again.
+        self.workbench.delegated.lock().insert(manager_id);
+        self.workbench.reminded.lock().remove(&board.crew.id);
         let mut reply = json!({
             "spawned": name,
             "branch": branch,
             "worktree": made_path,
+            "model": model.as_deref().unwrap_or("the default of the harness"),
             "dependencies_copied": made.copied_ignored,
             "workers": workers + 1,
-            "next": "It is working now. Spawn the others, tell the developer who does what, and end your turn: you are woken when a worker finishes or asks you something.",
+            "next": "It is working now. Spawn the other parts, one worker each, tell the developer who does what, and end your turn: you are woken when a worker finishes or asks you something. Do not do their work.",
         });
         if !made.warnings.is_empty() {
             reply["warnings"] = json!(made.warnings);

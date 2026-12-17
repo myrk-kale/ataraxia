@@ -405,6 +405,7 @@ export function Chat({
           provider={chat?.provider ?? null}
           profile={chat?.profile ?? null}
           agents={agents}
+          agentLocked={chat?.multitask === true}
           onPickAgent={(provider, profile) => void handlePickAgent(provider, profile)}
           model={chat?.model ?? null}
           models={state.options?.models ?? []}

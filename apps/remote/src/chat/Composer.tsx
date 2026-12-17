@@ -51,6 +51,7 @@ export function Composer({
   onPickModel,
   onPickEffort,
   onPickAgent,
+  agentLocked = false,
 }: {
   sessionId: string;
   provider: RemoteProvider | null;
@@ -68,6 +69,8 @@ export function Composer({
   onPickModel?: (model: string | null) => void;
   onPickEffort?: (effort: string | null) => void;
   onPickAgent?: (provider: RemoteProvider, profile: string | null) => void;
+  /** The chat is on a Multitask run: its agent stays as it is. */
+  agentLocked?: boolean;
 }) {
   const [draftState, setDraftState] = useState(() => ({ id: sessionId, text: loadDraft(sessionId) }));
   const text = draftState.id === sessionId ? draftState.text : loadDraft(sessionId);
@@ -265,8 +268,14 @@ export function Composer({
               <QuietSelect
                 aria-label="Agent and profile"
                 icon={<ProviderMark provider={provider} size={17} />}
-                disabled={busy || disabled}
-                title={busy ? "Wait for the current turn to finish" : "Move this chat to another agent or profile"}
+                disabled={busy || disabled || agentLocked}
+                title={
+                  agentLocked
+                    ? "The agent can't change during Multitask"
+                    : busy
+                      ? "Wait for the current turn to finish"
+                      : "Move this chat to another agent or profile"
+                }
                 value={agentValue(provider, profile)}
                 onChange={(value) => {
                   const next = parseAgentValue(value);

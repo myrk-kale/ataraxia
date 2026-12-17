@@ -32,6 +32,8 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "chats_search"
         | "chats_read"
         | "workbench_check"
+        | "checklist_read"
+        | "checklist_write"
         | "subagent_harnesses"
         | "subagent_check"
         | "ask_user"

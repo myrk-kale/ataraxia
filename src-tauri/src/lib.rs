@@ -136,6 +136,7 @@ pub fn run() {
             tauri_api::agent_queue_set_paused,
             tauri_api::schedule_list,
             tauri_api::monitor_list,
+            tauri_api::checklist_list,
             tauri_api::monitor_cancel,
             tauri_api::schedule_cancel,
             tauri_api::agent_queue_send_now,
