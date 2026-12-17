@@ -51,6 +51,10 @@ you are about to draw an SVG, or you have a file to hand over, even if nobody as
 - `worktrees.md`: how to make and remove git worktrees with `git parhel`, which Ataraxia carries: what
   it copies, what to check first, what each error means and what must never be done on your own. Read
   it before you make a worktree, without waiting for a yes to anything.
+- `checks.md`: the repository's linters (`.agents/linters`, ast-grep rules) and judges
+  (`.agents/judges`, criteria a model applies), what happens when they find something, and how to
+  write one. Read it when the developer asks for a rule or a check, or when a message from
+  Ataraxia reports what they found, without waiting for a yes to anything.
 - `queue.md`: how to hold the developer's message queue when something you were asked to do is left
   undone. The preamble already says when; read it for the details.
 

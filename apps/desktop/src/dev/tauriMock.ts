@@ -871,9 +871,36 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
             { path: "src/studio/documents/repositories.py", old_path: null, change: "modified", additions: 3, deletions: 1, binary: false },
             { path: "src/studio/documents/worker.py", old_path: null, change: "added", additions: 4, deletions: 0, binary: false },
             { path: "tests/documents/test_async.py", old_path: null, change: "added", additions: 2, deletions: 0, binary: false },
+            { path: ".agents/linters/python.yml", old_path: null, change: "added", additions: 9, deletions: 0, binary: false },
           ],
         }],
       }];
+    case "chat_checks": {
+      const sessionId = (args?.sessionId as string) ?? "s1";
+      const run = { sessionId, turnId: "t1", createdAt: "2026-01-01T00:00:00Z", files: 4, sent: true };
+      return {
+        repositories: [{
+          name: "studio",
+          linters: [
+            { id: "no-bare-except", file: ".agents/linters/python.yml", language: "Python", severity: "error", message: "Catch the error you expect" },
+            { id: "no-print", file: ".agents/linters/python.yml", language: "Python", severity: "warning", message: "Use the logger" },
+            { id: "core-no-apps", file: ".agents/linters/modules.yml", language: "Python", severity: "error", message: "core must not import apps" },
+          ],
+          judges: [
+            { name: "naming", file: ".agents/judges/naming.md", description: "Names say what a thing is, not where it is used", paths: [] },
+            { name: "no-shims", file: ".agents/judges/no-shims.md", description: "No adapters kept for an old caller", paths: ["src/**"] },
+          ],
+          instructions: ["AGENTS.md"],
+          skills: ["release", "migrations"],
+          problems: [],
+        }],
+        linted: { ...run, id: "lint-1", kind: "linter", checks: 3, findings: [
+          { kind: "linter", check: "no-print", repository: "studio", path: "src/studio/documents/worker.py", line: 4, severity: "warning", message: "Use the logger" },
+        ] },
+        judged: null,
+        judging: ["no-shims"],
+      };
+    }
     case "chat_change_diff":
       return args?.path === "src/studio/documents/worker.py"
         ? "@@ -0,0 +1,4 @@\n+async def dispatch(job_id: int) -> None:\n+    await worker.enqueue(job_id)\n+\n+# progress is persisted by the worker\n"

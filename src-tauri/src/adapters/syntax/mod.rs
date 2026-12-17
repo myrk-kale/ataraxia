@@ -6,6 +6,7 @@
 use tree_sitter::{Language, Node, Parser};
 
 mod facts;
+mod linters;
 
 use crate::domain::Symbol;
 use crate::ports::{CodeReference, CodeStructure, Syntax};
@@ -75,6 +76,14 @@ impl Syntax for TreeSitterSyntax {
 
     fn code_structure(&self, path: &str, text: &str) -> Option<CodeStructure> {
         self.parse(path, text, true)
+    }
+
+    fn run_linters(
+        &self,
+        linters: &[(String, String)],
+        files: &[(String, String)],
+    ) -> crate::domain::LinterRun {
+        linters::run(linters, files)
     }
 }
 
@@ -293,7 +302,7 @@ impl Walker<'_> {
 
     fn rust(&self, node: Node, kind: &str, parent: Option<&str>) -> Option<Found> {
         let public = (0..node.child_count()).any(|index| {
-            node.child(index as u32)
+            node.child(index)
                 .is_some_and(|child| child.kind() == "visibility_modifier")
         });
         let simple = |kind: &'static str, container: bool| -> Option<Found> {
@@ -491,7 +500,7 @@ impl Walker<'_> {
     fn java(&self, node: Node, kind: &str) -> Option<Found> {
         let name = self.field_text(node, "name")?;
         let modifiers = (0..node.child_count())
-            .filter_map(|index| node.child(index as u32))
+            .filter_map(|index| node.child(index))
             .find(|child| child.kind() == "modifiers")
             .map(|child| self.text(child))
             .unwrap_or_default();

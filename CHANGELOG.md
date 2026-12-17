@@ -12,6 +12,19 @@ are the section of this file for its version.
 - Claude Code, Codex, Cursor, Grok Build and Antigravity use their native sandboxes by default. OpenCode runs in Ataraxia's OS sandbox with network access for its provider. Its native shell is disabled, and Ataraxia reviews all shell commands through MCP.
 - Every harness can run commands and scripts needing network access or approved CLIs through the `run_outside_sandbox` MCP tool, which executes inside Ataraxia's OS sandbox with network open, workspace-write isolation, filtered `PATH`, and credentials unlocked only for approved CLIs.
 - All remaining Ataraxia agent capabilities (artifacts, decisions, review comments and priorities, schedules, monitors, queue pause, file sharing, tasks) are now exposed as native tools on the `ataraxia` MCP server.
+- Checks that each repository keeps for its agents in `.agents/`. A linter is an ast-grep rule in
+  `.agents/linters/*.yml` (TypeScript, TSX, JavaScript, Rust, Python, Go and Java, scoped with `files` and
+  `ignores`, so a rule can also keep modules apart by path). Linters run on the files the agent changed at the end
+  of each turn, and errors and warnings go back to the agent at once, at most twice in a row. A judge is a
+  criterion in Markdown in `.agents/judges/*.md`, for what a pattern cannot see (naming, shims, protocols made up
+  in place of the ones there are). When the work is done, a model applies each judge to the change in the
+  background and what fails goes to the agent as a note. The agent is told how to write both, and to write one
+  only when you ask for it.
+- A Checks panel in the empty side of the chat counts the linters, judges, skills and instruction files of the
+  chat's repositories and says how the last pass went. It opens to the findings and the lists. When the window is
+  narrow, it is a button in the header.
+- In the list of changed files, the files agents read or are checked against (`.agents/`, `AGENTS.md`, `CLAUDE.md`)
+  come first and say "For agents".
 
 ### Changed
 

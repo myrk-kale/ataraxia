@@ -528,6 +528,9 @@ pub enum InsightEvent {
     /// A chat has a new list of the files its agent changed.
     #[serde(rename_all = "camelCase")]
     ChangeSummary { session_id: SessionId },
+    /// The checks of a chat ran, or a judge started or finished.
+    #[serde(rename_all = "camelCase")]
+    Checks { session_id: SessionId },
     #[serde(rename_all = "camelCase")]
     DecisionThread { decision_id: DecisionId },
     #[serde(rename_all = "camelCase")]

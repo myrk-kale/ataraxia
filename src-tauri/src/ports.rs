@@ -350,6 +350,17 @@ pub trait Syntax: Send + Sync {
             references: Vec::new(),
         })
     }
+
+    /// Runs linter rules over files. `linters` are the files of `.agents/linters` (path and
+    /// YAML, ast-grep's rule format, several rules apart by `---`), `files` the files to check
+    /// (path relative to the repository and text). The findings come without a repository.
+    fn run_linters(
+        &self,
+        _linters: &[(String, String)],
+        _files: &[(String, String)],
+    ) -> crate::domain::LinterRun {
+        crate::domain::LinterRun::default()
+    }
 }
 
 pub struct CodeStructure {
