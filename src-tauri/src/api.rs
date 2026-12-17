@@ -9,6 +9,7 @@
 //! The server speaks only what `curl` needs: HTTP/1.1, one request per connection, JSON in and out.
 
 mod chats;
+mod checklist;
 pub(crate) mod mcp;
 pub(crate) use mcp::CODE_GRAPH_INSTRUCTIONS;
 
@@ -580,8 +581,8 @@ pub trait Workbench: Send + Sync {
     fn post(&self, session: SessionId, args: &Value) -> Result<Value>;
     /// The manager makes a worker.
     fn spawn(&self, session: SessionId, args: &Value) -> Result<Value>;
-    /// The manager ends the run once its work is merged, and what is merged is cleared away.
-    fn finish(&self, session: SessionId, args: &Value) -> Result<Value>;
+    /// The manager clears away the workers that are merged; the run stays open.
+    fn cleanup(&self, session: SessionId, args: &Value) -> Result<Value>;
 }
 
 /// Agents of other harnesses that a chat's agent calls on, as the tools an agent calls.
@@ -3432,11 +3433,11 @@ mod tests {
             Ok(json!({ "spawned": args["name"] }))
         }
 
-        fn finish(&self, session: SessionId, args: &Value) -> Result<Value> {
+        fn cleanup(&self, session: SessionId, args: &Value) -> Result<Value> {
             self.calls
                 .lock()
-                .push((session, "finish".into(), args.clone()));
-            Ok(json!({ "ended": true, "removed": ["money"] }))
+                .push((session, "cleanup".into(), args.clone()));
+            Ok(json!({ "run_open": true, "removed": ["money"] }))
         }
     }
 
@@ -3471,7 +3472,7 @@ mod tests {
                 "workbench_check",
                 "workbench_post",
                 "workbench_spawn",
-                "workbench_finish"
+                "workbench_cleanup"
             ]
         );
         assert_eq!(names(&reader), ["workbench_check"]);
@@ -3480,7 +3481,7 @@ mod tests {
             tool_call(&server, &reader, "workbench_check", json!({ "full": true }));
         assert!(!failed);
         assert_eq!(read["workbench"], "Nothing new.");
-        for tool in ["workbench_post", "workbench_spawn", "workbench_finish"] {
+        for tool in ["workbench_post", "workbench_spawn", "workbench_cleanup"] {
             let (message, denied) = tool_call(
                 &server,
                 &reader,
@@ -3508,9 +3509,9 @@ mod tests {
         );
         assert!(!failed);
         assert_eq!(spawned["spawned"], "money");
-        let (finished, failed) = tool_call(&server, &writer, "workbench_finish", json!({}));
+        let (cleaned, failed) = tool_call(&server, &writer, "workbench_cleanup", json!({}));
         assert!(!failed);
-        assert_eq!(finished["removed"], json!(["money"]));
+        assert_eq!(cleaned["removed"], json!(["money"]));
         // What the board refuses comes back as a reason the agent can act on.
         let (reason, failed) = tool_call(
             &server,
@@ -4544,10 +4545,12 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         assert!(
-            names.iter().all(|name| name.starts_with("chats_")),
+            names
+                .iter()
+                .all(|name| name.starts_with("chats_") || name.starts_with("checklist_")),
             "{names:?}"
         );
-        assert_eq!(names.len(), 3);
+        assert_eq!(names.len(), 5);
         let (message, denied) = tool_call(&server, &writer, "memory_search", json!({}));
         assert!(denied);
         assert!(message.as_str().unwrap().contains("switched off"));
@@ -4593,6 +4596,71 @@ mod tests {
             "chats_read",
             json!({ "chat": sibling.0.to_string() }),
         );
+        assert!(failed);
+    }
+
+    #[test]
+    fn a_chat_keeps_a_checklist_through_its_tools() {
+        let (db, a, ..) = seeded();
+        let server = start(&db);
+        let writer = server.issue_token(a, true).token;
+        let reader = server.issue_token(a, false).token;
+        let names = |token: &str| -> Vec<String> {
+            rpc(&server, token, 1, "tools/list", json!({})).body["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert!(names(&writer).contains(&"checklist_write".to_string()));
+        assert!(names(&reader).contains(&"checklist_read".to_string()));
+        assert!(!names(&reader).contains(&"checklist_write".to_string()));
+        let hello = rpc(&server, &writer, 2, "initialize", json!({}));
+        assert!(
+            hello.body["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("checklist_write")
+        );
+
+        let (stored, failed) = tool_call(
+            &server,
+            &writer,
+            "checklist_write",
+            json!({ "items": [
+                { "text": "make the delay configurable", "origin": "developer", "status": "in_progress" },
+                { "text": "add a test" },
+                { "text": "rename it", "status": "dropped" }
+            ] }),
+        );
+        assert!(!failed, "{stored}");
+        assert_eq!(stored["open"], 2);
+        assert_eq!(stored["items"][1]["id"], "c2");
+        assert_eq!(stored["items"][1]["status"], "pending");
+        let (read, failed) = tool_call(&server, &reader, "checklist_read", json!({}));
+        assert!(!failed);
+        assert_eq!(read, stored);
+
+        // A list the tool refuses leaves the stored one as it was.
+        let (message, failed) = tool_call(
+            &server,
+            &writer,
+            "checklist_write",
+            json!({ "items": [{ "text": "x".repeat(201) }] }),
+        );
+        assert!(failed, "{message}");
+        let (_, failed) = tool_call(&server, &reader, "checklist_write", json!({ "items": [] }));
+        assert!(!names(&reader).contains(&"checklist_write".to_string()));
+        assert!(failed, "a read-only token cannot write");
+        let (read, _) = tool_call(&server, &reader, "checklist_read", json!({}));
+        assert_eq!(read["items"].as_array().unwrap().len(), 3);
+
+        // A helper chat has none.
+        let (helper, _) = chat_in_workspace(&db, a, SessionKind::Btw, None);
+        let token = server.issue_token(helper, true).token;
+        assert!(!names(&token).contains(&"checklist_write".to_string()));
+        let (_, failed) = tool_call(&server, &token, "checklist_read", json!({}));
         assert!(failed);
     }
 

@@ -1145,6 +1145,7 @@ impl AgentHost {
         text: &str,
         mut uploads: Vec<ImageUpload>,
         human: bool,
+        hidden: bool,
     ) -> Result<TurnId> {
         let text = text.trim();
         if text.is_empty() && uploads.is_empty() {
@@ -1189,7 +1190,11 @@ impl AgentHost {
             }
         }
         let turn_id = TurnId::new();
-        let role = if !human
+        // A hidden message reaches the agent like any other and is kept apart in the transcript, so
+        // the windows can skip it.
+        let role = if hidden {
+            ChatRole::Notice
+        } else if !human
             && self
                 .inner
                 .store
@@ -1197,7 +1202,8 @@ impl AgentHost {
                 .is_some_and(|session| {
                     session.provider == ProviderKind::Antigravity
                         && session.kind != crate::domain::SessionKind::Analysis
-                }) {
+                })
+        {
             ChatRole::System
         } else {
             ChatRole::User
@@ -2647,7 +2653,11 @@ impl AgentRuntime for AgentHost {
     }
 
     fn prompt(&self, session_id: &SessionId, text: &str) -> Result<TurnId> {
-        self.send_prompt(session_id, text, Vec::new(), false)
+        self.send_prompt(session_id, text, Vec::new(), false, false)
+    }
+
+    fn prompt_hidden(&self, session_id: &SessionId, text: &str) -> Result<TurnId> {
+        self.send_prompt(session_id, text, Vec::new(), false, true)
     }
 
     fn prompt_with_images(
@@ -2656,7 +2666,7 @@ impl AgentRuntime for AgentHost {
         text: &str,
         images: Vec<ImageUpload>,
     ) -> Result<TurnId> {
-        self.send_prompt(session_id, text, images, true)
+        self.send_prompt(session_id, text, images, true, false)
     }
 
     fn attachment(&self, session_id: &SessionId, id: &str) -> Result<String> {

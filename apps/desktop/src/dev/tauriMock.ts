@@ -890,6 +890,14 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     }
     case "schedule_list": return [];
     case "schedule_cancel": return [];
+    case "checklist_list": return [
+      { id: "c1", text: "Make the retry delay configurable", status: "done", origin: "developer" },
+      { id: "c2", text: "Read the dispatcher and find where the delay is set", status: "done", origin: "plan" },
+      { id: "c3", text: "Add the setting and use it in the dispatcher", status: "in_progress", origin: "plan" },
+      { id: "c4", text: "Cover it with a test", status: "pending", origin: "plan" },
+      { id: "c5", text: "Which default should it have? Waiting for the developer", status: "blocked", origin: "plan" },
+      { id: "c6", text: "Rename the old constant", status: "dropped", origin: "plan" },
+    ];
     case "monitor_list": return [];
     case "monitor_cancel": return null;
     case "agent_queue_remove": {

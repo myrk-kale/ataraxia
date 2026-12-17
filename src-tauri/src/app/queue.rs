@@ -46,6 +46,8 @@ struct Entry {
     text: String,
     images: Vec<ImageUpload>,
     human: bool,
+    /// Goes to the agent and is not shown, in the transcript or in the queue.
+    hidden: bool,
 }
 
 impl Entry {
@@ -61,7 +63,12 @@ impl Entry {
 impl QueueState {
     pub(crate) fn view(&self) -> MessageQueue {
         MessageQueue {
-            items: self.items.iter().map(Entry::view).collect(),
+            items: self
+                .items
+                .iter()
+                .filter(|entry| !entry.hidden)
+                .map(Entry::view)
+                .collect(),
             // What the person held shows at once; what the agent asked to hold only when its
             // turn has ended.
             paused: self.paused || self.user_hold,
@@ -150,6 +157,15 @@ impl Engine {
             .unwrap_or_else(empty_view)
     }
 
+    /// Whether nothing is queued for the chat, not even a message the window does not show, and
+    /// the queue is not held, so a message sent now goes out at once.
+    pub(crate) fn queue_is_clear(&self, session_id: SessionId) -> bool {
+        self.queues
+            .lock()
+            .get(&session_id)
+            .is_none_or(|state| state.items.is_empty() && !state.paused && !state.user_hold)
+    }
+
     /// Adds a message to the end of the queue. If the agent turned out to be free already, it
     /// goes out at once.
     pub fn enqueue(
@@ -158,11 +174,20 @@ impl Engine {
         text: &str,
         images: Vec<ImageUpload>,
     ) -> Result<MessageQueue> {
-        self.enqueue_entry(session_id, text, images, true)
+        self.enqueue_entry(session_id, text, images, true, false)
     }
 
     pub(crate) fn enqueue_notice(&self, session_id: SessionId, text: &str) -> Result<MessageQueue> {
-        self.enqueue_entry(session_id, text, Vec::new(), false)
+        self.enqueue_entry(session_id, text, Vec::new(), false, false)
+    }
+
+    /// Like [`Self::enqueue_notice`], for a message the developer is not shown.
+    pub(crate) fn enqueue_hidden_notice(
+        &self,
+        session_id: SessionId,
+        text: &str,
+    ) -> Result<MessageQueue> {
+        self.enqueue_entry(session_id, text, Vec::new(), false, true)
     }
 
     fn enqueue_entry(
@@ -171,6 +196,7 @@ impl Engine {
         text: &str,
         images: Vec<ImageUpload>,
         human: bool,
+        hidden: bool,
     ) -> Result<MessageQueue> {
         let text = text.trim();
         if text.is_empty() && images.is_empty() {
@@ -189,6 +215,7 @@ impl Engine {
                 text: text.to_string(),
                 images,
                 human,
+                hidden,
             });
             state.view()
         };
@@ -266,6 +293,7 @@ impl Engine {
                     text: format!("I declined the last permission request. {instruction}"),
                     images: Vec::new(),
                     human: true,
+                    hidden: false,
                 });
                 state.force = true;
                 state.view()
@@ -394,6 +422,7 @@ impl Engine {
                 text: text.to_string(),
                 images: Vec::new(),
                 human: false,
+                hidden: false,
             });
             state.force = true;
             state.view()
@@ -539,8 +568,11 @@ impl Engine {
         }
         self.turn_started(session_id);
         let sent = if item.human {
+            self.checklist_developer_spoke(session_id);
             self.runtime
                 .prompt_with_images(&session_id, &item.text, item.images.clone())
+        } else if item.hidden {
+            self.runtime.prompt_hidden(&session_id, &item.text)
         } else {
             self.runtime.prompt(&session_id, &item.text)
         };
@@ -576,6 +608,7 @@ mod tests {
             text: "next".into(),
             images: Vec::new(),
             human: true,
+            hidden: false,
         });
         let queued = state.view();
         // The message went out: the empty queue that follows must win over the copy above,
@@ -585,5 +618,21 @@ mod tests {
         assert!(queued.revision > 0);
         assert!(sent.revision > queued.revision);
         assert!(read_again.revision > sent.revision);
+    }
+
+    #[test]
+    fn a_message_for_the_agent_alone_is_not_in_the_view_of_the_queue() {
+        let mut state = QueueState::default();
+        for (id, hidden) in [("1", true), ("2", false)] {
+            state.items.push_back(Entry {
+                id: id.into(),
+                text: id.into(),
+                images: Vec::new(),
+                human: !hidden,
+                hidden,
+            });
+        }
+        let ids: Vec<String> = state.view().items.into_iter().map(|item| item.id).collect();
+        assert_eq!(ids, ["2"]);
     }
 }
