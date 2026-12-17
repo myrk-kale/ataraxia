@@ -4,6 +4,7 @@ import { chatChangeDiff, type ChangeRepo, type ChangeSummary, type FileChange } 
 import type { ChangedFile } from "../lib/insights";
 import { errorText } from "../lib/useInsightEvents";
 import { Dialog } from "../ui/Overlay";
+import { agentFilesFirst, isAgentFile } from "./agentFiles";
 import { parseUnifiedDiff, rowCount, sideBySide, type DiffHunk } from "./diffHunks";
 
 /** A change that takes more rows than this side by side opens in a window instead of in the list. */
@@ -19,7 +20,8 @@ const CHANGE_LABEL: Record<FileChange, string> = {
 type Entry = { repo: ChangeRepo; file: ChangedFile };
 
 function entriesOf(summary: ChangeSummary): Entry[] {
-  return summary.repositories.flatMap((repo) => repo.files.map((file) => ({ repo, file })));
+  const entries = summary.repositories.flatMap((repo) => repo.files.map((file) => ({ repo, file })));
+  return agentFilesFirst(entries, (entry) => entry.file.path);
 }
 
 function Counts({ additions, deletions }: { additions: number; deletions: number }) {
@@ -120,6 +122,7 @@ function FileRow({ entry, sessionId, showRepository }: { entry: Entry; sessionId
   const { file, repo } = entry;
   const diff = useFileDiff(sessionId, entry, expanded || windowOpen);
   const name = showRepository ? `${repo.name}/${file.path}` : file.path;
+  const forAgents = isAgentFile(file.path);
 
   return (
     <li className="border-t border-cg-line first:border-t-0">
@@ -134,6 +137,11 @@ function FileRow({ entry, sessionId, showRepository }: { entry: Entry; sessionId
           <span className="min-w-0 flex-1 truncate font-mono text-cg-ink" title={name}>
             {name}
           </span>
+          {forAgents ? (
+            <span className="flex-none text-cg-amber-text" title="Agents read this file or are checked against it">
+              For agents
+            </span>
+          ) : null}
           <span className="flex-none text-cg-muted">{CHANGE_LABEL[file.change]}</span>
           <Counts additions={file.additions} deletions={file.deletions} />
         </button>

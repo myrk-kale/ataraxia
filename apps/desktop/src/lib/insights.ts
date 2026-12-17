@@ -289,6 +289,7 @@ export type InsightEvent =
     }
   | { type: "decisions"; sessionId: SessionId }
   | { type: "changeSummary"; sessionId: SessionId }
+  | { type: "checks"; sessionId: SessionId }
   | { type: "cleared"; sessionId: SessionId }
   | { type: "queue"; sessionId: SessionId; queue: MessageQueue }
   | { type: "schedules"; sessionId: SessionId; schedules: Schedule[] }
@@ -322,6 +323,56 @@ export type ChangeSummary = {
 
 export const chatChangeSummaries = (sessionId: SessionId) =>
   invoke<ChangeSummary[]>("chat_change_summaries", { sessionId });
+
+export type CheckKind = "linter" | "judge";
+
+/** Something a linter or a judge of `.agents/` found in what the agent changed. */
+export type Finding = {
+  kind: CheckKind;
+  check: string;
+  repository: string;
+  path: string;
+  line: number | null;
+  severity: "error" | "warning" | "info" | "hint" | string;
+  message: string;
+};
+
+export type LinterRule = { id: string; file: string; language: string; severity: string; message: string };
+export type Judge = { name: string; file: string; description: string; paths: string[] };
+
+/** What one repository gives its agents: checks, instruction files and skills. */
+export type RepositoryChecks = {
+  name: string;
+  linters: LinterRule[];
+  judges: Judge[];
+  instructions: string[];
+  skills: string[];
+  problems: string[];
+};
+
+/** One pass of the linters, or of the judges, over a chat's work. */
+export type ChecksRun = {
+  id: string;
+  sessionId: SessionId;
+  turnId: string | null;
+  kind: CheckKind;
+  createdAt: string;
+  checks: number;
+  files: number;
+  findings: Finding[];
+  /** Whether the findings went back to the agent. */
+  sent: boolean;
+};
+
+export type ChecksStatus = {
+  repositories: RepositoryChecks[];
+  linted: ChecksRun | null;
+  judged: ChecksRun | null;
+  /** Judges reading the change now. */
+  judging: string[];
+};
+
+export const chatChecks = (sessionId: SessionId) => invoke<ChecksStatus>("chat_checks", { sessionId });
 
 /** The unified diff (hunks with context) of one file of a list. */
 export const chatChangeDiff = (sessionId: SessionId, repo: ChangeRepo, path: string) =>

@@ -89,4 +89,26 @@ describe("ChangesCard", () => {
     expect(invoke).not.toHaveBeenCalled();
     view.unmount();
   });
+  it("puts the files agents read first and says so in words", async () => {
+    const summary: ChangeSummary = {
+      ...SUMMARY,
+      repositories: [{
+        ...SUMMARY.repositories[0]!,
+        files: [
+          { path: "src/app.ts", old_path: null, change: "modified", additions: 2, deletions: 1, binary: false },
+          { path: ".agents/linters/no-any.yml", old_path: null, change: "added", additions: 6, deletions: 0, binary: false },
+          { path: "AGENTS.md", old_path: null, change: "modified", additions: 1, deletions: 0, binary: false },
+        ],
+      }],
+    };
+    const view = await mount(<ChangesCard latest sessionId="s" summary={summary} />);
+    const rows = [...view.host.querySelectorAll("li")].map((row) => row.textContent ?? "");
+    expect(rows[0]).toContain(".agents/linters/no-any.yml");
+    expect(rows[0]).toContain("For agents");
+    expect(rows[1]).toContain("AGENTS.md");
+    expect(rows[1]).toContain("For agents");
+    expect(rows[2]).toContain("src/app.ts");
+    expect(rows[2]).not.toContain("For agents");
+    view.unmount();
+  });
 });
