@@ -25,6 +25,10 @@ are the section of this file for its version.
   narrow, it is a button in the header.
 - In the list of changed files, the files agents read or are checked against (`.agents/`, `AGENTS.md`, `CLAUDE.md`)
   come first and say "For agents".
+- Every chat has a checklist its agent keeps: what you asked and the steps it will take. When a turn ends with
+  items still open, Ataraxia tells the agent so with a message you do not see, so a model that stops early carries
+  on; it stops after you cancel, when the agent ends on a question, or after three reminders with no progress. A
+  quiet `2/5` above the composer opens the list.
 
 ### Changed
 
@@ -33,15 +37,31 @@ are the section of this file for its version.
 - Ataraxia's two-stage evaluator reviews external MCP tool calls for Antigravity, Cursor, Grok Build and OpenCode. Claude Code and Codex use their native permission flows for these calls.
 - The fast filter can approve only verified read-only commands. Other approvals go through structured review. The evaluator checks browser actions, JavaScript and requests to reveal secrets, and uses the parent conversation for delegated work.
 - Ataraxia reviews `run_outside_sandbox` and `monitor_add` for every harness except Claude Code in auto mode, which uses its own classifier.
+- Multitask stays on until you end it: the manager can no longer end the run. When the work is merged it clears
+  away the finished workers (`workbench_cleanup`) and the run goes on for your next request.
+- The manager plans in a few lines, hands every part to a worker, even a single one, and does not implement
+  anything itself: it merges, runs the final checks and publishes when you ask. Ataraxia reminds it when a turn
+  ends with no worker made, or when it changed files while its workers were working.
+- Workers start on a cheaper model of the manager's agent: Haiku for Claude Code, the newest Luna for Codex, a
+  Flash or Lite model for Antigravity, a Fast model for Grok Build, and the manager's own model for OpenCode. The
+  manager can pick another model of the same agent for a worker.
+- The chats list (and the phone's) shows a Multitask run as its manager alone; a worker waiting for your approval
+  shows on the manager's row.
+- In the row of subagents and workers, the main chat and Stop stay in place while the rest scrolls sideways,
+  without a scrollbar, with a fade on the side that has more.
 
 ### Fixed
 
 - Fixed horizontal overflow and hidden Save/Cancel actions in the MCP server granular tool permissions dialog when servers return long tool descriptions.
+- Stopping a Multitask manager stops its workers too, including the ones waiting for a usage limit to reset.
+- The agent of a chat on a Multitask run can no longer be switched to another one, which broke the run; the
+  model can still change.
 
 ### Removed
 
 - The local `/v1/*` REST API and the `ATARAXIA_API_URL` / `ATARAXIA_API_TOKEN` shell environment variables (and retired `guide/api.md`): all agent interaction with Ataraxia now goes strictly through MCP (`/mcp` and `/mcp/servers`).
 - The legacy simple permission reviewer (`autoreview.rs` and `vouches_for`), replaced by the two-stage contextual evaluator.
+
 
 ## [0.49.0] - 2026-12-16
 

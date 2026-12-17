@@ -58,7 +58,7 @@ pub(super) fn entries(items: &[ChatItem], tools: bool) -> Vec<Entry> {
                     ChatRole::User => "user",
                     ChatRole::Assistant => "agent",
                     ChatRole::System => "system",
-                    ChatRole::Reasoning => return None,
+                    ChatRole::Reasoning | ChatRole::Notice => return None,
                 };
                 Some(Entry {
                     index,

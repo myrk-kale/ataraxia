@@ -3,7 +3,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { ProviderUsage } from "./usage";
 import type { ChatSession, ProviderKind, SessionId, SessionStatus, WorkspaceId } from "./workspace";
 
-export type ChatRole = "user" | "assistant" | "reasoning" | "system";
+/** `notice` is a message the app sent the agent that the developer is not shown (see `shownItems`). */
+export type ChatRole = "user" | "assistant" | "reasoning" | "system" | "notice";
 export type ToolStatus = "running" | "done" | "failed";
 
 /** A picture attached to a message. The file stays in the app; `agentAttachment` reads it. */
@@ -535,6 +536,20 @@ export type Monitor = {
   started_at: number;
 };
 
+export type ChecklistStatus = "pending" | "in_progress" | "done" | "blocked" | "dropped";
+
+/** One item of the checklist an agent keeps for its chat: `developer` is something they asked for, `plan` a step the agent decided on. */
+export type ChecklistItem = {
+  id: string;
+  text: string;
+  status: ChecklistStatus;
+  origin: "developer" | "plan";
+};
+
+export function checklistList(sessionId: SessionId) {
+  return invoke<ChecklistItem[]>("checklist_list", { sessionId });
+}
+
 export function monitorList(sessionId: SessionId) {
   return invoke<Monitor[]>("monitor_list", { sessionId });
 }
@@ -826,6 +841,13 @@ export function applySubagent(
   });
 }
 
+const isNotice = (item: ChatItem) => item.kind === "message" && item.role === "notice";
+
+/** The items of a transcript the developer sees: the app's hidden messages to the agent are left out. */
+function shownItems(items: ChatItem[]): ChatItem[] {
+  return items.some(isNotice) ? items.filter((item) => !isNotice(item)) : items;
+}
+
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case "loaded":
@@ -833,9 +855,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         rateLimitAt: action.snapshot.rateLimitAt ?? state.rateLimitAt,
         lastSeq: state.lastSeq,
         contextUsage: action.snapshot.contextUsage ?? null,
-        items: action.snapshot.items,
+        items: shownItems(action.snapshot.items),
         subagents: action.snapshot.subagents ?? [],
-        restoredCount: action.snapshot.restoredCount,
+        restoredCount: action.snapshot.restoredCount - action.snapshot.items.slice(0, action.snapshot.restoredCount).filter(isNotice).length,
         status: action.snapshot.status,
         pending: action.snapshot.pendingPermission,
         error: null,
@@ -888,6 +910,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
           // was answered (or the turn ended), so the prompt has nothing left to ask.
           return { ...state, pending: event.status === "waiting-permission" ? state.pending : null, status: event.status, rateLimitAt: event.status === "working" ? null : state.rateLimitAt };
         case "delta": {
+          if (event.role === "notice") {
+            return state;
+          }
           const taken = event.role === "user" ? reconcile(state.items, event.text, event.turnId, event.images) : null;
           return {
             ...state,

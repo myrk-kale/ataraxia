@@ -447,4 +447,25 @@ describe("an event that reaches the chat twice", () => {
     state = chatReducer(state, { type: "event", event: user });
     expect(state.items.filter((item) => item.kind === "message" && item.role === "user")).toHaveLength(1);
   });
+
+  it("does not show a message the app sent the agent without telling the developer", () => {
+    const state = apply(initialChatState, { type: "delta", sessionId: "s1", turnId: "t1", role: "notice", text: "[Checklist] items are open" });
+    expect(state.items).toEqual([]);
+    const reloaded = chatReducer(initialChatState, {
+      type: "loaded",
+      snapshot: {
+        items: [
+          { kind: "message", id: "a", role: "assistant", text: "earlier", turnId: "t0" },
+          { kind: "message", id: "n", role: "notice", text: "[Checklist] items are open", turnId: "t1" },
+          { kind: "message", id: "b", role: "assistant", text: "later", turnId: "t2" },
+        ],
+        subagents: [],
+        restoredCount: 2,
+        status: "ready",
+        pendingPermission: null,
+      },
+    });
+    expect(reloaded.items.map((item) => item.kind === "message" && item.text)).toEqual(["earlier", "later"]);
+    expect(reloaded.restoredCount).toBe(1);
+  });
 });

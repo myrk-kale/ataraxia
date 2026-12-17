@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod browser;
 pub mod chat;
+pub mod checklist;
 pub mod checks;
 pub mod document;
 pub mod error;
@@ -29,6 +30,7 @@ pub use chat::{
     PendingPermission, PermissionDecision, PermissionQuestion, PermissionRequestId, QuestionOption,
     SubagentRecord, SubagentStatus, SubagentUpdate, ToolCallId, ToolCallRecord, ToolStatus,
 };
+pub use checklist::{ChecklistItem, ChecklistOrigin, ChecklistStatus};
 pub use checks::{
     CheckKind, ChecksRun, ChecksStatus, Finding, Judge, LinterRule, LinterRun, RepositoryChecks,
 };
