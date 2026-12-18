@@ -2,7 +2,8 @@ name: Homebrew
 
 # Publishes Formula/ataraxia.rb (the binary: macOS and Linux) and Casks/ataraxia.rb (the macOS app,
 # which brew puts in Applications) to myrk-kale/homebrew-tap for a released version, after
-# installing them. Called by the release workflow (a release made with
+# checking them: the formula is installed on Linux, and the macOS app is inspected, since no job
+# runs on a Mac. Called by the release workflow (a release made with
 # GITHUB_TOKEN does not trigger `release` events), and can be run by hand for any existing tag.
 on:
   workflow_call:
@@ -60,10 +61,14 @@ jobs:
           path: tap
           if-no-files-found: error
 
+  # There is no Mac to install the cask on. What the cask downloads is checked instead: the file it
+  # names has the checksum it carries, and the app inside is the right one (scripts/check-macos-app.sh).
   verify-macos:
-    name: Install on macOS
+    name: Check the macOS app
     needs: render
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,29 +77,14 @@ jobs:
         with:
           name: tap-files
           path: tap
-      - name: Audit, install and test the formula
+      - name: Check the cask and the app it installs
         run: |
-          brew tap-new --no-git local/verify >/dev/null
-          # Recent Homebrew refuses to load a formula from a tap it does not trust.
-          brew trust local/verify
-          cp tap/Formula/ataraxia.rb "$(brew --repository local/verify)/Formula/"
-          brew audit --strict --online local/verify/ataraxia
-          brew install local/verify/ataraxia
-          brew test local/verify/ataraxia
-      - name: Install the cask and run the app's binary
-        # The formula and the cask have the same name, so the formula goes first.
-        run: |
-          brew uninstall local/verify/ataraxia
-          mkdir -p "$(brew --repository local/verify)/Casks"
-          cp tap/Casks/ataraxia.rb "$(brew --repository local/verify)/Casks/"
-          brew audit --cask --online local/verify/ataraxia || echo "(the cask audit is advisory)"
-          brew install --cask local/verify/ataraxia
-          test -d /Applications/Ataraxia.app
-          scripts/smoke-binary.sh /Applications/Ataraxia.app/Contents/MacOS/ataraxia
-          if xattr /Applications/Ataraxia.app | grep -q com.apple.quarantine; then
-            echo "the app is still quarantined"
-            exit 1
-          fi
+          app="ataraxia-${TAG}-universal-apple-darwin.app.tar.gz"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "${app}*" -D app --clobber
+          (cd app && sha256sum -c "${app}.sha256")
+          grep -q "$(cut -d' ' -f1 "app/${app}.sha256")" tap/Casks/ataraxia.rb
+          ruby -c tap/Casks/ataraxia.rb
+          scripts/check-macos-app.sh "app/${app}" "${TAG#v}"
 
   verify-linux:
     name: Install on Linux
@@ -116,6 +106,7 @@ jobs:
           # Older Homebrew has no `brew trust` and does not need it.
           brew trust local/verify || true
           cp tap/Formula/ataraxia.rb "$(brew --repository local/verify)/Formula/"
+          brew audit --strict --online local/verify/ataraxia
           brew install local/verify/ataraxia
           brew test local/verify/ataraxia
 
