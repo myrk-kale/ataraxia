@@ -116,28 +116,18 @@ def prompt(ident, text):
     elif text == "plan":
         result = request("p1", "cursor/create_plan", {"plan": "Ship the feature"})
         say("plan %s" % result["outcome"]["outcome"])
-    elif text in ("ask-http", "ask-mcp"):
+    elif text == "ask-mcp":
         args = {"question": "Which database?"}
-        url = os.environ["ATARAXIA_API_URL"]
-        headers = {
-            "Authorization": "Bearer " + os.environ["ATARAXIA_API_TOKEN"],
-            "Content-Type": "application/json",
-        }
-        body = args
-        if text == "ask-mcp":
-            server = next(server for server in STATE["mcpServers"] if server["name"] == "ataraxia")
-            url = server["url"]
-            headers = {header["name"]: header["value"] for header in server["headers"]}
-            headers["Content-Type"] = "application/json"
-            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": {"name": "ask_user", "arguments": args}}
-        else:
-            url += "/v1/questions"
+        server = next(server for server in STATE["mcpServers"] if server["name"] == "ataraxia")
+        url = server["url"]
+        headers = {header["name"]: header["value"] for header in server["headers"]}
+        headers["Content-Type"] = "application/json"
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "ask_user", "arguments": args}}
         req = urllib.request.Request(url, json.dumps(body).encode(), headers)
         with urllib.request.urlopen(req, timeout=10) as response:
             answer = json.load(response)
-        if text == "ask-mcp":
-            answer = json.loads(answer["result"]["content"][0]["text"])
+        answer = json.loads(answer["result"]["content"][0]["text"])
         say("answer: " + str(answer["answer"]))
     elif text == "permission":
         result = request("permission-1", "session/request_permission", {
