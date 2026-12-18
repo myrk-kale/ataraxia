@@ -1,4 +1,5 @@
-//! The local HTTP API: lets an agent read and update Ataraxia's artifacts with plain `curl`.
+//! The local MCP server over HTTP: lets an agent interact with Ataraxia and the developer's
+//! configured MCP servers.
 //!
 //! One server runs for the whole app, on `127.0.0.1` with a port the OS picks. Every request
 //! carries `Authorization: Bearer <token>`. A token is bound to one chat session (that session is
@@ -6,7 +7,8 @@
 //! agent process and revokes it when the process goes away. Every authenticated call lands in the
 //! `api_audit` table.
 //!
-//! The server speaks only what `curl` needs: HTTP/1.1, one request per connection, JSON in and out.
+//! Only two paths are served: `/mcp` (the `ataraxia` MCP server) and `/mcp/servers` (the
+//! `ataraxia-mcp` gateway for the developer's own MCP servers).
 
 mod chats;
 pub(crate) mod mcp;
@@ -20,7 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::domain::ids::{CheckpointId, SessionId};
@@ -112,358 +114,6 @@ impl From<Error> for ApiError {
         };
         Self::new(code, error.message)
     }
-}
-
-// ------------------------------------------------------------------ routes
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Endpoint {
-    Index,
-    ListArtifacts,
-    GetArtifact,
-    ListDecisions,
-    GetDecision,
-    RecordDecision,
-    AddDecisionMessage,
-    LinkCommit,
-    CommentUnit,
-    SetPriority,
-    ListSchedules,
-    AddSchedule,
-    CancelSchedule,
-    ListMonitors,
-    AddMonitor,
-    CancelMonitor,
-    PauseQueue,
-    AskUser,
-    ListTasks,
-    GetTask,
-    ShareFile,
-    UnshareFile,
-    McpTools,
-    McpCall,
-    McpResources,
-    McpReadResource,
-    McpPrompts,
-    McpGetPrompt,
-}
-
-pub struct Route {
-    pub endpoint: Endpoint,
-    pub method: &'static str,
-    /// `{name}` segments are parameters, handed to the endpoint as arguments of that name.
-    pub path: &'static str,
-    /// The status of a successful answer.
-    pub status: u16,
-    pub description: &'static str,
-    pub write: bool,
-}
-
-impl Route {
-    fn label(&self) -> String {
-        format!("{} {}", self.method, self.path)
-    }
-}
-
-pub const ROUTES: &[Route] = &[
-    Route {
-        endpoint: Endpoint::AskUser,
-        method: "POST",
-        path: "/v1/questions",
-        status: 200,
-        description: "Ask the developer in the chat and wait for their answer. Body: question, options? [string], multiSelect? (boolean).",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::Index,
-        method: "GET",
-        path: "/v1",
-        status: 200,
-        description: "This list of endpoints.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::ListArtifacts,
-        method: "GET",
-        path: "/v1/artifacts",
-        status: 200,
-        description: "List the artifacts (decisions run, review priority) of this chat. Query: kind=decision|review_priority.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::GetArtifact,
-        method: "GET",
-        path: "/v1/artifacts/{artifact_id}",
-        status: 200,
-        description: "Read one artifact with its content and provenance.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::ListDecisions,
-        method: "GET",
-        path: "/v1/decisions",
-        status: 200,
-        description: "List the engineering decisions of this chat.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::GetDecision,
-        method: "GET",
-        path: "/v1/decisions/{decision_id}",
-        status: 200,
-        description: "Read a decision with its discussion.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::RecordDecision,
-        method: "POST",
-        path: "/v1/decisions",
-        status: 201,
-        description: "Record an engineering decision; the developer approves or rejects it from the chat's Decisions card, and you get one message with the verdicts once all are reviewed. Body: title, summary, type?, context?, rationale?, files? [{path, start_line?, end_line?}], checkpoint_id?. A decision is a choice the reviewer should consciously accept or reject; call it once per decision.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::AddDecisionMessage,
-        method: "POST",
-        path: "/v1/decisions/{decision_id}/messages",
-        status: 201,
-        description: "Add a message to a decision's discussion. Body: text.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::LinkCommit,
-        method: "POST",
-        path: "/v1/decisions/{decision_id}/commits",
-        status: 201,
-        description: "Say that a commit influences a decision, with a note on how. Body: commit (id, short id, branch or tag), note?. Use it after committing work that settles, changes or contradicts a decision.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::CommentUnit,
-        method: "POST",
-        path: "/v1/comments",
-        status: 201,
-        description: "Leave a review comment on a component (function, method, type) of the review queue, or on a line of a file. Body: text, path?, unit?, line?, checkpoint_id?. Use it only when the user asks you to comment on code in the review; the comment is marked as yours.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::SetPriority,
-        method: "PUT",
-        path: "/v1/priority",
-        status: 200,
-        description: "Change where a component sits in the review queue, 0 to 100 (45 or more is High, 20 or more Medium), or put it back with reset. Body: path, unit, score?, reason?, reset?, checkpoint_id?. Use it only when the user asks you to re-prioritise; always give the reason.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::ListSchedules,
-        method: "GET",
-        path: "/v1/schedules",
-        status: 200,
-        description: "List what this chat has scheduled to be sent to you later, soonest first.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::AddSchedule,
-        method: "POST",
-        path: "/v1/schedules",
-        status: 201,
-        description: "Be sent a message later, in this chat: to check a release again, retry in a while, or follow up on something that takes time. Body: prompt (what you will be told when it is time), in_minutes (1 or more, up to 10080) or at (RFC 3339 time), every_minutes? (repeat; expires after 7 days). It works the same for every agent and survives a restart of the app. Do not use your own scheduling tools: they are turned off.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::CancelSchedule,
-        method: "DELETE",
-        path: "/v1/schedules/{schedule_id}",
-        status: 200,
-        description: "Cancel a schedule of this chat, by its id or the first characters of it.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::ListMonitors,
-        method: "GET",
-        path: "/v1/monitors",
-        status: 200,
-        description: "List what this chat is waiting on through monitors that are still running.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::AddMonitor,
-        method: "POST",
-        path: "/v1/monitors",
-        status: 201,
-        description: "Wait on something without holding your turn: a CI run, a build, a deploy. Ataraxia runs the command outside your turn and, when it ends for any reason (finished, failed, timed out, cancelled, or lost because the app restarted), sends you a message with the status and the end of its output, and you get a turn. Body: command (required, run with the shell in this chat's folder), description? (what you wait for, shown to the developer), until? (true: the command is a check that Ataraxia runs again every interval_seconds, and the monitor ends when it exits 0; false or absent: the monitor ends when the command ends), interval_seconds? (2 to 3600, default 15, only with until), timeout_minutes? (1 to 240, default 30; a condition that never comes true ends by timeout and still wakes you). Use this instead of watchers (`gh run watch`, `--watch`, `tail -f`, `while ...; do sleep`): they are refused in the terminal. It works the same for every agent. Up to 5 at once.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::CancelMonitor,
-        method: "DELETE",
-        path: "/v1/monitors/{monitor_id}",
-        status: 200,
-        description: "Cancel a monitor of this chat, by its id or the first characters of it. You are sent the message of its ending, as for any other ending.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::PauseQueue,
-        method: "POST",
-        path: "/v1/queue/pause",
-        status: 200,
-        description: "Hold the developer's message queue because something you were asked to do is left undone (a blocker, a step you could not finish, a question that stops the work). The queue is held when your turn ends and stays held until the developer acts, so the next queued message does not run on top of the problem. Body: reason? (one short sentence of what is pending). Do not call it when the work is done.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::ShareFile,
-        method: "POST",
-        path: "/v1/shares",
-        status: 201,
-        description: "Put a file on offer at a local address so the chat can show it (in an <object>) and the developer can download it. Only a file inside this chat's own folders can be shared, never a secret-looking one or anything in .git. Body: path (absolute, or relative to the chat's working directory), name? (the name it is saved under). Answers with url, download_url, name, mime, size and a `markdown` ```object block to put in your reply. It lasts until the app is closed. See files.md.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::UnshareFile,
-        method: "DELETE",
-        path: "/v1/shares/{share_id}",
-        status: 200,
-        description: "Stop offering a file that was shared.",
-        write: true,
-    },
-    Route {
-        endpoint: Endpoint::ListTasks,
-        method: "GET",
-        path: "/v1/tasks",
-        status: 200,
-        description: "List the developer's own tasks, newest first, each with its number, title, notes and status (draft, ready for development, or done). Query: status=draft|ready|done. The developer names a task by its number (\"#12\"); read it with GET /v1/tasks/12.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::GetTask,
-        method: "GET",
-        path: "/v1/tasks/{number}",
-        status: 200,
-        description: "Read one of the developer's tasks by its number (the 12 of \"#12\"): title, notes and status.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::McpTools,
-        method: "GET",
-        path: "/v1/mcp/tools",
-        status: 200,
-        description: "The developer's MCP servers, which Ataraxia runs for this chat, with their tools. Query: server? (that server's tools with input schemas), tool? (one of them). The same as the list_tools tool of the ataraxia-mcp MCP server.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::McpCall,
-        method: "POST",
-        path: "/v1/mcp/call",
-        status: 200,
-        description: "Call a tool of one of the developer's MCP servers. Body: server, tool, arguments? (object). Answers with the server's result (content, isError). The same as the call_tool tool of the ataraxia-mcp MCP server.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::McpResources,
-        method: "GET",
-        path: "/v1/mcp/resources",
-        status: 200,
-        description: "The resources and resource templates of the developer's MCP servers. Query: server? (one of them). The same as the list_resources tool of the ataraxia-mcp MCP server.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::McpReadResource,
-        method: "GET",
-        path: "/v1/mcp/resource",
-        status: 200,
-        description: "Read a resource of one of the developer's MCP servers. Query: server, uri. Text comes back as text, a picture as a picture, other binary content as the path of a saved file.",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::McpPrompts,
-        method: "GET",
-        path: "/v1/mcp/prompts",
-        status: 200,
-        description: "The prompts of the developer's MCP servers, with their arguments. Query: server? (one of them).",
-        write: false,
-    },
-    Route {
-        endpoint: Endpoint::McpGetPrompt,
-        method: "POST",
-        path: "/v1/mcp/prompt",
-        status: 200,
-        description: "Get a prompt of one of the developer's MCP servers, filled in. Body: server, prompt, arguments? (object of strings).",
-        write: false,
-    },
-];
-
-impl Endpoint {
-    pub fn route(self) -> &'static Route {
-        ROUTES
-            .iter()
-            .find(|route| route.endpoint == self)
-            .expect("every endpoint has a route")
-    }
-}
-
-/// Matches `path` against a route pattern; `Some` holds the values of the `{name}` segments.
-fn match_path(pattern: &'static str, path: &str) -> Option<Vec<(&'static str, String)>> {
-    let mut params = Vec::new();
-    let mut want = pattern.trim_matches('/').split('/');
-    let mut have = path.trim_matches('/').split('/');
-    loop {
-        match (want.next(), have.next()) {
-            (None, None) => return Some(params),
-            (Some(want), Some(have)) if !have.is_empty() => {
-                match want
-                    .strip_prefix('{')
-                    .and_then(|rest| rest.strip_suffix('}'))
-                {
-                    Some(name) => params.push((name, have.to_string())),
-                    None if want == have => {}
-                    None => return None,
-                }
-            }
-            _ => return None,
-        }
-    }
-}
-
-type Params = Vec<(&'static str, String)>;
-
-fn find_route(method: &str, path: &str) -> ApiResult<(&'static Route, Params)> {
-    let mut path_known = false;
-    for route in ROUTES {
-        if let Some(params) = match_path(route.path, path) {
-            path_known = true;
-            if route.method == method {
-                return Ok((route, params));
-            }
-        }
-    }
-    let shown: String = path.chars().take(100).collect();
-    if path_known {
-        Err(ApiError::new(
-            ApiCode::MethodNotAllowed,
-            format!("{method} is not allowed on {shown}"),
-        ))
-    } else {
-        Err(ApiError::new(
-            ApiCode::NotFound,
-            format!("no such endpoint: {shown}"),
-        ))
-    }
-}
-
-fn index() -> Value {
-    let endpoints: Vec<Value> = ROUTES
-        .iter()
-        .filter(|route| route.endpoint != Endpoint::Index)
-        .map(|route| {
-            json!({
-                "method": route.method,
-                "path": route.path,
-                "description": route.description,
-                "write": route.write,
-            })
-        })
-        .collect();
-    json!({ "version": 1, "endpoints": endpoints })
 }
 
 // ------------------------------------------------------------------ service
@@ -787,7 +437,12 @@ impl ApiService {
         let Some(session) = self.db.get_session(self.scope)? else {
             return Err(ApiError::forbidden("The originating chat is unavailable."));
         };
-        if session.provider != crate::domain::agent::ProviderKind::Antigravity {
+        if !matches!(
+            session.provider,
+            crate::domain::agent::ProviderKind::Antigravity
+                | crate::domain::agent::ProviderKind::Cursor
+                | crate::domain::agent::ProviderKind::OpenCode
+        ) {
             return Ok(());
         }
         if crate::evaluator::app_action_allowed(tool, args) {
@@ -799,14 +454,14 @@ impl ApiService {
             ));
         }
         let action = crate::evaluator::action::Action::from_tool_call(tool, args.clone());
-        reviewer
-            .review_action(self.scope, &action, None)
-            .map_err(|reason| {
-                ApiError::forbidden(format!(
-                    "Action refused by Ataraxia's evaluator: {reason}\n{}",
-                    crate::evaluator::REFUSAL_GUIDANCE,
-                ))
-            })
+        match reviewer.review_action(self.scope, &action, None) {
+            crate::ports::ReviewOutcome::Allow => Ok(()),
+            crate::ports::ReviewOutcome::Block(reason)
+            | crate::ports::ReviewOutcome::Ask(reason) => Err(ApiError::forbidden(format!(
+                "Action refused by Ataraxia's evaluator: {reason}\n{}",
+                crate::evaluator::REFUSAL_GUIDANCE,
+            ))),
+        }
     }
 
     pub fn with_mcp_servers(mut self, servers: Option<Arc<dyn McpServers>>) -> Self {
@@ -820,7 +475,7 @@ impl ApiService {
             .ok_or_else(|| not_found("MCP servers are not available here"))
     }
 
-    /// `GET /v1/mcp/tools`, and the `list_tools` tool.
+    /// The `list_tools` tool of `ataraxia-mcp`.
     fn mcp_tools(&self, args: &Value) -> ApiResult<Value> {
         let hub = self.mcp_hub()?;
         let server = args
@@ -840,7 +495,7 @@ impl ApiService {
         }
     }
 
-    /// `GET /v1/mcp/resources`, and the `list_resources` tool.
+    /// The `list_resources` tool of `ataraxia-mcp`.
     fn mcp_resources(&self, args: &Value) -> ApiResult<Value> {
         let server = optional_text(args, "server");
         self.mcp_hub()?
@@ -848,7 +503,7 @@ impl ApiService {
             .map_err(ApiError::invalid)
     }
 
-    /// `GET /v1/mcp/resource`, and the `read_resource` tool.
+    /// The `read_resource` tool of `ataraxia-mcp`.
     fn mcp_read_resource(&self, args: &Value) -> ApiResult<Value> {
         let server = required_text(args, "server")?;
         let uri = required_text(args, "uri")?;
@@ -857,7 +512,7 @@ impl ApiService {
             .map_err(ApiError::invalid)
     }
 
-    /// `GET /v1/mcp/prompts`, and the `list_prompts` tool.
+    /// The `list_prompts` tool of `ataraxia-mcp`.
     fn mcp_prompts(&self, args: &Value) -> ApiResult<Value> {
         let server = optional_text(args, "server");
         self.mcp_hub()?
@@ -865,7 +520,7 @@ impl ApiService {
             .map_err(ApiError::invalid)
     }
 
-    /// `POST /v1/mcp/prompt`, and the `get_prompt` tool.
+    /// The `get_prompt` tool of `ataraxia-mcp`.
     fn mcp_prompt(&self, args: &Value) -> ApiResult<Value> {
         let server = required_text(args, "server")?;
         let prompt = required_text(args, "prompt")?;
@@ -875,7 +530,7 @@ impl ApiService {
             .map_err(ApiError::invalid)
     }
 
-    /// `POST /v1/mcp/call`, and the `call_tool` tool.
+    /// The `call_tool` tool of `ataraxia-mcp`.
     fn mcp_call(&self, args: &Value, call_id: Option<&str>) -> ApiResult<Value> {
         let hub = self.mcp_hub()?;
         let server = args
@@ -1023,14 +678,6 @@ impl ApiService {
         }
     }
 
-    /// Runs an endpoint and records the call in the audit trail.
-    pub fn handle(&self, endpoint: Endpoint, args: &Value) -> ApiResult<Value> {
-        let route = endpoint.route();
-        let outcome = self.call(endpoint, args);
-        self.audit(&route.label(), route.write, &outcome);
-        outcome
-    }
-
     /// Writes one line of the audit trail. `write` says the call was a write; it only counts
     /// when the call went through.
     pub fn audit(&self, label: &str, write: bool, outcome: &ApiResult<Value>) {
@@ -1048,17 +695,8 @@ impl ApiService {
         );
     }
 
-    /// Runs an endpoint without auditing it. A write that went through is announced to the window.
-    pub fn call(&self, endpoint: Endpoint, args: &Value) -> ApiResult<Value> {
-        let outcome = self.dispatch(endpoint, args);
-        if outcome.is_ok() {
-            self.announce(endpoint, args);
-        }
-        outcome
-    }
-
-    /// What an open tab has to be told after `endpoint` wrote something.
-    fn announce(&self, endpoint: Endpoint, args: &Value) {
+    /// What an open tab has to be told after an MCP tool wrote something.
+    fn announce_tool(&self, name: &str, args: &Value) {
         let Some(sink) = &self.sink else { return };
         let session_id = self.scope;
         let decision = || {
@@ -1067,12 +705,12 @@ impl ApiService {
                 .and_then(|id| Uuid::parse_str(id).ok())
                 .map(DecisionId)
         };
-        let events = match endpoint {
-            Endpoint::RecordDecision => vec![InsightEvent::Decisions { session_id }],
-            Endpoint::AddDecisionMessage => decision()
+        let events = match name {
+            "decision_record" => vec![InsightEvent::Decisions { session_id }],
+            "decision_message" => decision()
                 .map(|decision_id| vec![InsightEvent::DecisionThread { decision_id }])
                 .unwrap_or_default(),
-            Endpoint::LinkCommit => decision()
+            "decision_link_commit" => decision()
                 .map(|decision_id| {
                     vec![
                         InsightEvent::Decisions { session_id },
@@ -1081,7 +719,7 @@ impl ApiService {
                 })
                 .unwrap_or_default(),
             // Marks and priorities are read with the checkpoint they belong to.
-            Endpoint::CommentUnit | Endpoint::SetPriority => self
+            "review_comment" | "review_priority" => self
                 .checkpoint_arg(args)
                 .map(|(_, checkpoint)| {
                     vec![InsightEvent::Checkpoint {
@@ -1097,24 +735,14 @@ impl ApiService {
         }
     }
 
-    fn dispatch(&self, endpoint: Endpoint, args: &Value) -> ApiResult<Value> {
-        if endpoint.route().write {
+    fn run_app_tool(&self, name: &str, args: &Value, write: bool) -> ApiResult<Value> {
+        if write {
             self.require_write()?;
         }
         self.session_arg(args)?;
-        if !matches!(endpoint, Endpoint::McpCall) {
-            self.review_agent_action(&endpoint.route().label(), args)?;
-        }
         let now = now_rfc3339()?;
-        match endpoint {
-            Endpoint::Index => Ok(index()),
-            Endpoint::McpTools => self.mcp_tools(args),
-            Endpoint::McpCall => self.mcp_call(args, None),
-            Endpoint::McpResources => self.mcp_resources(args),
-            Endpoint::McpReadResource => self.mcp_read_resource(args),
-            Endpoint::McpPrompts => self.mcp_prompts(args),
-            Endpoint::McpGetPrompt => self.mcp_prompt(args),
-            Endpoint::ListArtifacts => {
+        match name {
+            "artifact_list" => {
                 let session = self.session_arg(args)?;
                 let kind = match args.get("kind").and_then(Value::as_str) {
                     None => None,
@@ -1124,7 +752,7 @@ impl ApiService {
                 };
                 Ok(json!(self.db.list_artifacts(session, kind)?))
             }
-            Endpoint::GetArtifact => {
+            "artifact_get" => {
                 let artifact = self
                     .db
                     .get_artifact(ArtifactId(arg_uuid(args, "artifact_id")?))?
@@ -1132,11 +760,11 @@ impl ApiService {
                 self.in_scope(artifact.session_id)?;
                 Ok(json!(artifact))
             }
-            Endpoint::ListDecisions => {
+            "decision_list" => {
                 let session = self.session_arg(args)?;
                 Ok(json!(self.db.list_decisions(session)?))
             }
-            Endpoint::GetDecision => {
+            "decision_get" => {
                 let id = DecisionId(arg_uuid(args, "decision_id")?);
                 let decision = self
                     .db
@@ -1145,34 +773,40 @@ impl ApiService {
                 self.in_scope(decision.session_id)?;
                 Ok(json!({ "decision": decision, "messages": self.db.list_decision_messages(id)? }))
             }
-            Endpoint::RecordDecision => self.record_decision(args, now),
-            Endpoint::CommentUnit => self.comment_unit(args, now),
-            Endpoint::SetPriority => self.set_priority(args, now),
-            Endpoint::LinkCommit => self.link_commit(args, now),
-            Endpoint::AddDecisionMessage => self.add_decision_message(args, now),
-            Endpoint::ListSchedules => {
+            "decision_record" => self.record_decision(args, now),
+            "decision_message" => self.add_decision_message(args, now),
+            "decision_link_commit" => self.link_commit(args, now),
+            "review_comment" => self.comment_unit(args, now),
+            "review_priority" => self.set_priority(args, now),
+            "schedule_list" => {
                 let session = self.session_arg(args)?;
                 Ok(json!(self.scheduler()?.list(session)))
             }
-            Endpoint::AddSchedule => self.add_schedule(args),
-            Endpoint::CancelSchedule => {
+            "schedule_add" => self.add_schedule(args),
+            "schedule_cancel" => {
                 let session = self.session_arg(args)?;
                 let id = arg_str(args, "schedule_id");
+                if id.is_empty() {
+                    return Err(ApiError::invalid("`schedule_id` is required"));
+                }
                 self.scheduler()?.cancel(session, &id)?;
                 Ok(json!({ "cancelled": id }))
             }
-            Endpoint::ListMonitors => {
+            "monitor_list" => {
                 let session = self.session_arg(args)?;
                 Ok(json!(self.scheduler()?.monitors(session)))
             }
-            Endpoint::AddMonitor => self.add_monitor(args),
-            Endpoint::CancelMonitor => {
+            "monitor_add" => self.add_monitor(args),
+            "monitor_cancel" => {
                 let session = self.session_arg(args)?;
                 let id = arg_str(args, "monitor_id");
+                if id.is_empty() {
+                    return Err(ApiError::invalid("`monitor_id` is required"));
+                }
                 self.scheduler()?.monitor_cancel(session, &id)?;
                 Ok(json!({ "cancelled": id }))
             }
-            Endpoint::ListTasks => {
+            "task_list" => {
                 let status = match args.get("status").and_then(Value::as_str) {
                     None => None,
                     Some(status) => {
@@ -1189,18 +823,29 @@ impl ApiService {
                         .collect::<Vec<_>>()
                 ))
             }
-            Endpoint::GetTask => {
-                let number = arg_str(args, "number")
-                    .trim_start_matches('#')
-                    .parse::<i64>()
-                    .map_err(|_| ApiError::invalid("`number` must be a task number, like 12"))?;
+            "task_get" => {
+                let number = match args.get("number") {
+                    Some(value) if value.is_i64() => value.as_i64().unwrap(),
+                    Some(value) if value.is_u64() => i64::try_from(value.as_u64().unwrap())
+                        .map_err(|_| {
+                            ApiError::invalid("`number` must be a task number, like 12")
+                        })?,
+                    Some(Value::String(text)) => text
+                        .trim()
+                        .trim_start_matches('#')
+                        .parse::<i64>()
+                        .map_err(|_| {
+                            ApiError::invalid("`number` must be a task number, like 12")
+                        })?,
+                    _ => return Err(ApiError::invalid("`number` must be a task number, like 12")),
+                };
                 let task = self
                     .db
                     .task_get(number)?
                     .ok_or_else(|| not_found("task not found"))?;
                 Ok(json!(task))
             }
-            Endpoint::ShareFile => {
+            "file_share" => {
                 let session = self.session_arg(args)?;
                 let files = self
                     .files
@@ -1223,7 +868,7 @@ impl ApiService {
                     "markdown": object_block(&shared),
                 }))
             }
-            Endpoint::UnshareFile => {
+            "file_unshare" => {
                 self.session_arg(args)?;
                 let id = arg_str(args, "share_id");
                 let files = self
@@ -1236,13 +881,13 @@ impl ApiService {
                     Err(not_found("that file is not shared"))
                 }
             }
-            Endpoint::PauseQueue => {
+            "queue_pause" => {
                 let session = self.session_arg(args)?;
                 let reason = args.get("reason").and_then(Value::as_str);
                 let queue = self.scheduler()?.pause_queue(session, reason)?;
                 Ok(json!({ "paused": true, "queued": queue.items.len() }))
             }
-            Endpoint::AskUser => self.ask_user(args),
+            other => Err(ApiError::invalid(format!("unknown tool: {other}"))),
         }
     }
 
@@ -1946,7 +1591,7 @@ impl Reply {
             reply.headers.push(("WWW-Authenticate", "Bearer"));
         }
         if error.code == ApiCode::MethodNotAllowed {
-            reply.headers.push(("Allow", "GET, POST, PUT"));
+            reply.headers.push(("Allow", "POST"));
         }
         reply
     }
@@ -2123,44 +1768,6 @@ fn bearer(header: Option<&str>) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
 }
 
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'%' => {
-                let hex = text.get(at + 1..at + 3)?;
-                out.push(u8::from_str_radix(hex, 16).ok()?);
-                at += 3;
-            }
-            b'+' => {
-                out.push(b' ');
-                at += 1;
-            }
-            byte => {
-                out.push(byte);
-                at += 1;
-            }
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
-fn parse_query(query: &str) -> ApiResult<Vec<(String, String)>> {
-    query
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            match (percent_decode(key), percent_decode(value)) {
-                (Some(key), Some(value)) => Ok((key, value)),
-                _ => Err(ApiError::invalid("the query string is not valid")),
-            }
-        })
-        .collect()
-}
-
 fn read_body(stream: &mut TcpStream, head: &mut Head, deadline: Instant) -> ApiResult<Vec<u8>> {
     let length = head.content_length;
     let mut body = std::mem::take(&mut head.early_body);
@@ -2180,31 +1787,6 @@ fn read_body(stream: &mut TcpStream, head: &mut Head, deadline: Instant) -> ApiR
         }
     }
     Ok(body)
-}
-
-/// The arguments of a call: the JSON body (for `POST` and `PUT`), the query string (for `GET`),
-/// and the values in the path, which win.
-fn build_args(route: &Route, body: &[u8], query: &str, params: Params) -> ApiResult<Value> {
-    let mut args = Map::new();
-    if route.method == "GET" {
-        for (key, value) in parse_query(query)? {
-            args.insert(key, Value::String(value));
-        }
-    } else if !body.iter().all(u8::is_ascii_whitespace) {
-        match serde_json::from_slice::<Value>(body) {
-            Ok(Value::Object(map)) => args = map,
-            Ok(_) => return Err(ApiError::invalid("the body must be a JSON object")),
-            Err(error) => {
-                return Err(ApiError::invalid(format!(
-                    "the body is not valid JSON: {error}"
-                )));
-            }
-        }
-    }
-    for (name, value) in params {
-        args.insert(name.to_string(), Value::String(value));
-    }
-    Ok(Value::Object(args))
 }
 
 /// Answers one request. `Err(Failure::Close)` means there is nobody to answer.
@@ -2244,7 +1826,7 @@ fn respond(
     service.reviewer = inner.reviewer.get().cloned();
     service.runtime = inner.runtime.get().cloned();
     let target = head.target.clone();
-    let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    let (path, _) = target.split_once('?').unwrap_or((target.as_str(), ""));
     if path.trim_end_matches('/') == "/mcp" {
         return Ok(respond_mcp(&service, &mut head, stream, deadline));
     }
@@ -2270,39 +1852,10 @@ fn respond(
         }
         return Ok(respond_mcp(&service, &mut head, stream, deadline));
     }
-    let (route, params) = match find_route(&head.method, path) {
-        Ok(found) => found,
-        Err(error) => {
-            service.audit("unmatched", false, &Err(error.clone()));
-            return Ok(Reply::from_error(&error));
-        }
-    };
-    let outcome = (|| {
-        if head.chunked {
-            return Err(ApiError::invalid(
-                "chunked request bodies are not supported, send a Content-Length",
-            ));
-        }
-        if head.content_length > MAX_BODY {
-            return Err(ApiError::new(
-                ApiCode::TooLarge,
-                format!("the body may be at most {MAX_BODY} bytes"),
-            ));
-        }
-        let body = read_body(stream, &mut head, deadline)?;
-        build_args(route, &body, query, params)
-    })();
-    let result = match outcome {
-        Ok(args) => service.handle(route.endpoint, &args),
-        Err(error) => {
-            service.audit(&route.label(), route.write, &Err(error.clone()));
-            Err(error)
-        }
-    };
-    Ok(match result {
-        Ok(value) => Reply::ok(route.status, value),
-        Err(error) => Reply::from_error(&error),
-    })
+    let shown: String = path.chars().take(100).collect();
+    let error = ApiError::new(ApiCode::NotFound, format!("no such endpoint: {shown}"));
+    service.audit("unmatched", false, &Err(error.clone()));
+    Ok(Reply::from_error(&error))
 }
 
 fn stream_mcp_resources(
@@ -2534,31 +2087,28 @@ mod tests {
         ApiService::new(db.clone(), scope, write)
     }
 
-    fn error_of(outcome: ApiResult<Value>) -> ApiError {
-        outcome.expect_err("the call should have been refused")
+    fn invoke(service: &ApiService, tool: &str, args: &Value) -> ApiResult<Value> {
+        let write = !matches!(
+            tool,
+            "artifact_list"
+                | "artifact_get"
+                | "decision_list"
+                | "decision_get"
+                | "schedule_list"
+                | "monitor_list"
+                | "task_list"
+                | "task_get"
+        );
+        let outcome = service.run_app_tool(tool, args, write);
+        if outcome.is_ok() {
+            service.announce_tool(tool, args);
+        }
+        service.audit(&format!("MCP {tool}"), write, &outcome);
+        outcome
     }
 
-    #[test]
-    fn paths_match_their_pattern_and_hand_over_the_parameters() {
-        assert_eq!(match_path("/v1/decisions", "/v1/decisions"), Some(vec![]));
-        assert_eq!(match_path("/v1/decisions", "/v1/decisions/"), Some(vec![]));
-        assert_eq!(match_path("/v1/decisions", "/v1/decision"), None);
-        assert_eq!(match_path("/v1/decisions", "/v1/decisions/x"), None);
-        assert_eq!(
-            match_path(
-                "/v1/decisions/{decision_id}/messages",
-                "/v1/decisions/abc/messages"
-            ),
-            Some(vec![("decision_id", "abc".to_string())])
-        );
-        assert_eq!(
-            match_path("/v1/decisions/{decision_id}", "/v1/decisions//"),
-            None
-        );
-        assert_eq!(
-            match_path("/v1/decisions/{decision_id}", "/v1/decisions"),
-            None
-        );
+    fn error_of(outcome: ApiResult<Value>) -> ApiError {
+        outcome.expect_err("the call should have been refused")
     }
 
     #[test]
@@ -2576,19 +2126,6 @@ mod tests {
         assert_eq!(a.len(), 64);
         assert!(a.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_ne!(a, b);
-    }
-
-    #[test]
-    fn the_query_string_is_decoded() {
-        assert_eq!(
-            parse_query("kind=decision&x=a%20b+c&empty").unwrap(),
-            vec![
-                ("kind".to_string(), "decision".to_string()),
-                ("x".to_string(), "a b c".to_string()),
-                ("empty".to_string(), String::new()),
-            ]
-        );
-        assert!(parse_query("a=%zz").is_err());
     }
 
     /// Stands in for the engine: gives a chat an empty checkpoint.
@@ -2636,33 +2173,36 @@ mod tests {
         let heard = Arc::new(Heard::default());
         let writer = service(&db, a, true).with_sink(Some(heard.clone() as Arc<dyn InsightSink>));
 
-        let decision = writer
-            .call(
-                Endpoint::RecordDecision,
-                &json!({"title":"t","summary":"s"}),
-            )
-            .unwrap();
+        let decision = invoke(
+            &writer,
+            "decision_record",
+            &json!({"title":"t","summary":"s"}),
+        )
+        .unwrap();
         let id = decision["id"].as_str().unwrap().to_string();
-        writer
-            .call(
-                Endpoint::AddDecisionMessage,
-                &json!({"decision_id": id, "text":"hi"}),
-            )
-            .unwrap();
-        writer
-            .call(
-                Endpoint::CommentUnit,
-                &json!({"path":"a.py","unit":"go","text":"why?"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_message",
+            &json!({"decision_id": id, "text":"hi"}),
+        )
+        .unwrap();
+        invoke(
+            &writer,
+            "review_comment",
+            &json!({"path":"a.py","unit":"go","text":"why?"}),
+        )
+        .unwrap();
         // A call that is refused announces nothing.
         assert!(
-            writer
-                .call(Endpoint::RecordDecision, &json!({"title":"","summary":""}))
-                .is_err()
+            invoke(
+                &writer,
+                "decision_record",
+                &json!({"title":"","summary":""})
+            )
+            .is_err()
         );
         // Reading announces nothing.
-        writer.call(Endpoint::ListDecisions, &json!({})).unwrap();
+        invoke(&writer, "decision_list", &json!({})).unwrap();
 
         let events = heard.0.lock().clone();
         assert!(matches!(&events[0], InsightEvent::Decisions { session_id } if *session_id == a));
@@ -2685,12 +2225,12 @@ mod tests {
             Arc::new(EmptyCheckpoint(db.clone())) as Arc<dyn Anchor>
         ));
 
-        writer
-            .handle(
-                Endpoint::RecordDecision,
-                &json!({"title":"Keep go()","summary":"It stays as it is"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_record",
+            &json!({"title":"Keep go()","summary":"It stays as it is"}),
+        )
+        .unwrap();
         assert_eq!(db.list_decisions(b).unwrap().len(), 1);
         // It hangs off an empty checkpoint taken for it.
         let anchor = db.latest_checkpoint(b).unwrap().unwrap();
@@ -2703,37 +2243,38 @@ mod tests {
     fn writes_need_authorization_scope_is_enforced_and_everything_is_audited() {
         let (db, a, b, cp) = seeded();
         let read_only = service(&db, a, false);
-        let denied = error_of(read_only.handle(
-            Endpoint::RecordDecision,
+        let denied = error_of(invoke(
+            &read_only,
+            "decision_record",
             &json!({"checkpoint_id": cp.0.to_string(), "title":"t","summary":"s"}),
         ));
         assert_eq!(denied.code, ApiCode::Forbidden);
         assert!(db.list_decisions(a).unwrap().is_empty());
 
         let writer = service(&db, a, true);
-        writer
-            .handle(
-                Endpoint::RecordDecision,
-                &json!({"checkpoint_id": cp.0.to_string(), "type":"security","title":"Hash it","summary":"hashed"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_record",
+            &json!({"checkpoint_id": cp.0.to_string(), "type":"security","title":"Hash it","summary":"hashed"}),
+        )
+        .unwrap();
         assert_eq!(db.list_decisions(a).unwrap().len(), 1);
         let id = db.list_decisions(a).unwrap()[0].id;
-        writer
-            .handle(
-                Endpoint::AddDecisionMessage,
-                &json!({"decision_id": id.0.to_string(), "text":"noted"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_message",
+            &json!({"decision_id": id.0.to_string(), "text":"noted"}),
+        )
+        .unwrap();
         assert_eq!(db.list_decision_messages(id).unwrap()[0].author, "agent");
 
         // Asked in the chat, the agent needs no checkpoint id, and says which code it is about.
-        writer
-            .handle(
-                Endpoint::RecordDecision,
-                &json!({"title":"Keep the cache","summary":"kept","files":[{"path":"a.py","start_line":3}]}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_record",
+            &json!({"title":"Keep the cache","summary":"kept","files":[{"path":"a.py","start_line":3}]}),
+        )
+        .unwrap();
         let recorded = db.list_decisions(a).unwrap();
         assert_eq!(recorded[1].seq, 2);
         assert_eq!(recorded[1].opened_by, "agent");
@@ -2742,18 +2283,19 @@ mod tests {
         assert_eq!(recorded[1].refs[0].end_line, Some(3));
 
         // Another chat's data is out of scope, however it is asked for.
-        let other = error_of(writer.handle(
-            Endpoint::ListDecisions,
+        let other = error_of(invoke(
+            &writer,
+            "decision_list",
             &json!({"session_id": b.0.to_string()}),
         ));
         assert_eq!(other.code, ApiCode::Forbidden);
         // The same session named explicitly is fine.
-        writer
-            .handle(
-                Endpoint::ListDecisions,
-                &json!({"session_id": a.0.to_string()}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_list",
+            &json!({"session_id": a.0.to_string()}),
+        )
+        .unwrap();
 
         assert_eq!(db.audit_count(), 6);
     }
@@ -2762,24 +2304,24 @@ mod tests {
     fn what_belongs_to_another_chat_is_forbidden_even_by_id() {
         let (db, a, b, cp) = seeded();
         let writer = service(&db, a, true);
-        writer
-            .handle(
-                Endpoint::RecordDecision,
-                &json!({"title":"t","summary":"s"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_record",
+            &json!({"title":"t","summary":"s"}),
+        )
+        .unwrap();
         let id = db.list_decisions(a).unwrap()[0].id;
         let stranger = service(&db, b, true);
         let args = json!({"decision_id": id.0.to_string(), "text": "hi"});
-        for endpoint in [Endpoint::GetDecision, Endpoint::AddDecisionMessage] {
+        for tool in ["decision_get", "decision_message"] {
             assert_eq!(
-                error_of(stranger.handle(endpoint, &args)).code,
+                error_of(invoke(&stranger, tool, &args)).code,
                 ApiCode::Forbidden
             );
         }
         let named = json!({"checkpoint_id": cp.0.to_string(), "title":"t","summary":"s"});
         assert_eq!(
-            error_of(stranger.handle(Endpoint::RecordDecision, &named)).code,
+            error_of(invoke(&stranger, "decision_record", &named)).code,
             ApiCode::Forbidden
         );
         assert!(db.list_decision_messages(id).unwrap().is_empty());
@@ -2791,19 +2333,19 @@ mod tests {
         let repo = repo_with_a_file();
         let (db, a, _, _) = seeded_at(repo.clone());
         let writer = service(&db, a, true);
-        writer
-            .handle(
-                Endpoint::RecordDecision,
-                &json!({"title":"Hash it","summary":"hashed"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_record",
+            &json!({"title":"Hash it","summary":"hashed"}),
+        )
+        .unwrap();
         let id = db.list_decisions(a).unwrap()[0].id;
-        writer
-            .handle(
-                Endpoint::LinkCommit,
-                &json!({"decision_id": id.0.to_string(), "commit": "HEAD", "note": "Implements it"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "decision_link_commit",
+            &json!({"decision_id": id.0.to_string(), "commit": "HEAD", "note": "Implements it"}),
+        )
+        .unwrap();
         let linked = db.list_decision_commits(id).unwrap();
         assert_eq!(linked.len(), 1);
         assert_eq!(linked[0].linked_by, "agent");
@@ -2811,19 +2353,22 @@ mod tests {
         assert_eq!(linked[0].author, "Ana");
         assert_eq!(linked[0].note, "Implements it");
 
-        let bad = error_of(writer.handle(
-            Endpoint::LinkCommit,
+        let bad = error_of(invoke(
+            &writer,
+            "decision_link_commit",
             &json!({"decision_id": id.0.to_string(), "commit": "no-such-commit"}),
         ));
         assert_eq!(bad.code, ApiCode::NotFound);
-        let missing = error_of(writer.handle(
-            Endpoint::LinkCommit,
+        let missing = error_of(invoke(
+            &writer,
+            "decision_link_commit",
             &json!({"decision_id": id.0.to_string()}),
         ));
         assert_eq!(missing.code, ApiCode::Invalid);
         let read_only = service(&db, a, false);
-        let denied = error_of(read_only.handle(
-            Endpoint::LinkCommit,
+        let denied = error_of(invoke(
+            &read_only,
+            "decision_link_commit",
             &json!({"decision_id": id.0.to_string(), "commit": "HEAD"}),
         ));
         assert_eq!(denied.code, ApiCode::Forbidden);
@@ -2840,40 +2385,42 @@ mod tests {
         let read_only = service(&db, a, false);
         let comment = json!({"path":"a.py","unit":"go","text":"Why does this return a constant?"});
         assert_eq!(
-            error_of(read_only.handle(Endpoint::CommentUnit, &comment)).code,
+            error_of(invoke(&read_only, "review_comment", &comment)).code,
             ApiCode::Forbidden
         );
-        writer.handle(Endpoint::CommentUnit, &comment).unwrap();
+        invoke(&writer, "review_comment", &comment).unwrap();
         let comments = db.list_review_comments(cp).unwrap();
         assert_eq!(
             (comments[0].author.as_str(), comments[0].line),
             ("agent", Some(1))
         );
-        let missing = writer.handle(
-            Endpoint::CommentUnit,
+        let missing = invoke(
+            &writer,
+            "review_comment",
             &json!({"path":"a.py","unit":"nope","text":"x"}),
         );
         assert!(missing.is_err());
 
-        writer
-            .handle(
-                Endpoint::SetPriority,
-                &json!({"path":"a.py","unit":"go","score":90,"reason":"public entry"}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "review_priority",
+            &json!({"path":"a.py","unit":"go","score":90,"reason":"public entry"}),
+        )
+        .unwrap();
         let stored = db.list_unit_priorities(cp).unwrap();
         assert_eq!((stored[0].score, stored[0].set_by.as_str()), (90, "agent"));
-        let bad = error_of(writer.handle(
-            Endpoint::SetPriority,
+        let bad = error_of(invoke(
+            &writer,
+            "review_priority",
             &json!({"path":"a.py","unit":"go","score":150}),
         ));
         assert_eq!(bad.code, ApiCode::Invalid);
-        writer
-            .handle(
-                Endpoint::SetPriority,
-                &json!({"path":"a.py","unit":"go","reset":true}),
-            )
-            .unwrap();
+        invoke(
+            &writer,
+            "review_priority",
+            &json!({"path":"a.py","unit":"go","reset":true}),
+        )
+        .unwrap();
         assert!(db.list_unit_priorities(cp).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&repo);
     }
@@ -2883,23 +2430,20 @@ mod tests {
         let (db, a, _, cp) = seeded();
         seed_review_queue(&db, a, cp);
         let reader = service(&db, a, false);
-        let all = reader.handle(Endpoint::ListArtifacts, &json!({})).unwrap();
+        let all = invoke(&reader, "artifact_list", &json!({})).unwrap();
         assert_eq!(all.as_array().unwrap().len(), 1);
-        let decisions = reader
-            .handle(Endpoint::ListArtifacts, &json!({"kind":"decision"}))
-            .unwrap();
+        let decisions = invoke(&reader, "artifact_list", &json!({"kind":"decision"})).unwrap();
         assert!(decisions.as_array().unwrap().is_empty());
-        let removed = error_of(reader.handle(Endpoint::ListArtifacts, &json!({"kind":"flow"})));
+        let removed = error_of(invoke(&reader, "artifact_list", &json!({"kind":"flow"})));
         assert_eq!(removed.code, ApiCode::Invalid);
-        let bad = error_of(reader.handle(Endpoint::ListArtifacts, &json!({"kind":"nope"})));
+        let bad = error_of(invoke(&reader, "artifact_list", &json!({"kind":"nope"})));
         assert_eq!(bad.code, ApiCode::Invalid);
         let id = all[0]["id"].as_str().unwrap().to_string();
-        let one = reader
-            .handle(Endpoint::GetArtifact, &json!({"artifact_id": id}))
-            .unwrap();
+        let one = invoke(&reader, "artifact_get", &json!({"artifact_id": id})).unwrap();
         assert_eq!(one["kind"], "review_priority");
-        let unknown = error_of(reader.handle(
-            Endpoint::GetArtifact,
+        let unknown = error_of(invoke(
+            &reader,
+            "artifact_get",
             &json!({"artifact_id": Uuid::new_v4().to_string()}),
         ));
         assert_eq!(unknown.code, ApiCode::NotFound);
@@ -3014,13 +2558,19 @@ mod tests {
         let server = start(&db);
         let access = server.issue_token(a, true);
 
-        let missing = req("GET", "/v1/decisions", None).go(&server);
+        let missing = req("POST", "/mcp", None)
+            .with(json!({"jsonrpc":"2.0","id":1,"method":"ping"}))
+            .go(&server);
         assert_eq!((missing.status, code(&missing)), (401, "unauthorized"));
         assert!(missing.head.contains("WWW-Authenticate: Bearer"));
 
-        let wrong = req("GET", "/v1/decisions", Some(&"0".repeat(64))).go(&server);
+        let wrong = req("POST", "/mcp", Some(&"0".repeat(64)))
+            .with(json!({"jsonrpc":"2.0","id":1,"method":"ping"}))
+            .go(&server);
         assert_eq!((wrong.status, code(&wrong)), (401, "unauthorized"));
-        let short = req("GET", "/v1/decisions", Some("abc")).go(&server);
+        let short = req("POST", "/mcp", Some("abc"))
+            .with(json!({"jsonrpc":"2.0","id":1,"method":"ping"}))
+            .go(&server);
         assert_eq!(short.status, 401);
         // One character off. The tokens are random hex, so the last one is sometimes already `0`:
         // swap it for something it is not.
@@ -3032,14 +2582,17 @@ mod tests {
         let near = format!("{}{last}", &access.token[..63]);
         assert_ne!(near, access.token);
         assert_eq!(
-            req("GET", "/v1/decisions", Some(&near)).go(&server).status,
+            req("POST", "/mcp", Some(&near))
+                .with(json!({"jsonrpc":"2.0","id":1,"method":"ping"}))
+                .go(&server)
+                .status,
             401
         );
 
         let basic = send(
             server.port(),
             format!(
-                "GET /v1/decisions HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Basic {}\r\n\r\n",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Basic {}\r\nContent-Length: 2\r\n\r\n{{}}",
                 server.port(),
                 access.token
             )
@@ -3047,9 +2600,15 @@ mod tests {
         );
         assert_eq!(basic.status, 401);
 
-        let fine = req("GET", "/v1/decisions", Some(&access.token)).go(&server);
+        let fine = rpc(
+            &server,
+            &access.token,
+            1,
+            "tools/call",
+            json!({"name":"decision_list","arguments":{}}),
+        );
         assert_eq!(fine.status, 200);
-        assert_eq!(fine.body, json!([]));
+        assert_eq!(fine.body["result"]["content"][0]["text"], "[]");
         assert!(!fine.head.to_ascii_lowercase().contains("access-control"));
         // Failed attempts are not audited, calls that are known are.
         assert_eq!(db.audit_count(), 1);
@@ -3314,25 +2873,20 @@ mod tests {
                 .unwrap()
                 .contains("greet")
         );
-        let resources = req("GET", "/v1/mcp/resources?server=docs", Some(&writer)).go(&server);
+        // REST /v1/mcp/* mirrors are gone: only MCP endpoints exist.
         assert_eq!(
-            resources.body["servers"][0]["resources"][0]["uri"],
-            "mem://a"
+            req("GET", "/v1/mcp/tools?server=docs", Some(&writer))
+                .go(&server)
+                .status,
+            404
         );
-        let via_http = req("POST", "/v1/mcp/prompt", Some(&writer))
-            .with(json!({ "server": "docs", "prompt": "greet" }))
-            .go(&server);
-        assert_eq!(via_http.body["content"][0]["text"], "greet {}");
-
-        // The same over plain HTTP, for a script.
-        let tools = req("GET", "/v1/mcp/tools?server=docs", Some(&writer)).go(&server);
-        assert_eq!(tools.status, 200);
-        assert_eq!(tools.body["tools"][0]["name"], "search");
-        let call = req("POST", "/v1/mcp/call", Some(&writer))
-            .with(json!({ "server": "docs", "tool": "search", "arguments": { "q": "y" } }))
-            .go(&server);
-        assert_eq!(call.status, 200);
-        assert_eq!(call.body["content"][0]["type"], "image");
+        assert_eq!(
+            req("POST", "/v1/mcp/call", Some(&writer))
+                .with(json!({ "server": "docs", "tool": "search", "arguments": { "q": "y" } }))
+                .go(&server)
+                .status,
+            404
+        );
     }
 
     // ---------------------------------------------------------------- memory over MCP
@@ -3999,8 +3553,8 @@ mod tests {
         session.provider = ProviderKind::Cursor;
         host.start_session(&session).unwrap();
 
-        for (prompt, answer) in [("ask-mcp", Some("SQLite")), ("ask-http", None)] {
-            let turn = host.prompt(&chat, prompt).unwrap();
+        for answer in [Some("SQLite"), None] {
+            let turn = host.prompt(&chat, "ask-mcp").unwrap();
             let request_id = loop {
                 let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
                 if let AgentEvent::Permission {
@@ -4266,17 +3820,14 @@ mod tests {
         #[derive(Default)]
         struct Reviewer(Mutex<Vec<Action>>);
         impl crate::ports::PermissionReviewer for Reviewer {
-            fn review(&self, _: SessionId, _: &str) -> bool {
-                panic!("expected contextual review");
-            }
             fn review_action(
                 &self,
                 _: SessionId,
                 action: &Action,
                 _: Option<&std::path::Path>,
-            ) -> std::result::Result<(), String> {
+            ) -> crate::ports::ReviewOutcome {
                 self.0.lock().push(action.clone());
-                Err("outside the approved scope".into())
+                crate::ports::ReviewOutcome::Block("outside the approved scope".into())
             }
         }
         let (db, other, ..) = seeded();
@@ -4321,6 +3872,16 @@ mod tests {
         );
         assert!(!failed);
         assert_eq!(result["count"], 1);
+        // Ataraxia's own resources beyond memory are just as free: the request reaches its
+        // handler (which wants code state this chat lacks) instead of the reviewer.
+        let (decision, failed) = tool_call(
+            &server,
+            &token,
+            "decision_record",
+            json!({"type":"security","title":"Hash it","summary":"hashed","rationale":"r"}),
+        );
+        assert!(failed);
+        assert!(decision.as_str().unwrap_or_default().contains("code state"));
         assert!(reviewer.0.lock().is_empty());
 
         let args = json!({"server":"docs","tool":"search","arguments":{"query":"test"}});
@@ -4337,31 +3898,53 @@ mod tests {
         assert!(refused_text.contains("outside the approved scope"));
         assert!(refused_text.contains(crate::evaluator::REFUSAL_GUIDANCE));
         assert!(!refused_text.contains("stop and"));
-        let response = req("POST", "/v1/mcp/call", Some(&token))
-            .with(args.clone())
-            .go(&server);
-        assert_eq!(response.status, 403);
-        assert!(
-            response
-                .body
-                .to_string()
-                .contains(crate::evaluator::REFUSAL_GUIDANCE)
-        );
         assert!(hub.calls.lock().is_empty());
         let calls = reviewer.0.lock();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(calls[0], calls[1]);
+        assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].tool, "mcp__docs__search");
         assert_eq!(calls[0].input, args["arguments"]);
         drop(calls);
 
         let other_token = server.issue_token(other, true).token;
-        let response = req("POST", "/v1/mcp/call", Some(&other_token))
-            .with(args)
-            .go(&server);
+        let response = gateway(
+            &server,
+            &other_token,
+            "tools/call",
+            json!({"name":"call_tool","arguments":args}),
+        );
         assert_eq!(response.status, 200);
+        assert_ne!(response.body["result"]["isError"], true);
         assert_eq!(hub.calls.lock().len(), 1);
-        assert_eq!(reviewer.0.lock().len(), 2);
+        assert_eq!(reviewer.0.lock().len(), 1);
+
+        // Cursor/Grok Build and OpenCode also go through Ataraxia's contextual evaluator for
+        // external MCP servers, while Claude and Codex rely on their native evaluators.
+        for provider in [ProviderKind::Cursor, ProviderKind::OpenCode] {
+            db.update_session_provider(other, provider, "2026-12-18T00:00:00Z")
+                .unwrap();
+            let refused = gateway(
+                &server,
+                &other_token,
+                "tools/call",
+                json!({"name":"call_tool","arguments":args}),
+            );
+            assert_eq!(refused.body["result"]["isError"], true, "{provider:?}");
+        }
+        assert_eq!(reviewer.0.lock().len(), 3);
+        assert_eq!(hub.calls.lock().len(), 1);
+        for provider in [ProviderKind::Claude, ProviderKind::Codex] {
+            db.update_session_provider(other, provider, "2026-12-18T00:00:00Z")
+                .unwrap();
+            let allowed = gateway(
+                &server,
+                &other_token,
+                "tools/call",
+                json!({"name":"call_tool","arguments":args}),
+            );
+            assert_ne!(allowed.body["result"]["isError"], true, "{provider:?}");
+        }
+        assert_eq!(reviewer.0.lock().len(), 3);
+        assert_eq!(hub.calls.lock().len(), 3);
     }
 
     #[test]
@@ -4544,10 +4127,12 @@ mod tests {
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
         assert!(
-            names.iter().all(|name| name.starts_with("chats_")),
+            !names.iter().any(|name| name.starts_with("memory_")),
             "{names:?}"
         );
-        assert_eq!(names.len(), 3);
+        for chat_tool in ["chats_list", "chats_search", "chats_read"] {
+            assert!(names.contains(&chat_tool), "{names:?}");
+        }
         let (message, denied) = tool_call(&server, &writer, "memory_search", json!({}));
         assert!(denied);
         assert!(message.as_str().unwrap().contains("switched off"));
@@ -4603,61 +4188,82 @@ mod tests {
         let access = server.issue_token(a, true);
         let token = Some(access.token.as_str());
         let port = server.port();
+        let ping = json!({"jsonrpc":"2.0","id":1,"method":"ping"});
         for host in [
             "evil.example".to_string(),
             "evil.example:80".to_string(),
             format!("127.0.0.1:{}", port + 1),
             "127.0.0.1".to_string(),
         ] {
-            let answer = req("GET", "/v1/decisions", token).host(&host).go(&server);
+            let answer = req("POST", "/mcp", token)
+                .with(ping.clone())
+                .host(&host)
+                .go(&server);
             assert_eq!((answer.status, code(&answer)), (403, "forbidden"), "{host}");
         }
         let none = send(
             port,
             format!(
-                "GET /v1/decisions HTTP/1.1\r\nAuthorization: Bearer {}\r\n\r\n",
+                "POST /mcp HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: 2\r\n\r\n{{}}",
                 access.token
             )
             .as_bytes(),
         );
         assert_eq!(none.status, 403);
         for host in [format!("localhost:{port}"), format!("LocalHost:{port}")] {
-            let answer = req("GET", "/v1/decisions", token).host(&host).go(&server);
+            let answer = req("POST", "/mcp", token)
+                .with(ping.clone())
+                .host(&host)
+                .go(&server);
             assert_eq!(answer.status, 200, "{host}");
         }
         // A wrong host is refused before the token is looked at.
-        let answer = req("GET", "/v1/decisions", None)
+        let answer = req("POST", "/mcp", None)
+            .with(ping)
             .host("evil.example")
             .go(&server);
         assert_eq!(answer.status, 403);
     }
 
     #[test]
-    fn unknown_paths_and_wrong_methods_are_told_apart() {
+    fn only_mcp_paths_exist_and_rest_routes_are_not_found() {
         let (db, a, ..) = seeded();
         let server = start(&db);
         let token = server.issue_token(a, true).token;
         let token = Some(token.as_str());
-        let unknown = req("GET", "/v1/nope", token).go(&server);
-        assert_eq!((unknown.status, code(&unknown)), (404, "not_found"));
-        assert_eq!(req("GET", "/", token).go(&server).status, 404);
-        assert_eq!(req("GET", "/v2/decisions", token).go(&server).status, 404);
-        let wrong = req("DELETE", "/v1/decisions", token).go(&server);
-        assert_eq!((wrong.status, code(&wrong)), (405, "method_not_allowed"));
-        assert_eq!(req("GET", "/v1/comments", token).go(&server).status, 405);
-        assert_eq!(req("POST", "/v1/priority", token).go(&server).status, 405);
-        assert_eq!(req("POST", "/v1", token).go(&server).status, 405);
+        for (method, path) in [
+            ("GET", "/v1"),
+            ("GET", "/v1/decisions"),
+            ("POST", "/v1/decisions"),
+            ("GET", "/v1/tasks"),
+            ("POST", "/v1/queue/pause"),
+            ("GET", "/"),
+            ("GET", "/v2/decisions"),
+        ] {
+            let answer = req(method, path, token).go(&server);
+            assert_eq!(
+                (answer.status, code(&answer)),
+                (404, "not_found"),
+                "{method} {path}"
+            );
+        }
         // Unknown routes are audited under the caller's session too.
         assert_eq!(db.audit_count(), 7);
+        // And GET /mcp is 405 Method Not Allowed.
+        let wrong = req("GET", "/mcp", token).go(&server);
+        assert_eq!((wrong.status, code(&wrong)), (405, "method_not_allowed"));
     }
 
-    /// Stands in for the engine: keeps what it is asked, with the delay it was asked for.
+    /// Stands in for the engine: keeps schedules and monitors it is asked for.
     #[derive(Default)]
-    struct Recorder(Mutex<Vec<crate::domain::Schedule>>);
+    struct Recorder {
+        schedules: Mutex<Vec<crate::domain::Schedule>>,
+        monitors: Mutex<Vec<crate::domain::Monitor>>,
+    }
 
     impl Scheduling for Recorder {
         fn list(&self, _: SessionId) -> Vec<crate::domain::Schedule> {
-            self.0.lock().clone()
+            self.schedules.lock().clone()
         }
 
         fn add(
@@ -4675,12 +4281,41 @@ mod tests {
                 expires_at: None,
                 created_at: 0,
             };
-            self.0.lock().push(schedule.clone());
+            self.schedules.lock().push(schedule.clone());
             Ok(schedule)
         }
 
         fn cancel(&self, _: SessionId, id: &str) -> Result<()> {
-            self.0.lock().retain(|item| !item.id.starts_with(id));
+            self.schedules
+                .lock()
+                .retain(|item| !item.id.starts_with(id));
+            Ok(())
+        }
+
+        fn monitors(&self, _: SessionId) -> Vec<crate::domain::Monitor> {
+            self.monitors.lock().clone()
+        }
+
+        fn monitor_add(
+            &self,
+            _: SessionId,
+            spec: crate::app::monitor::NewMonitor,
+        ) -> Result<crate::domain::Monitor> {
+            let monitor = crate::domain::Monitor {
+                id: Uuid::new_v4().to_string(),
+                command: spec.command,
+                description: spec.description,
+                until: spec.until,
+                interval_secs: spec.interval_secs,
+                timeout_secs: spec.timeout_secs,
+                started_at: 0,
+            };
+            self.monitors.lock().push(monitor.clone());
+            Ok(monitor)
+        }
+
+        fn monitor_cancel(&self, _: SessionId, id: &str) -> Result<()> {
+            self.monitors.lock().retain(|item| !item.id.starts_with(id));
             Ok(())
         }
     }
@@ -4726,7 +4361,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_holds_the_message_queue_over_the_api() {
+    fn an_agent_holds_the_message_queue_over_mcp() {
         let (db, a, ..) = seeded();
         let server = start(&db);
         let holder = Arc::new(Holder::default());
@@ -4734,35 +4369,25 @@ mod tests {
         let write = server.issue_token(a, true).token;
         let read_only = server.issue_token(a, false).token;
 
-        let held = req("POST", "/v1/queue/pause", Some(write.as_str()))
-            .with(json!({"reason": "needs a token"}))
-            .go(&server);
-        assert_eq!(held.status, 200, "{:?}", held.body);
-        assert_eq!(held.body, json!({"paused": true, "queued": 1}));
-        // The reason is optional.
-        assert_eq!(
-            req("POST", "/v1/queue/pause", Some(write.as_str()))
-                .with(json!({}))
-                .go(&server)
-                .status,
-            200
+        let (held, failed) = tool_call(
+            &server,
+            &write,
+            "queue_pause",
+            json!({"reason": "needs a token"}),
         );
+        assert!(!failed, "{held:?}");
+        assert_eq!(held, json!({"paused": true, "queued": 1}));
+        // The reason is optional.
+        let (_, failed) = tool_call(&server, &write, "queue_pause", json!({}));
+        assert!(!failed);
         assert_eq!(
             *holder.0.lock(),
             vec![Some("needs a token".to_string()), None]
         );
 
         // A hidden investigation session cannot hold the chat's queue.
-        let refused = req("POST", "/v1/queue/pause", Some(read_only.as_str()))
-            .with(json!({}))
-            .go(&server);
-        assert_eq!(refused.status, 403);
-        assert_eq!(
-            req("GET", "/v1/queue/pause", Some(write.as_str()))
-                .go(&server)
-                .status,
-            405
-        );
+        let (refused, failed) = tool_call(&server, &read_only, "queue_pause", json!({}));
+        assert!(failed, "{refused:?}");
     }
 
     #[test]
@@ -4788,89 +4413,81 @@ mod tests {
         let write = server.issue_token(a, true).token;
         let read_only = server.issue_token(a, false).token;
         let share = |token: &str, path: &str| {
-            req("POST", "/v1/shares", Some(token))
-                .with(json!({ "path": path }))
-                .go(&server)
+            tool_call(&server, token, "file_share", json!({ "path": path }))
         };
 
         // A file inside the chat's folder, named relative to it or in full.
-        let shared = share(&write, "out/report.html");
-        assert_eq!(shared.status, 201, "{:?}", shared.body);
-        assert_eq!(shared.body["name"], "report.html");
-        assert_eq!(shared.body["mime"], "text/html; charset=utf-8");
-        assert_eq!(shared.body["size"], 11);
-        let url = shared.body["url"].as_str().unwrap();
+        let (shared, failed) = share(&write, "out/report.html");
+        assert!(!failed, "{shared:?}");
+        assert_eq!(shared["name"], "report.html");
+        assert_eq!(shared["mime"], "text/html; charset=utf-8");
+        assert_eq!(shared["size"], 11);
+        let url = shared["url"].as_str().unwrap();
         assert!(url.starts_with(&format!("http://127.0.0.1:{}/f/", files.port())));
         assert!(
-            shared.body["download_url"]
+            shared["download_url"]
                 .as_str()
                 .unwrap()
                 .ends_with("?download=1")
         );
-        let block = shared.body["markdown"].as_str().unwrap();
+        let block = shared["markdown"].as_str().unwrap();
         assert!(
             block.starts_with("```object\n{") && block.ends_with("}\n```"),
             "{block}"
         );
         assert!(block.contains(url));
-        let again = share(&write, &root.join("out/report.html").display().to_string());
-        assert_eq!(again.body["url"], shared.body["url"]);
+        let (again, failed) = share(&write, &root.join("out/report.html").display().to_string());
+        assert!(!failed);
+        assert_eq!(again["url"], shared["url"]);
 
         // Nothing outside the chat's folders, nothing secret, nothing in .git, no folder.
         let outside_file = outside.join("notes.txt").display().to_string();
-        assert_eq!(share(&write, &outside_file).status, 403);
+        assert!(share(&write, &outside_file).1);
         #[cfg(unix)]
-        assert_eq!(share(&write, "/etc/hosts").status, 403);
+        assert!(share(&write, "/etc/hosts").1);
         #[cfg(unix)]
-        assert_eq!(
-            share(&write, "link.txt").status,
-            403,
-            "a link out is not followed"
-        );
-        assert_eq!(share(&write, ".env").status, 403);
-        assert_eq!(share(&write, ".git/config").status, 403);
-        assert_eq!(share(&write, "out").status, 400);
-        assert_eq!(share(&write, "out/missing.txt").status, 404);
-        assert_eq!(
-            req("POST", "/v1/shares", Some(write.as_str()))
-                .with(json!({}))
-                .go(&server)
-                .status,
-            400
-        );
+        assert!(share(&write, "link.txt").1, "a link out is not followed");
+        assert!(share(&write, ".env").1);
+        assert!(share(&write, ".git/config").1);
+        assert!(share(&write, "out").1);
+        assert!(share(&write, "out/missing.txt").1);
+        assert!(tool_call(&server, &write, "file_share", json!({})).1);
 
         // A hidden, read-only session cannot publish anything.
-        assert_eq!(share(&read_only, "out/report.html").status, 403);
+        assert!(share(&read_only, "out/report.html").1);
 
         // Stopping an offer.
-        let id = shared.body["id"].as_str().unwrap();
-        let gone = req("DELETE", &format!("/v1/shares/{id}"), Some(write.as_str())).go(&server);
-        assert_eq!(gone.status, 200, "{:?}", gone.body);
-        let again = req("DELETE", &format!("/v1/shares/{id}"), Some(write.as_str())).go(&server);
-        assert_eq!(again.status, 404);
+        let id = shared["id"].as_str().unwrap();
+        let (gone, failed) = tool_call(&server, &write, "file_unshare", json!({"share_id": id}));
+        assert!(!failed, "{gone:?}");
+        assert_eq!(gone, json!({"unshared": true}));
+        assert!(tool_call(&server, &write, "file_unshare", json!({"share_id": id})).1);
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(outside);
     }
 
     #[test]
-    fn an_agent_schedules_a_message_to_itself_over_the_api() {
+    fn an_agent_schedules_a_message_to_itself_over_mcp() {
         let (db, a, ..) = seeded();
         let server = start(&db);
         let recorder = Arc::new(Recorder::default());
         server.set_scheduler(recorder.clone());
         let token = server.issue_token(a, true).token;
-        let token = Some(token.as_str());
 
-        let created = req("POST", "/v1/schedules", token)
-            .with(json!({"prompt": "check the release", "in_minutes": 10, "every_minutes": 5.5}))
-            .go(&server);
-        assert_eq!(created.status, 201, "{:?}", created.body);
-        assert_eq!(created.body["next_run"], 600);
-        assert_eq!(created.body["every_secs"], 330);
-        let id = created.body["id"].as_str().unwrap().to_string();
+        let (created, failed) = tool_call(
+            &server,
+            &token,
+            "schedule_add",
+            json!({"prompt": "check the release", "in_minutes": 10, "every_minutes": 5.5}),
+        );
+        assert!(!failed, "{created:?}");
+        assert_eq!(created["next_run"], 600);
+        assert_eq!(created["every_secs"], 330);
+        let id = created["id"].as_str().unwrap().to_string();
 
-        let listed = req("GET", "/v1/schedules", token).go(&server);
-        assert_eq!(listed.body.as_array().unwrap().len(), 1);
+        let (listed, failed) = tool_call(&server, &token, "schedule_list", json!({}));
+        assert!(!failed);
+        assert_eq!(listed.as_array().unwrap().len(), 1);
 
         for body in [
             json!({"prompt": "x"}),
@@ -4878,56 +4495,104 @@ mod tests {
             json!({"prompt": "x", "in_minutes": "soon"}),
             json!({"prompt": "x", "at": "tomorrow"}),
         ] {
-            let refused = req("POST", "/v1/schedules", token).with(body).go(&server);
-            assert_eq!(refused.status, 400, "{:?}", refused.body);
+            let (refused, failed) = tool_call(&server, &token, "schedule_add", body);
+            assert!(failed, "{refused:?}");
         }
         assert_eq!(recorder.list(a).len(), 1);
 
-        let gone = req("DELETE", &format!("/v1/schedules/{}", &id[..8]), token).go(&server);
-        assert_eq!(gone.status, 200);
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "schedule_cancel",
+            json!({"schedule_id": &id[..8]}),
+        );
+        assert!(!failed);
         assert!(recorder.list(a).is_empty());
+
+        let (mon, failed) = tool_call(
+            &server,
+            &token,
+            "monitor_add",
+            json!({"command": "gh run watch 1", "description": "ci", "until": true, "interval_seconds": 10, "timeout_minutes": 20}),
+        );
+        assert!(!failed, "{mon:?}");
+        assert_eq!(mon["command"], "gh run watch 1");
+        assert_eq!(mon["until"], true);
+        assert_eq!(mon["interval_secs"], 10);
+        assert_eq!(mon["timeout_secs"], 1200);
+        let mon_id = mon["id"].as_str().unwrap().to_string();
+
+        let (listed, failed) = tool_call(&server, &token, "monitor_list", json!({}));
+        assert!(!failed);
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "monitor_cancel",
+            json!({"monitor_id": &mon_id[..8]}),
+        );
+        assert!(!failed);
+        assert!(recorder.monitors(a).is_empty());
     }
 
     #[test]
-    fn the_index_lists_every_endpoint() {
+    fn tools_list_exposes_every_app_tool_and_hides_writes_from_read_only_tokens() {
         let (db, a, ..) = seeded();
         let server = start(&db);
-        let token = server.issue_token(a, false).token;
-        let answer = req("GET", "/v1", Some(&token)).go(&server);
-        assert_eq!(answer.status, 200);
-        assert_eq!(answer.body["version"], 1);
-        let endpoints = answer.body["endpoints"].as_array().unwrap();
-        assert_eq!(endpoints.len(), 27);
-        assert!(
-            endpoints
-                .iter()
-                .any(|item| item["path"] == "/v1/queue/pause" && item["write"] == true)
-        );
-        let has = |method: &str, path: &str, write: bool| {
-            endpoints.iter().any(|item| {
-                item["method"] == method
-                    && item["path"] == path
-                    && item["write"] == write
+        server.set_scheduler(Arc::new(Recorder::default()));
+        server.set_files(crate::files::FileServer::start().unwrap());
+        let writer = server.issue_token(a, true).token;
+        let reader = server.issue_token(a, false).token;
+
+        let list_tools = |token: &str| -> Vec<Value> {
+            rpc(&server, token, 1, "tools/list", json!({})).body["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        let write_tools = list_tools(&writer);
+        let read_tools = list_tools(&reader);
+        let has = |tools: &[Value], name: &str, read_only: bool| {
+            tools.iter().any(|item| {
+                item["name"] == name
+                    && item["annotations"]["readOnlyHint"] == read_only
                     && !item["description"].as_str().unwrap_or_default().is_empty()
             })
         };
-        assert!(has("GET", "/v1/artifacts", false));
-        assert!(has("GET", "/v1/artifacts/{artifact_id}", false));
-        assert!(has("GET", "/v1/decisions", false));
-        assert!(has("GET", "/v1/decisions/{decision_id}", false));
-        assert!(has("POST", "/v1/decisions", true));
-        assert!(has("POST", "/v1/decisions/{decision_id}/messages", true));
-        assert!(has("POST", "/v1/decisions/{decision_id}/commits", true));
-        assert!(has("GET", "/v1/schedules", false));
-        assert!(has("POST", "/v1/schedules", true));
-        assert!(has("DELETE", "/v1/schedules/{schedule_id}", true));
-        assert!(has("POST", "/v1/comments", true));
-        assert!(has("PUT", "/v1/priority", true));
-        assert!(has("POST", "/v1/questions", true));
-        assert!(has("POST", "/v1/shares", true));
-        assert!(has("DELETE", "/v1/shares/{share_id}", true));
-        assert!(has("GET", "/v1/tasks", false));
-        assert!(has("GET", "/v1/tasks/{number}", false));
+        for name in [
+            "artifact_list",
+            "artifact_get",
+            "decision_list",
+            "decision_get",
+            "schedule_list",
+            "monitor_list",
+            "task_list",
+            "task_get",
+        ] {
+            assert!(has(&write_tools, name, true), "writer missing {name}");
+            assert!(has(&read_tools, name, true), "reader missing {name}");
+        }
+        for name in [
+            "decision_record",
+            "decision_message",
+            "decision_link_commit",
+            "review_comment",
+            "review_priority",
+            "schedule_add",
+            "schedule_cancel",
+            "monitor_add",
+            "monitor_cancel",
+            "queue_pause",
+            "file_share",
+            "file_unshare",
+        ] {
+            assert!(has(&write_tools, name, false), "writer missing {name}");
+            assert!(
+                !read_tools.iter().any(|item| item["name"] == name),
+                "reader should not see write tool {name}"
+            );
+        }
     }
 
     #[test]
@@ -4947,10 +4612,9 @@ mod tests {
         let server = start(&db);
         let token = server.issue_token(a, false).token;
 
-        let all = req("GET", "/v1/tasks", Some(&token)).go(&server);
-        assert_eq!(all.status, 200);
+        let (all, failed) = tool_call(&server, &token, "task_list", json!({}));
+        assert!(!failed);
         let numbers: Vec<i64> = all
-            .body
             .as_array()
             .unwrap()
             .iter()
@@ -4958,26 +4622,21 @@ mod tests {
             .collect();
         assert_eq!(numbers, vec![second.number, first.number]);
 
-        let ready = req("GET", "/v1/tasks?status=ready", Some(&token)).go(&server);
-        assert_eq!(ready.body.as_array().unwrap().len(), 1);
-        assert_eq!(ready.body[0]["status"], "ready");
+        let (ready, failed) = tool_call(&server, &token, "task_list", json!({"status": "ready"}));
+        assert!(!failed);
+        assert_eq!(ready.as_array().unwrap().len(), 1);
+        assert_eq!(ready[0]["status"], "ready");
 
-        let one = req("GET", "/v1/tasks/1", Some(&token)).go(&server);
-        assert_eq!(one.body["title"], "ship the thing");
-        assert_eq!(
-            req("GET", "/v1/tasks/99", Some(&token)).go(&server).status,
-            404
-        );
-        assert_eq!(
-            req("GET", "/v1/tasks/abc", Some(&token)).go(&server).status,
-            400
-        );
-        assert_eq!(
-            req("GET", "/v1/tasks?status=soon", Some(&token))
-                .go(&server)
-                .status,
-            400
-        );
+        let (one, failed) = tool_call(&server, &token, "task_get", json!({"number": 1}));
+        assert!(!failed);
+        assert_eq!(one["title"], "ship the thing");
+        // String "#1" is accepted too.
+        let (hash_one, failed) = tool_call(&server, &token, "task_get", json!({"number": "#1"}));
+        assert!(!failed);
+        assert_eq!(hash_one["title"], "ship the thing");
+        assert!(tool_call(&server, &token, "task_get", json!({"number": 99})).1);
+        assert!(tool_call(&server, &token, "task_get", json!({"number": "abc"})).1);
+        assert!(tool_call(&server, &token, "task_list", json!({"status": "soon"})).1);
     }
 
     #[test]
@@ -4985,27 +4644,37 @@ mod tests {
         let (db, a, ..) = seeded();
         let server = start(&db);
         let token = server.issue_token(a, false).token;
-        let token = Some(token.as_str());
-        let read = req("GET", "/v1/decisions", token).go(&server);
-        assert_eq!(read.status, 200);
-        let body = json!({"title":"t","summary":"s"});
-        for (method, path) in [
-            ("POST", "/v1/decisions"),
-            ("POST", "/v1/comments"),
-            ("PUT", "/v1/priority"),
-            ("POST", "/v1/schedules"),
-            ("DELETE", "/v1/schedules/abc"),
-            (
-                "POST",
-                &format!("/v1/decisions/{}/messages", Uuid::new_v4()),
-            ),
-            ("POST", &format!("/v1/decisions/{}/commits", Uuid::new_v4())),
+        let (_, failed) = tool_call(&server, &token, "decision_list", json!({}));
+        assert!(!failed);
+        let args = json!({
+            "title": "t",
+            "summary": "s",
+            "decision_id": Uuid::new_v4().to_string(),
+            "text": "hi",
+            "commit": "HEAD",
+            "schedule_id": "abc",
+            "monitor_id": "abc",
+            "share_id": "abc",
+        });
+        for name in [
+            "decision_record",
+            "review_comment",
+            "review_priority",
+            "schedule_add",
+            "schedule_cancel",
+            "monitor_add",
+            "monitor_cancel",
+            "queue_pause",
+            "file_share",
+            "file_unshare",
+            "decision_message",
+            "decision_link_commit",
         ] {
-            let answer = req(method, path, token).with(body.clone()).go(&server);
-            assert_eq!(
-                (answer.status, code(&answer)),
-                (403, "forbidden"),
-                "{method} {path}"
+            let (msg, failed) = tool_call(&server, &token, name, args.clone());
+            assert!(failed, "{name} should have been refused");
+            assert!(
+                msg.as_str().unwrap_or_default().contains("read-only"),
+                "{name}: {msg}"
             );
         }
         assert!(db.list_decisions(a).unwrap().is_empty());
@@ -5016,17 +4685,38 @@ mod tests {
         let (db, a, b, _) = seeded();
         let server = start(&db);
         let token = server.issue_token(a, true).token;
-        let token = Some(token.as_str());
-        let other = req("GET", &format!("/v1/decisions?session_id={}", b.0), token).go(&server);
-        assert_eq!((other.status, code(&other)), (403, "forbidden"));
-        let same = req("GET", &format!("/v1/decisions?session_id={}", a.0), token).go(&server);
-        assert_eq!(same.status, 200);
-        let body = json!({"title":"t","summary":"s","session_id": b.0.to_string()});
-        let posted = req("POST", "/v1/decisions", token).with(body).go(&server);
-        assert_eq!((posted.status, code(&posted)), (403, "forbidden"));
+        let (other, failed) = tool_call(
+            &server,
+            &token,
+            "decision_list",
+            json!({"session_id": b.0.to_string()}),
+        );
+        assert!(failed);
+        assert!(other.as_str().unwrap_or_default().contains("outside"));
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "decision_list",
+            json!({"session_id": a.0.to_string()}),
+        );
+        assert!(!failed);
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "decision_record",
+            json!({"title":"t","summary":"s","session_id": b.0.to_string()}),
+        );
+        assert!(failed);
         assert!(db.list_decisions(a).unwrap().is_empty());
-        let garbled = req("GET", "/v1/decisions?session_id=nope", token).go(&server);
-        assert_eq!(garbled.status, 400);
+        assert!(
+            tool_call(
+                &server,
+                &token,
+                "decision_list",
+                json!({"session_id": "nope"})
+            )
+            .1
+        );
     }
 
     #[test]
@@ -5040,7 +4730,7 @@ mod tests {
         let promised = send(
             port,
             format!(
-                "POST /v1/decisions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
                 MAX_BODY + 1
             )
             .as_bytes(),
@@ -5049,7 +4739,7 @@ mod tests {
 
         // And a client that does send it all still gets the answer.
         let mut raw = format!(
-            "POST /v1/decisions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n",
             MAX_BODY + 1
         )
         .into_bytes();
@@ -5059,7 +4749,7 @@ mod tests {
 
         // Exactly the limit is taken (and then is not valid JSON, which is another answer).
         let mut at_limit = format!(
-            "POST /v1/decisions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {MAX_BODY}\r\n\r\n"
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {MAX_BODY}\r\n\r\n"
         )
         .into_bytes();
         at_limit.extend(std::iter::repeat_n(b'x', MAX_BODY));
@@ -5069,7 +4759,7 @@ mod tests {
         let unknown = send(
             port,
             format!(
-                "POST /v1/decisions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n",
+                "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {}\r\n\r\n",
                 MAX_BODY + 1
             )
             .as_bytes(),
@@ -5078,7 +4768,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_that_is_not_a_json_object_is_invalid() {
+    fn a_body_that_is_not_valid_json_is_invalid() {
         let (db, a, ..) = seeded();
         let server = start(&db);
         let token = server.issue_token(a, true).token;
@@ -5087,17 +4777,23 @@ mod tests {
             send(
                 port,
                 format!(
-                    "POST /v1/decisions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
+                    "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n{extra}Content-Length: {}\r\n\r\n{body}",
                     body.len()
                 )
                 .as_bytes(),
             )
         };
-        for body in ["{nope", "[1]", "\"s\"", ""] {
+        for body in ["{nope", ""] {
             let answer = post(body, "");
             assert_eq!(answer.status, 400, "{body:?}");
             assert_eq!(code(&answer), "invalid");
         }
+        let gone = post("[1]", "");
+        assert_eq!(gone.status, 200);
+        assert_eq!(gone.body[0]["error"]["code"], -32600);
+        let scalar = post("\"s\"", "");
+        assert_eq!(scalar.status, 200);
+        assert_eq!(scalar.body["error"]["code"], -32600);
         let chunked = post("{}", "Transfer-Encoding: chunked\r\n");
         assert_eq!(chunked.status, 400);
         let garbage = send(port, b"nonsense\r\n\r\n");
@@ -5105,7 +4801,7 @@ mod tests {
     }
 
     #[test]
-    fn decisions_flow_through_the_api_from_the_first_call_to_the_last() {
+    fn decisions_flow_through_mcp_from_the_first_call_to_the_last() {
         let repo = repo_with_a_file();
         let (db, a, _, cp) = seeded_at(repo.clone());
         let turn = crate::domain::ids::TurnId::new();
@@ -5124,103 +4820,158 @@ mod tests {
         .unwrap();
         let server = start(&db);
         let token = server.issue_token(a, true).token;
-        let token = Some(token.as_str());
 
-        let created = req("POST", "/v1/decisions", token)
-            .with(
-                json!({"type":"security","title":"Hash it","summary":"hashed","rationale":"r",
+        let (created, failed) = tool_call(
+            &server,
+            &token,
+            "decision_record",
+            json!({"type":"security","title":"Hash it","summary":"hashed","rationale":"r",
                 "files":[{"path":"a.py","start_line":1,"end_line":2}]}),
+        );
+        assert!(!failed, "{created}");
+        assert_eq!(created["title"], "Hash it");
+        assert_eq!(created["opened_by"], "agent");
+        let id = created["id"].as_str().unwrap().to_string();
+
+        let (listed, failed) = tool_call(&server, &token, "decision_list", json!({}));
+        assert!(!failed);
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["turn_id"], turn.0.to_string());
+
+        let (message, failed) = tool_call(
+            &server,
+            &token,
+            "decision_message",
+            json!({"decision_id": id, "text": "noted"}),
+        );
+        assert!(!failed, "{message}");
+        assert_eq!(message["author"], "agent");
+
+        let (linked, failed) = tool_call(
+            &server,
+            &token,
+            "decision_link_commit",
+            json!({"decision_id": id, "commit": "HEAD", "note": "Implements it"}),
+        );
+        assert!(!failed, "{linked}");
+        assert_eq!(linked["subject"], "hash the tokens");
+        assert!(
+            tool_call(
+                &server,
+                &token,
+                "decision_link_commit",
+                json!({"decision_id": id, "commit": "no-such-commit"}),
             )
-            .go(&server);
-        assert_eq!(created.status, 201, "{}", created.body);
-        assert_eq!(created.body["title"], "Hash it");
-        assert_eq!(created.body["opened_by"], "agent");
-        let id = created.body["id"].as_str().unwrap().to_string();
+            .1
+        );
 
-        let listed = req("GET", "/v1/decisions", token).go(&server);
-        assert_eq!(listed.status, 200);
-        assert_eq!(listed.body.as_array().unwrap().len(), 1);
-        assert_eq!(listed.body[0]["turn_id"], turn.0.to_string());
-
-        let message = req("POST", &format!("/v1/decisions/{id}/messages"), token)
-            .with(json!({"text":"noted"}))
-            .go(&server);
-        assert_eq!(message.status, 201, "{}", message.body);
-        assert_eq!(message.body["author"], "agent");
-
-        let linked = req("POST", &format!("/v1/decisions/{id}/commits"), token)
-            .with(json!({"commit":"HEAD","note":"Implements it"}))
-            .go(&server);
-        assert_eq!(linked.status, 201, "{}", linked.body);
-        assert_eq!(linked.body["subject"], "hash the tokens");
-        let no_such = req("POST", &format!("/v1/decisions/{id}/commits"), token)
-            .with(json!({"commit":"no-such-commit"}))
-            .go(&server);
-        assert_eq!((no_such.status, code(&no_such)), (404, "not_found"));
-
-        let one = req("GET", &format!("/v1/decisions/{id}"), token).go(&server);
-        assert_eq!(one.status, 200);
-        assert_eq!(one.body["decision"]["id"], id.as_str());
-        assert_eq!(one.body["messages"][0]["text"], "noted");
-        let missing = req("GET", &format!("/v1/decisions/{}", Uuid::new_v4()), token).go(&server);
-        assert_eq!((missing.status, code(&missing)), (404, "not_found"));
-        let not_uuid = req("GET", "/v1/decisions/abc", token).go(&server);
-        assert_eq!((not_uuid.status, code(&not_uuid)), (400, "invalid"));
-        let incomplete = req("POST", "/v1/decisions", token)
-            .with(json!({"title":"only a title"}))
-            .go(&server);
-        assert_eq!((incomplete.status, code(&incomplete)), (400, "invalid"));
+        let (one, failed) = tool_call(&server, &token, "decision_get", json!({"decision_id": id}));
+        assert!(!failed);
+        assert_eq!(one["decision"]["id"], id.as_str());
+        assert_eq!(one["messages"][0]["text"], "noted");
+        assert!(
+            tool_call(
+                &server,
+                &token,
+                "decision_get",
+                json!({"decision_id": Uuid::new_v4().to_string()}),
+            )
+            .1
+        );
+        assert!(
+            tool_call(
+                &server,
+                &token,
+                "decision_get",
+                json!({"decision_id": "abc"})
+            )
+            .1
+        );
+        assert!(
+            tool_call(
+                &server,
+                &token,
+                "decision_record",
+                json!({"title": "only a title"}),
+            )
+            .1
+        );
 
         // Decisions are artifacts too, and the checkpoint can be named.
-        let named = req("POST", "/v1/decisions", token)
-            .with(json!({"checkpoint_id": cp.0.to_string(), "title":"Two","summary":"s"}))
-            .go(&server);
-        assert_eq!(named.status, 201);
-        assert_eq!(named.body["seq"], 2);
+        let (named, failed) = tool_call(
+            &server,
+            &token,
+            "decision_record",
+            json!({"checkpoint_id": cp.0.to_string(), "title": "Two", "summary": "s"}),
+        );
+        assert!(!failed);
+        assert_eq!(named["seq"], 2);
         assert_eq!(db.list_decisions(a).unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]
-    fn comments_and_priority_flow_through_the_api() {
+    fn comments_and_priority_flow_through_mcp() {
         let repo = repo_with_a_file();
         let (db, a, _, cp) = seeded_at(repo.clone());
         seed_review_queue(&db, a, cp);
         let server = start(&db);
         let token = server.issue_token(a, true).token;
-        let token = Some(token.as_str());
 
-        let comment = req("POST", "/v1/comments", token)
-            .with(json!({"path":"a.py","unit":"go","text":"Why a constant?"}))
-            .go(&server);
-        assert_eq!(comment.status, 201, "{}", comment.body);
-        assert!(comment.body["done"].is_string());
+        let (comment, failed) = tool_call(
+            &server,
+            &token,
+            "review_comment",
+            json!({"path":"a.py","unit":"go","text":"Why a constant?"}),
+        );
+        assert!(!failed, "{comment}");
+        assert!(comment["done"].is_string());
         assert_eq!(db.list_review_comments(cp).unwrap()[0].author, "agent");
 
-        let set = req("PUT", "/v1/priority", token)
-            .with(json!({"path":"a.py","unit":"go","score":90,"reason":"public entry"}))
-            .go(&server);
-        assert_eq!(set.status, 200, "{}", set.body);
+        let (set, failed) = tool_call(
+            &server,
+            &token,
+            "review_priority",
+            json!({"path":"a.py","unit":"go","score":90,"reason":"public entry"}),
+        );
+        assert!(!failed, "{set}");
         assert_eq!(db.list_unit_priorities(cp).unwrap()[0].score, 90);
-        let too_high = req("PUT", "/v1/priority", token)
-            .with(json!({"path":"a.py","unit":"go","score":150}))
-            .go(&server);
-        assert_eq!((too_high.status, code(&too_high)), (400, "invalid"));
-        let reset = req("PUT", "/v1/priority", token)
-            .with(json!({"path":"a.py","unit":"go","reset":true}))
-            .go(&server);
-        assert_eq!(reset.status, 200);
+        assert!(
+            tool_call(
+                &server,
+                &token,
+                "review_priority",
+                json!({"path":"a.py","unit":"go","score":150}),
+            )
+            .1
+        );
+        let (_, failed) = tool_call(
+            &server,
+            &token,
+            "review_priority",
+            json!({"path":"a.py","unit":"go","reset":true}),
+        );
+        assert!(!failed);
         assert!(db.list_unit_priorities(cp).unwrap().is_empty());
 
-        let listed = req("GET", "/v1/artifacts?kind=review_priority", token).go(&server);
-        assert_eq!(listed.status, 200);
-        assert_eq!(listed.body.as_array().unwrap().len(), 1);
-        let artifact_id = listed.body[0]["id"].as_str().unwrap().to_string();
-        let one = req("GET", &format!("/v1/artifacts/{artifact_id}"), token).go(&server);
-        assert_eq!(one.status, 200);
-        assert_eq!(one.body["kind"], "review_priority");
-        let bad_kind = req("GET", "/v1/artifacts?kind=nope", token).go(&server);
-        assert_eq!(bad_kind.status, 400);
+        let (listed, failed) = tool_call(
+            &server,
+            &token,
+            "artifact_list",
+            json!({"kind": "review_priority"}),
+        );
+        assert!(!failed);
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        let artifact_id = listed[0]["id"].as_str().unwrap().to_string();
+        let (one, failed) = tool_call(
+            &server,
+            &token,
+            "artifact_get",
+            json!({"artifact_id": artifact_id}),
+        );
+        assert!(!failed);
+        assert_eq!(one["kind"], "review_priority");
+        assert!(tool_call(&server, &token, "artifact_list", json!({"kind": "nope"})).1);
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -5231,20 +4982,13 @@ mod tests {
         let first = server.issue_token(a, true);
         let second = server.issue_token(b, false);
         assert_eq!(server.live_tokens(), 2);
-        assert_eq!(
-            req("GET", "/v1/decisions", Some(&first.token))
-                .go(&server)
-                .status,
-            200
-        );
+        assert_eq!(rpc(&server, &first.token, 1, "ping", json!({})).status, 200);
         server.revoke(&first.token);
         assert_eq!(server.live_tokens(), 1);
-        let after = req("GET", "/v1/decisions", Some(&first.token)).go(&server);
+        let after = rpc(&server, &first.token, 1, "ping", json!({}));
         assert_eq!((after.status, code(&after)), (401, "unauthorized"));
         assert_eq!(
-            req("GET", "/v1/decisions", Some(&second.token))
-                .go(&server)
-                .status,
+            rpc(&server, &second.token, 1, "ping", json!({})).status,
             200
         );
         server.revoke("never issued");
