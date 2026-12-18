@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# What a Linux machine can tell about a macOS app, which it cannot run: that the archive holds a
-# signed Ataraxia.app whose Info.plist names its executable and version, and that the executable is
-# a universal binary (Apple silicon and Intel) linked against the frameworks the app needs, Metal
-# among them (without it the voice model would run on the CPU alone).
+# What a Linux machine can tell about a macOS app, which it cannot run: that the archive holds an
+# Ataraxia.app whose Info.plist names its executable and version, and that the executable is a
+# universal binary (Apple silicon and Intel), signed on the Apple silicon side, and linked against
+# the frameworks the app needs, Metal among them (without it the voice model would run on the CPU
+# alone).
 #
 #   scripts/check-macos-app.sh ataraxia-vX.Y.Z-universal-apple-darwin.app.tar.gz [VERSION]
 set -euo pipefail
@@ -42,8 +43,22 @@ if not os.path.isfile(icon):
 executable = os.path.join(app, "Contents/MacOS", info.get("CFBundleExecutable", "-"))
 if not (os.path.isfile(executable) and os.access(executable, os.X_OK)):
     problems.append(f"{executable} is not an executable file")
-if not os.path.isfile(os.path.join(app, "Contents/_CodeSignature/CodeResources")):
-    problems.append("the app has no code signature")
+
+LC_CODE_SIGNATURE = 0x1D
+
+
+def has_signature(data, offset):
+    # A 64-bit Mach-O header is 32 bytes; the load commands follow it, each starting with its
+    # type and its size.
+    ncmds = struct.unpack("<I", data[offset + 16 : offset + 20])[0]
+    position = offset + 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", data[position : position + 8])
+        if cmd == LC_CODE_SIGNATURE:
+            return True
+        position += size
+    return False
+
 
 if os.path.isfile(executable):
     data = open(executable, "rb").read()
@@ -57,6 +72,9 @@ if os.path.isfile(executable):
             cpus.add(cpu)
             if data[offset : offset + 4] != b"\xcf\xfa\xed\xfe":
                 problems.append(f"slice {i} is not a 64-bit Mach-O file")
+            elif cpu == 0x0100000C and not has_signature(data, offset):
+                # Apple silicon will not run a binary that has no signature.
+                problems.append("the Apple silicon slice has no code signature")
         if cpus != {0x0100000C, 0x01000007}:
             problems.append(f"the slices are {sorted(cpus)}, expected arm64 and x86_64")
     for framework in ("AppKit", "WebKit", "Metal", "Accelerate", "Security"):
@@ -69,5 +87,5 @@ print(f"ok: {apps[0]} {version}, universal, signed, linked against Metal")
 PY
 
 if command -v rcodesign >/dev/null 2>&1; then
-  rcodesign print-signature-info "$work"/*.app
+  rcodesign print-signature-info "$work"/*.app/Contents/MacOS/*
 fi

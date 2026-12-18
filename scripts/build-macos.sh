@@ -8,7 +8,7 @@
 #   src-tauri/target/universal-apple-darwin/release/bundle/macos/Ataraxia.app
 #
 # Tauri's bundler makes a macOS app only on macOS, so the app is put together here: the binary, the
-# icon and an Info.plist made from tauri.conf.json and src-tauri/Info.plist.
+# icon and an Info.plist made from tauri.conf.json and src-tauri/Info.plist, as it was done on a Mac.
 #
 # Needs the macos-cross action (Zig, cargo-zigbuild, SDKROOT), rcodesign, jq, python3 and pnpm with
 # the JS workspace installed.
@@ -31,8 +31,9 @@ pnpm --filter @ataraxia/desktop build
 out="src-tauri/target/universal-apple-darwin/release"
 mkdir -p "$out"
 cp "src-tauri/target/universal2-apple-darwin/release/${binary}" "${out}/${binary}"
-# Apple silicon refuses a binary that has no signature at all. The bare binary is what the
-# Homebrew formula installs.
+# Apple silicon refuses a binary that has no signature at all, so it is signed ad hoc, which is
+# all the app has ever had: the app built on a Mac carried this signature and no seal on the bundle.
+# The bare binary is what the Homebrew formula installs, and the app holds a copy of it.
 rcodesign sign "${out}/${binary}"
 
 app="${out}/bundle/macos/${product}.app"
@@ -74,6 +75,4 @@ with open(out_path, "wb") as out:
     plistlib.dump(info, out)
 PY
 
-# The app's signature covers the binary and the Info.plist, and macOS checks it when it opens.
-rcodesign sign "$app"
 echo "built ${app}"
