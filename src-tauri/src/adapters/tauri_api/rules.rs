@@ -1,6 +1,9 @@
 //! Commands for the automation rules the developer writes in Settings.
 
+use crate::adapters::agents::gateway::Settings;
+use crate::evaluator::allowed::{DEFAULTS, Policy};
 use serde_json::Value;
+use tauri::Manager;
 
 use super::{AppState, map_error};
 use crate::app::rules::{self, CommandOutcome};
@@ -40,4 +43,31 @@ pub fn rules_run_command(
         .first()
         .ok_or_else(|| map_error(Error::new(ErrorCode::NotFound, "that chat has no folder")))?;
     rules::run_shell(&command, folder, &session_id.0.to_string(), &rule_id).map_err(map_error)
+}
+
+#[tauri::command]
+pub fn command_policy(state: tauri::State<'_, AppState>) -> Res<Value> {
+    let settings = Settings::load(state.store.as_ref()).map_err(map_error)?;
+    Ok(serde_json::json!({"settings":settings,"defaults":DEFAULTS}))
+}
+
+#[tauri::command(async)]
+pub fn command_policy_save(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    settings: Settings,
+) -> Res<()> {
+    let root = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    settings
+        .save(state.store.as_ref(), &root)
+        .map_err(map_error)
+}
+
+#[tauri::command]
+pub fn command_policy_check(rules: Vec<String>, command: String) -> Res<String> {
+    let policy = Policy::compile(&rules)?;
+    Ok(match policy.check(&command) {
+        Ok(matched) => format!("Allowed by {}.", matched.join(", ")),
+        Err(reason) => format!("Blocked. {reason}"),
+    })
 }
