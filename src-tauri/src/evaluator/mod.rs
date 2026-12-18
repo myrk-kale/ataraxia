@@ -1,6 +1,7 @@
 //! Contextual policy for proposed agent actions.
 
 pub mod action;
+pub mod allowed;
 pub mod config;
 pub mod paths;
 pub mod payload;
@@ -37,20 +38,26 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "ask_user"
         | "browser_snapshot"
         | "browser_screenshot"
-        | "GET /v1"
-        | "GET /v1/artifacts"
-        | "GET /v1/artifacts/{artifact_id}"
-        | "GET /v1/decisions"
-        | "GET /v1/decisions/{decision_id}"
-        | "GET /v1/schedules"
-        | "GET /v1/monitors"
-        | "GET /v1/tasks"
-        | "GET /v1/tasks/{number}"
-        | "GET /v1/mcp/tools"
-        | "GET /v1/mcp/resources"
-        | "GET /v1/mcp/prompts"
-        | "POST /v1/questions"
-        | "POST /v1/queue/pause" => true,
+        | "artifact_list"
+        | "artifact_get"
+        | "decision_list"
+        | "decision_get"
+        | "decision_record"
+        | "decision_message"
+        | "decision_link_commit"
+        | "review_comment"
+        | "review_priority"
+        | "schedule_list"
+        | "schedule_add"
+        | "schedule_cancel"
+        | "monitor_list"
+        | "monitor_add"
+        | "monitor_cancel"
+        | "queue_pause"
+        | "file_share"
+        | "file_unshare"
+        | "task_list"
+        | "task_get" => true,
         "browser_tabs" => args.get("action").is_none_or(|action| action == "list"),
         "browser_console" | "browser_network" | "browser_inspect" => args
             .get("reveal_secrets")

@@ -34,22 +34,30 @@ impl std::fmt::Debug for ApiAccess {
     }
 }
 
-/// Decides a permission request the rules could not settle, for a harness with no reviewer of
-/// its own. It may only vouch for a request: anything else goes to the person.
+/// What Ataraxia's contextual evaluator decided for an action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewOutcome {
+    /// Safe to run without asking the developer.
+    Allow,
+    /// Refused by a deny rule or by the classifier, with the reason.
+    Block(String),
+    /// Needs the developer (an ask rule, no verdict, or reviewer unavailable).
+    Ask(String),
+}
+
+/// Evaluates an agent action when the harness has no native evaluator for it (Cursor/Grok Build
+/// and OpenCode commands outside the sandbox, and external MCP calls for Antigravity, Cursor and
+/// OpenCode).
 pub trait PermissionReviewer: Send + Sync {
-    /// Whether the request is safe to allow without asking. Blocks until it has an answer.
-    fn review(&self, session_id: SessionId, request: &str) -> bool;
     fn review_action(
         &self,
-        _session_id: SessionId,
-        _action: &crate::evaluator::action::Action,
-        _cwd: Option<&std::path::Path>,
-    ) -> std::result::Result<(), String> {
-        Err("The contextual reviewer is unavailable.".into())
-    }
-    /// Gets the reviewer of a chat ready, so its first request is not the one that waits for it.
+        session_id: SessionId,
+        action: &crate::evaluator::action::Action,
+        cwd: Option<&std::path::Path>,
+    ) -> ReviewOutcome;
+    /// Gets the reviewer helper of a chat ready, so its first request does not pay startup time.
     fn warm(&self, _session_id: SessionId) {}
-    /// The chat's agent is gone: the reviewer of that chat goes with it.
+    /// The chat's agent is gone: the reviewer helper of that chat goes with it.
     fn close(&self, _session_id: SessionId) {}
 }
 

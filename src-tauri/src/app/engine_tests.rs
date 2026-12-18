@@ -3100,7 +3100,8 @@ fn a_chat_is_titled_by_opencode() {
 
 #[test]
 fn the_permission_reviewer_of_a_chat_is_one_helper_that_stays_until_the_chat_closes() {
-    use crate::ports::PermissionReviewer;
+    use crate::evaluator::action::Action;
+    use crate::ports::{PermissionReviewer, ReviewOutcome};
     let w = world();
     let reviewer = super::permission_review::EngineReviewer::new(&w.engine);
     // Ready before the first request.
@@ -3112,9 +3113,18 @@ fn the_permission_reviewer_of_a_chat_is_one_helper_that_stays_until_the_chat_clo
         .get(&w.session.id)
         .map(|helper| helper.session_id())
         .expect("warmed");
-    assert!(reviewer.review(w.session.id, "Shell\nAllow running: pnpm install"));
-    assert!(!reviewer.review(w.session.id, "Shell\nAllow running: make deploy"));
-    assert!(reviewer.review(w.session.id, "Shell\nAllow running: pnpm install"));
+    assert_eq!(
+        reviewer.review_action(w.session.id, &Action::shell("pnpm install"), None),
+        ReviewOutcome::Allow
+    );
+    assert!(matches!(
+        reviewer.review_action(w.session.id, &Action::shell("make deploy"), None),
+        ReviewOutcome::Block(_)
+    ));
+    assert_eq!(
+        reviewer.review_action(w.session.id, &Action::shell("pnpm install"), None),
+        ReviewOutcome::Allow
+    );
     // The same helper answered all three, and it is still there.
     assert_eq!(w.engine.review_helpers.lock().len(), 1);
     assert_eq!(

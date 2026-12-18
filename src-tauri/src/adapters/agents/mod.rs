@@ -2,7 +2,6 @@
 
 pub mod antigravity;
 pub mod attachments;
-pub mod autoreview;
 pub mod backend;
 pub mod claude;
 pub mod codex;
@@ -11,6 +10,7 @@ pub mod config;
 pub mod cursor;
 pub mod definitions;
 pub mod fake;
+pub(crate) mod gateway;
 pub mod guide;
 pub mod handoff;
 pub mod harness_updates;
@@ -24,6 +24,7 @@ pub mod process;
 pub mod registry;
 pub mod resources;
 pub mod rpc;
+mod sandbox;
 pub mod subagent_tail;
 pub mod workspace_files;
 

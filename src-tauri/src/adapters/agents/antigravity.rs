@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::backend::{
-    API_SESSION_ENV, API_TOKEN_ENV, API_URL_ENV, AgentBackend, BackendContext, BackendEvent,
-    BackendSession, Launch, api_env, compose_env, profile_args, profile_program,
+    API_SESSION_ENV, AgentBackend, BackendContext, BackendEvent, BackendSession, Launch, api_env,
+    compose_env, profile_args, profile_program,
 };
 use super::isolated_home;
 use super::opencode::{Dialect, launch_acp};
@@ -207,9 +207,8 @@ impl AgentBackend for AntigravityBackend {
         let (program, mut args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        if ctx.reviewer.is_some()
-            && !ctx.read_only
-            && matches!(self.launcher, Launcher::Resolve)
+        // Antigravity's own terminal sandbox, on in every chat unless the launch profile chose.
+        if matches!(self.launcher, Launcher::Resolve)
             && !args.iter().any(|arg| {
                 matches!(
                     arg.trim_start_matches('-').split('=').next(),
@@ -247,14 +246,10 @@ impl AgentBackend for AntigravityBackend {
                 cwd: ctx.cwd.clone(),
                 env: env
                     .iter()
-                    .filter(|(key, _)| {
-                        !matches!(key.as_str(), API_SESSION_ENV | API_TOKEN_ENV | API_URL_ENV)
-                    })
+                    .filter(|(key, _)| key != API_SESSION_ENV)
                     .cloned()
                     .collect(),
-                env_remove: [API_SESSION_ENV, API_TOKEN_ENV, API_URL_ENV]
-                    .map(str::to_owned)
-                    .to_vec(),
+                env_remove: vec![API_SESSION_ENV.to_owned()],
             };
             let emit = Arc::clone(&ctx.emit);
             let last = parking_lot::Mutex::new(None::<Instant>);
@@ -295,6 +290,7 @@ impl AgentBackend for AntigravityBackend {
             env,
             Vec::new(),
             None,
+            false,
         )?;
         if let Some(refresh) = refresh {
             refresh();
@@ -445,15 +441,12 @@ mod tests {
     fn managed_agy_runs_native_auto_allows_app_mcp_and_surfaces_native_prompts() {
         struct Reviewer;
         impl crate::ports::PermissionReviewer for Reviewer {
-            fn review(&self, _: SessionId, _: &str) -> bool {
-                panic!("Antigravity uses its native evaluator for non-MCP commands");
-            }
             fn review_action(
                 &self,
                 _: SessionId,
                 _: &crate::evaluator::action::Action,
                 _: Option<&std::path::Path>,
-            ) -> std::result::Result<(), String> {
+            ) -> crate::ports::ReviewOutcome {
                 panic!("ACP layer must not run Ataraxia's evaluator on native commands");
             }
         }
@@ -517,8 +510,13 @@ mod tests {
     fn managed_agy_falls_back_to_default_mode_when_auto_is_unavailable() {
         struct Reviewer;
         impl crate::ports::PermissionReviewer for Reviewer {
-            fn review(&self, _: SessionId, _: &str) -> bool {
-                false
+            fn review_action(
+                &self,
+                _: SessionId,
+                _: &crate::evaluator::action::Action,
+                _: Option<&std::path::Path>,
+            ) -> crate::ports::ReviewOutcome {
+                crate::ports::ReviewOutcome::Ask("no verdict".into())
             }
         }
         let mut setup = Setup::new(mock(Some("--no-auto")));
