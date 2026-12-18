@@ -78,13 +78,9 @@ jobs:
 
   # The app is released for Windows and macOS as well, so a change that only breaks there is found
   # in the pull request and not on the day of a release.
-  platforms:
-    name: Compile on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-15]
+  windows:
+    name: Compile on windows-latest
+    runs-on: windows-latest
     defaults:
       run:
         working-directory: src-tauri
@@ -100,6 +96,33 @@ jobs:
       - name: Check
         run: cargo check --locked
 
-      - name: Test (macOS)
-        if: runner.os == 'macOS'
-        run: cargo test --locked
+  # No job runs on a Mac: macOS is compiled and linked on Linux, with Zig as the linker and the
+  # macOS SDK (see the macos-cross action). What it cannot do is run the result, so the tests are
+  # built and linked here but only the Linux job runs them.
+  macos:
+    name: Compile for macOS
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install what the dependencies' build scripts need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libclang-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: aarch64-apple-darwin
+
+      - uses: ./.github/actions/macos-cross
+
+      - name: Build the app and its tests
+        run: cargo zigbuild --locked --all-targets --target aarch64-apple-darwin
