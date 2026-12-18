@@ -17,9 +17,9 @@ performance trade-offs, behaviour that users will notice, how the code is organi
 
 Do not record: renames, formatting, obvious fixes, or anything that has no alternative. Usually
 two to six decisions come out of a piece of work; sometimes none, and then say so instead of
-inventing them. Call `GET /v1/decisions` first so you do not repeat one that exists.
+inventing them. Call `decision_list` first so you do not repeat one that exists.
 
-## How to write one (`POST /v1/decisions`)
+## How to write one (`decision_record`)
 
 - `title`: the choice, in a short phrase ("Tokens are stored hashed, never in clear text").
 - `summary`: what was chosen, in one or two sentences.
@@ -30,12 +30,12 @@ inventing them. Call `GET /v1/decisions` first so you do not repeat one that exi
   `start_line` and `end_line`.
 
 Call it once per decision. Do not bundle several choices in one decision. The response is the
-decision, and its `id` is what the calls below need. `api.md` has a complete script.
+decision, and its `id` is what the tools below need.
 
 ## After the decision exists
 
 - A commit that settles, changes or contradicts a decision:
-  `POST /v1/decisions/{decision_id}/commits` with the `commit` (an id, a short id, a branch or a
-  tag) and a `note` on what it did to the decision.
-- A note on a decision: `POST /v1/decisions/{decision_id}/messages` with the `text`.
-- To read one with its comments and verdicts: `GET /v1/decisions/{decision_id}`.
+  `decision_link_commit` with `decision_id`, `commit` (an id, a short id, a branch or a tag) and a
+  `note` on what it did to the decision.
+- A note on a decision: `decision_message` with `decision_id` and `text`.
+- To read one with its comments and verdicts: `decision_get` with `decision_id`.
