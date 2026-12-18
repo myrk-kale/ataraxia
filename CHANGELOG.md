@@ -6,6 +6,22 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Deterministic command filtering (Settings > Allowed commands) enforced through a Rust/Wasm policy plugin (`packages/command-policy`) running on `parallax7` across harnesses, with an editable allowlist on top of safe defaults and a live command checker.
+- Native sandboxes enabled across harnesses (Claude Code, Codex, Antigravity, Cursor, Grok Build) plus Ataraxia's Seatbelt sandbox (`sandbox-exec`) for OpenCode on macOS.
+- All remaining Ataraxia agent capabilities (artifacts, decisions, review comments and priorities, schedules, monitors, queue pause, file sharing, tasks) are now exposed as native tools on the `ataraxia` MCP server.
+
+### Changed
+
+- Unified Ataraxia's permission evaluator on the two-stage contextual evaluator (`evaluator/`) with a warmed helper session and per-harness fast default models, covering external MCP calls (`ataraxia-mcp`) for Antigravity, Cursor/Grok Build and OpenCode, and commands attempting to run outside the sandbox on Cursor/Grok Build and OpenCode.
+- Ataraxia's internal MCP tools are always allowed without prompting, while external MCP servers go through each harness's evaluator (or Ataraxia's contextual evaluator where the harness has none).
+
+### Removed
+
+- The local `/v1/*` REST API and the `ATARAXIA_API_URL` / `ATARAXIA_API_TOKEN` shell environment variables (and retired `guide/api.md`): all agent interaction with Ataraxia now goes strictly through MCP (`/mcp` and `/mcp/servers`).
+- The legacy simple permission reviewer (`autoreview.rs` and `vouches_for`), replaced by the two-stage contextual evaluator.
+
 ## [0.49.0] - 2026-12-16
 
 ### Added
