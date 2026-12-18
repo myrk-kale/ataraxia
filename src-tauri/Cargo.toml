@@ -22,6 +22,7 @@ include = [
   "/capabilities/**",
   "/web/**",
   "/build.rs",
+  "/command_policy.wasm",
   "/tauri.conf.json",
   "/LICENSE",
 ]
