@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    command_policy();
     link_clang_runtime();
     tauri_build::build()
 }
@@ -34,4 +35,48 @@ fn link_clang_runtime() {
     if runtime.is_file() {
         println!("cargo:rustc-link-arg={}", runtime.display());
     }
+}
+
+// crates.io includes the compiled guest so cargo install needs no Wasm toolchain.
+fn command_policy() {
+    let root = PathBuf::from("../packages/command-policy");
+    let output = if root.join("Cargo.toml").exists() {
+        for path in ["src", "Cargo.toml", "Cargo.lock"] {
+            println!("cargo:rerun-if-changed={}", root.join(path).display());
+        }
+        for path in ["shell", "allowed"] {
+            println!("cargo:rerun-if-changed=src/evaluator/{path}.rs");
+        }
+        let mut cargo = Command::new(std::env::var_os("CARGO").unwrap());
+        // A native system Rust installation may precede rustup on PATH.
+        if let Ok(rustc) = Command::new("rustup").args(["which", "rustc"]).output()
+            && rustc.status.success()
+        {
+            cargo.env("RUSTC", String::from_utf8_lossy(&rustc.stdout).trim());
+        }
+        let target = root.canonicalize().unwrap().join("target");
+        let status = cargo
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTFLAGS")
+            .current_dir(&root)
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--target-dir",
+            ])
+            .arg(&target)
+            .status()
+            .expect("start command-policy build");
+        assert!(
+            status.success(),
+            "install the Wasm target with rustup target add wasm32-unknown-unknown"
+        );
+        target.join("wasm32-unknown-unknown/release/command_policy.wasm")
+    } else {
+        std::env::current_dir().unwrap().join("command_policy.wasm")
+    };
+    println!("cargo:rustc-env=COMMAND_POLICY_WASM={}", output.display());
 }
