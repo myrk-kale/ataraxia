@@ -70,6 +70,9 @@ struct Live {
     read_only: bool,
     /// A chat of the developer's own (not a hidden helper): the one that is told about Ataraxia.
     chat: bool,
+    /// The command filter this process was started with, and its gateway.
+    command_filter: super::gateway::Settings,
+    gateway: Option<Arc<super::gateway::Gateway>>,
     /// Whether this agent process has been told about Ataraxia yet.
     introduced: bool,
     /// Ataraxia-selected AGENTS.md instructions and portable skill catalog.
@@ -234,13 +237,16 @@ impl AgentHost {
                 .map(|(session_id, live)| {
                     self.inner.persist(session_id, &live.transcript);
                     self.inner.persist_subagents(session_id, &live.subagents);
-                    (live.backend, live.api_token)
+                    (live.backend, live.api_token, live.gateway)
                 })
                 .collect()
         };
-        for (backend, token) in backends {
+        for (backend, token, gateway) in backends {
             backend.shutdown();
             self.inner.revoke(token.as_deref());
+            if let Some(gateway) = gateway {
+                gateway.stop();
+            }
         }
         if let Some(hub) = self.inner.mcp_hub.get() {
             hub.forget_all();
@@ -277,8 +283,11 @@ impl Inner {
     /// Stops a live agent process and takes its API token away.
     fn retire(&self, live: &Live) {
         live.current.store(false, Ordering::SeqCst);
-        live.backend.shutdown();
         self.revoke(live.api_token.as_deref());
+        live.backend.shutdown();
+        if let Some(gateway) = &live.gateway {
+            gateway.stop();
+        }
     }
 
     /// Closes the MCP servers the app ran for a chat whose agent is gone.
@@ -1202,7 +1211,7 @@ impl AgentHost {
         } else {
             ChatRole::User
         };
-        self.follow_profile(session_id)?;
+        self.follow_launch_settings(session_id)?;
         self.ensure_running(session_id)?;
         let expanded = if let Some((command, args)) = mcp_prompt {
             if self
@@ -1626,16 +1635,21 @@ impl AgentHost {
             .collect()
     }
 
-    /// The active profile of a chat's harness changed since its process started (the person
-    /// switched account): before the next message goes, the process is restarted under the new
-    /// one. The conversation carries on; the new agent is pointed at a record of it, as when the
-    /// harness itself is switched. A turn in progress is never interrupted, and a profile that
-    /// cannot start leaves the running process alone and fails the message with the reason.
-    fn follow_profile(&self, session_id: &SessionId) -> Result<()> {
-        let running_under = {
+    /// The active profile of a chat's harness or the command filter changed since its process
+    /// started: before the next message goes, the process is restarted under the new one. The
+    /// conversation carries on; after an account switch the new agent is pointed at a record of
+    /// it, as when the harness itself is switched. A turn in progress is never interrupted, and a
+    /// launch that fails leaves the running process alone and fails the message with the reason.
+    fn follow_launch_settings(&self, session_id: &SessionId) -> Result<()> {
+        let filter = super::gateway::Settings::load(self.inner.store.as_ref())?;
+        let (running_under, policy_changed) = {
             let sessions = self.inner.sessions.lock();
             match sessions.get(session_id) {
-                Some(live) if live.active_turn.is_none() => live.profile.clone(),
+                Some(live) if live.active_turn.is_none() => (
+                    live.profile.clone(),
+                    (filter.enabled || live.command_filter.enabled)
+                        && live.command_filter != filter,
+                ),
                 _ => return Ok(()),
             }
         };
@@ -1647,12 +1661,14 @@ impl AgentHost {
         let (wanted, _) = self
             .inner
             .launch_for(session.provider, session.profile.as_deref())?;
-        if wanted == running_under {
+        if wanted == running_under && !policy_changed {
             return Ok(());
         }
-        self.write_handoff(session_id, session.provider);
-        // Another account does not hold the conversation of this one.
-        self.inner.store.set_session_agent_ref(*session_id, None)?;
+        if wanted != running_under {
+            self.write_handoff(session_id, session.provider);
+            // Another account does not hold the conversation of this one.
+            self.inner.store.set_session_agent_ref(*session_id, None)?;
+        }
         self.restart(session_id, &session)
     }
 
@@ -1978,6 +1994,7 @@ impl AgentRuntime for AgentHost {
         } else {
             worktree.path.clone()
         };
+        let filter = super::gateway::Settings::load(self.inner.store.as_ref())?;
         let repository_mcp_fingerprint = if contextual_review {
             None
         } else {
@@ -2026,15 +2043,28 @@ impl AgentRuntime for AgentHost {
         } else {
             agent_config.preamble.clone()
         };
-        let skills = agent_config.skills.clone();
 
         let weak: Weak<Inner> = Arc::downgrade(&self.inner);
         let session_id = session.id;
         let provider = session.provider;
         // The chat's profile is read once, here: this process runs under it until it is restarted.
-        let (profile, launch) = self
+        let (profile, mut launch) = self
             .inner
             .launch_for(provider, session.profile.as_deref())?;
+        if filter.enabled && provider != ProviderKind::Fake {
+            let root = config_root.as_deref().ok_or_else(|| {
+                Error::new(
+                    ErrorCode::Agent,
+                    "Command filter needs a configuration folder",
+                )
+            })?;
+            let gateway = super::gateway::Gateway::start(root, &filter.rules)?;
+            let profile = launch.get_or_insert_with(Default::default);
+            gateway.route(provider, profile)?;
+            agent_config.gateway = Some(Arc::new(gateway));
+        }
+        let process_gateway = agent_config.gateway.clone();
+        let skills = agent_config.skills.clone();
         let usage_profile = profile.clone();
         let current = Arc::new(AtomicBool::new(true));
         let emit_current = Arc::clone(&current);
@@ -2221,6 +2251,8 @@ impl AgentRuntime for AgentHost {
                 deferred_permission: None,
                 read_only: session.kind.read_only(),
                 chat: session.kind == crate::domain::SessionKind::Chat,
+                command_filter: filter,
+                gateway: process_gateway,
                 // A resumed conversation was told about Ataraxia when it began.
                 introduced: resumed,
                 agent_config_preamble,
@@ -3430,6 +3462,28 @@ mod tests {
             r##"{{"profiles":[{{"id":"work","provider":"fake","name":"Work","color":"#3b82f6","command":{command:?}}}]}}"##
         );
         h.store.set_preference(PROFILES_KEY, &json).expect("store");
+    }
+
+    #[test]
+    fn the_next_turn_reloads_changed_command_rules() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let h = harness_with_backend(Arc::new(Launches {
+            inner: FakeBackend::new(Duration::ZERO),
+            seen: Arc::clone(&seen),
+            emit: Arc::new(Mutex::new(None)),
+        }));
+        for (rules, expected) in [(vec![], 2), (vec![], 2), (vec!["sort *"], 3)] {
+            let value = serde_json::json!({"enabled":true, "rules": rules});
+            h.store
+                .set_preference("agents.commandPolicy", &value.to_string())
+                .unwrap();
+            h.host.follow_launch_settings(&h.session.id).unwrap();
+            assert_eq!(seen.lock().len(), expected);
+        }
+        h.store
+            .set_preference("agents.commandPolicy", "{}")
+            .unwrap();
+        assert!(h.host.prompt(&h.session.id, "blocked").is_err());
     }
 
     #[test]
@@ -4678,10 +4732,8 @@ mod tests {
         }
         // The developer sees why, and the agent is told with its next message.
         let shown = h.host.snapshot(&h.session.id).expect("snapshot");
-        assert!(
-            shown.items.iter().any(|item| matches!(item,
-            ChatItem::Message(m) if m.role == ChatRole::System && m.text.contains("/v1/monitors")))
-        );
+        assert!(shown.items.iter().any(|item| matches!(item,
+            ChatItem::Message(m) if m.role == ChatRole::System && m.text.contains("monitor_add"))));
         {
             let mut sessions = h.host.inner.sessions.lock();
             sessions.get_mut(&h.session.id).unwrap().active_turn = None;

@@ -5,8 +5,8 @@ of your turns ends. That is fine while things go well. When you could not do som
 asked to, the next queued message would land on top of an unfinished or broken state. Pause the
 queue so it waits for the developer instead.
 
-This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Read `api.md` first for the
-environment variables and how to call the API.
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity), through the
+`queue_pause` tool of the `ataraxia` MCP server.
 
 ## When to pause
 
@@ -24,15 +24,10 @@ finished and merely mention a caveat. Do not pause on your own to keep a convers
 
 ## How
 
-Call it before you end your turn, then say plainly in your reply what is pending and why.
+Call `queue_pause` before you end your turn, then say plainly in your reply what is pending and why.
 
-```bash
-curl -sS -X POST "$ATARAXIA_API_URL/v1/queue/pause" \
-  -H "Authorization: Bearer $ATARAXIA_API_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d @- <<'JSON'
+```json
 {"reason": "The migration fails on the users table and I need a decision on how to handle nulls."}
-JSON
 ```
 
 - `reason` (optional): one short sentence of what is pending. The developer sees it above the
@@ -47,4 +42,4 @@ messages stay where they are. The developer sees that the queue is paused, with 
 carries on by sending a message of their own or pressing "Send now" on a queued one. Calling it
 twice is harmless.
 
-Hidden investigation sessions are read-only and answer 403: do not call it there.
+Hidden investigation sessions are read-only and do not have this tool.

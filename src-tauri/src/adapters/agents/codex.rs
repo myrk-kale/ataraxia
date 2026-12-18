@@ -196,6 +196,7 @@ impl CodexBackend {
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
         let shared = Arc::new(CodexShared {
+            gateway: ctx.config.gateway.clone(),
             me: OnceLock::new(),
             emit: ctx.emit,
             client: OnceLock::new(),
@@ -484,6 +485,7 @@ struct CodexState {
 }
 
 struct CodexShared {
+    gateway: Option<Arc<super::gateway::Gateway>>,
     me: OnceLock<Weak<CodexShared>>,
     emit: Emitter,
     client: OnceLock<Arc<RpcClient>>,
@@ -1164,6 +1166,15 @@ impl CodexShared {
         let reason = params.get("reason").and_then(Value::as_str);
         let (tool_name, subject, announce_input) = if method == COMMAND_APPROVAL {
             let command = params.get("command").and_then(Value::as_str).unwrap_or("");
+            if self
+                .gateway
+                .as_ref()
+                .is_some_and(|g| !g.policy.permits_input(params))
+            {
+                drop(state);
+                self.answer(&rpc_id, "decline");
+                return;
+            }
             (
                 "command",
                 format!("Allow running: {command}"),
@@ -1210,6 +1221,12 @@ impl CodexShared {
             .get("serverName")
             .and_then(Value::as_str)
             .unwrap_or("MCP server");
+        // Ataraxia's own tools (memory, decisions, tasks...) are always allowed.
+        if server == super::config::ATARAXIA_MCP {
+            drop(state);
+            self.reply(&rpc_id, Some(form), Some(true));
+            return;
+        }
         let message = params
             .get("message")
             .and_then(Value::as_str)
@@ -2037,10 +2054,42 @@ mod tests {
     }
 
     #[test]
+    fn ataraxias_own_tools_are_approved_without_asking_and_other_servers_ask() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let shared = CodexShared {
+            gateway: None,
+            me: OnceLock::new(),
+            emit: Arc::new(move |event| sink.lock().push(event)),
+            client: OnceLock::new(),
+            thread_id: OnceLock::new(),
+            exit: Mutex::new(None),
+            state: Mutex::new(CodexState::default()),
+        };
+        shared.state.lock().turn = Some(TurnId::new());
+        let form = json!({ "type": "object", "properties": {} });
+        shared.on_elicitation(
+            json!("internal"),
+            &json!({ "serverName": "ataraxia", "message": "Approve?", "requestedSchema": form }),
+        );
+        assert!(events.lock().is_empty());
+        assert!(shared.state.lock().queue.is_empty());
+        shared.on_elicitation(
+            json!("external"),
+            &json!({ "serverName": "ataraxia-mcp", "message": "Approve?", "requestedSchema": form }),
+        );
+        assert!(matches!(
+            events.lock().as_slice(),
+            [BackendEvent::Permission { tool_name, .. }] if tool_name == "mcp:ataraxia-mcp"
+        ));
+    }
+
+    #[test]
     fn a_rate_limit_update_is_reported_without_a_running_turn() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
         let shared = CodexShared {
+            gateway: None,
             me: OnceLock::new(),
             emit: Arc::new(move |event| sink.lock().push(event)),
             client: OnceLock::new(),

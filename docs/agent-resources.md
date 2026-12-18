@@ -80,9 +80,7 @@ the next use starts it again. `npx` servers get `npm_config_prefer_offline=true`
 sets it, so a cached package starts without waiting on the registry.
 
 `list_tools` also gives each server's own instructions (what a harness would put in its system
-prompt) and what it says about itself. The same is open to scripts as `GET /v1/mcp/tools`,
-`POST /v1/mcp/call`, `GET /v1/mcp/resources`, `GET /v1/mcp/resource`, `GET /v1/mcp/prompts` and
-`POST /v1/mcp/prompt`. What this changes:
+prompt) and what it says about itself. What this changes:
 
 - A server starts on the chat's first call to it, not with the agent, so a chat with ten servers
   does not start ten processes it may never use.
