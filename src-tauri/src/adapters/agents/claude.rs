@@ -123,6 +123,7 @@ impl ClaudeBackend {
         extra_dirs: &[PathBuf],
         mcp_config: Option<&Path>,
         plugin: Option<&Path>,
+        settings: &str,
     ) -> std::result::Result<(PathBuf, Vec<String>), String> {
         match &self.launcher {
             Launcher::Fixed { program, args } => Ok((program.clone(), args.clone())),
@@ -146,6 +147,7 @@ impl ClaudeBackend {
                     HARNESS_SCHEDULING_TOOLS.join(","),
                 ]);
                 args.extend(["--setting-sources".into(), "".into()]);
+                args.extend(["--settings".into(), settings.into()]);
                 if let Some(path) = plugin {
                     args.extend(["--plugin-dir".into(), path.to_string_lossy().into_owned()]);
                 }
@@ -186,15 +188,10 @@ impl ClaudeBackend {
     }
 }
 
-/// The tools of `ataraxia-mcp` that only read the developer's servers: they run without asking.
-/// `call_tool` is not among them.
-const GATEWAY_READS: [&str; 5] = [
-    "list_tools",
-    "list_resources",
-    "read_resource",
-    "list_prompts",
-    "get_prompt",
-];
+/// The tools of `ataraxia-mcp` that only list what the developer's servers offer, from
+/// Ataraxia's own catalog: they run without asking. Calling a tool, reading a resource or getting
+/// a prompt reaches a server, so Claude's own review decides.
+const GATEWAY_READS: [&str; 3] = ["list_tools", "list_resources", "list_prompts"];
 
 /// Claude's built-in scheduling tools, replaced by Ataraxia's schedule.
 const HARNESS_SCHEDULING_TOOLS: [&str; 5] = [
@@ -219,6 +216,20 @@ fn claude_env(
     }
     env.extend(api_env(session_id, api));
     env
+}
+
+/// Claude Code's own sandbox for Bash, on in every chat. Its auto mode still reviews commands and
+/// decides a retry outside the sandbox. With the command filter on, a machine that cannot
+/// sandbox fails at startup instead of running commands unconfined.
+fn sandbox_settings(required: bool) -> String {
+    serde_json::json!({
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": required,
+            "network": { "allowLocalBinding": true },
+        }
+    })
+    .to_string()
 }
 
 /// Keep Claude's own skills and instruction files out while retaining built-in commands.
@@ -374,6 +385,7 @@ impl AgentBackend for ClaudeBackend {
             &[],
             None,
             None,
+            &sandbox_settings(false),
         )
         .map(|_| ())
     }
@@ -397,9 +409,11 @@ impl AgentBackend for ClaudeBackend {
                 &accessible_dirs,
                 ctx.config.mcp_config_path.as_deref(),
                 plugin.as_ref().map(|dir| dir.path()),
+                &sandbox_settings(ctx.config.gateway.is_some()),
             )
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
         let shared = Arc::new(ClaudeShared {
+            gateway: ctx.config.gateway.clone(),
             emit: ctx.emit,
             process: OnceLock::new(),
             exit: Mutex::new(None),
@@ -499,6 +513,7 @@ struct ClaudeState {
 }
 
 struct ClaudeShared {
+    gateway: Option<Arc<super::gateway::Gateway>>,
     emit: Emitter,
     process: OnceLock<Arc<ManagedProcess>>,
     exit: Mutex<Option<ExitInfo>>,
@@ -1147,6 +1162,15 @@ impl ClaudeShared {
             .unwrap_or_default()
             .to_string();
         let input = request.get("input").cloned().unwrap_or(Value::Null);
+        if self.gateway.as_ref().is_some_and(|g| {
+            crate::evaluator::allowed::unsupported_tool(&tool_name)
+                || (crate::evaluator::allowed::is_shell_tool(&tool_name)
+                    && !g.policy.permits_input(&input))
+        }) {
+            drop(state);
+            self.respond_permission(control_id, &tool_use_id, &input, false);
+            return;
+        }
         if !tool_use_id.is_empty() {
             self.announce_tool(
                 &mut state,
@@ -1959,7 +1983,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_cli_gets_the_api_variables_next_to_its_own() {
+    fn the_cli_gets_the_session_variable_and_disables_cron_when_mcp_is_up() {
         let session = crate::domain::ids::SessionId::new();
         let access = crate::ports::ApiAccess {
             url: "http://127.0.0.1:4000".into(),
@@ -1969,8 +1993,8 @@ mod tests {
         let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         assert_eq!(get("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT"), Some("1"));
         assert_eq!(get("CLAUDE_CODE_DISABLE_CRON"), Some("1"));
-        assert_eq!(get("ATARAXIA_API_URL"), Some("http://127.0.0.1:4000"));
-        assert_eq!(get("ATARAXIA_API_TOKEN"), Some("tok"));
+        assert_eq!(get("ATARAXIA_API_URL"), None);
+        assert_eq!(get("ATARAXIA_API_TOKEN"), None);
         assert_eq!(
             get("ATARAXIA_SESSION_ID"),
             Some(session.0.to_string().as_str())
@@ -1981,6 +2005,22 @@ mod tests {
         assert!(
             bare.iter()
                 .all(|(key, _)| key != "CLAUDE_CODE_DISABLE_CRON")
+        );
+    }
+
+    #[test]
+    fn the_sandbox_is_enabled_and_required_under_the_filter() {
+        let open: Value = serde_json::from_str(&sandbox_settings(false)).unwrap();
+        assert_eq!(open["sandbox"]["enabled"], true);
+        assert_eq!(open["sandbox"]["failIfUnavailable"], false);
+        assert!(open["sandbox"]["network"].get("allowedDomains").is_none());
+        let filtered: Value = serde_json::from_str(&sandbox_settings(true)).unwrap();
+        assert_eq!(filtered["sandbox"]["enabled"], true);
+        assert_eq!(filtered["sandbox"]["failIfUnavailable"], true);
+        assert!(
+            filtered["sandbox"]["network"]
+                .get("allowedDomains")
+                .is_none()
         );
     }
 
@@ -2002,6 +2042,7 @@ mod tests {
                 &[],
                 Some(mcp_config),
                 Some(Path::new("/tmp/ataraxia-plugin")),
+                &sandbox_settings(false),
             )
             .expect("build Claude command");
 
@@ -2015,6 +2056,9 @@ mod tests {
             "ScheduleWakeup,CronCreate,CronDelete,CronList,RemoteTrigger"
         );
         assert!(!args[denied + 1].contains("Skill"));
+        let settings = args.iter().position(|a| a == "--settings").unwrap();
+        let settings: Value = serde_json::from_str(&args[settings + 1]).unwrap();
+        assert_eq!(settings["sandbox"]["enabled"], true);
         let plugin = args
             .iter()
             .position(|argument| argument == "--plugin-dir")

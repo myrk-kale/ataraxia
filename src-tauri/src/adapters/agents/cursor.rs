@@ -225,7 +225,18 @@ impl AgentBackend for CursorBackend {
         let (program, args, own_env) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
+        if ctx.config.gateway.is_some() && Flavor::of(&program) == Flavor::Grok {
+            return Err(Error::new(
+                ErrorCode::Unsupported,
+                "Command filtering requires standalone cursor-agent. Grok does not support Cursor inspection.",
+            ));
+        }
         let mut base = api_env(ctx.session_id, ctx.api.as_ref());
+        // Grok Build's sandbox is off unless a profile is named; a launch profile may choose
+        // another one.
+        if Flavor::of(&program) == Flavor::Grok {
+            base.push(("GROK_SANDBOX".into(), "workspace".into()));
+        }
         base.extend(own_env);
         let mut env = compose_env(base, ctx.launch.as_ref());
         // Its own servers and skills (~/.cursor/mcp.json, ~/.claude/skills, ...) stay out: the
@@ -249,6 +260,7 @@ impl AgentBackend for CursorBackend {
             for root in std::iter::once(&ctx.cwd).chain(&ctx.extra_dirs) {
                 isolated_home::disable_cursor_project_mcps(&home, root)?;
             }
+            isolated_home::keep_cursor_sandbox(&home)?;
             let cursor = home.join(".cursor").to_string_lossy().into_owned();
             env.push(("HOME".into(), home.to_string_lossy().into_owned()));
             env.push(("CURSOR_CONFIG_DIR".into(), cursor.clone()));
@@ -271,6 +283,7 @@ impl AgentBackend for CursorBackend {
             env,
             Vec::new(),
             skill_policy,
+            false,
         )
     }
 }
@@ -908,12 +921,21 @@ mod tests {
         Ok(Harness { session, events })
     }
 
-    struct Vouch(bool, Mutex<Vec<String>>);
+    struct Vouch(bool, Mutex<Vec<crate::evaluator::action::Action>>);
 
     impl crate::ports::PermissionReviewer for Vouch {
-        fn review(&self, _session: crate::domain::ids::SessionId, request: &str) -> bool {
-            self.1.lock().push(request.to_string());
-            self.0
+        fn review_action(
+            &self,
+            _session: crate::domain::ids::SessionId,
+            action: &crate::evaluator::action::Action,
+            _cwd: Option<&std::path::Path>,
+        ) -> crate::ports::ReviewOutcome {
+            self.1.lock().push(action.clone());
+            if self.0 {
+                crate::ports::ReviewOutcome::Allow
+            } else {
+                crate::ports::ReviewOutcome::Block("refused in test".into())
+            }
         }
     }
 
@@ -991,15 +1013,18 @@ mod tests {
     }
 
     #[test]
-    fn a_dangerous_request_reaches_the_person_and_never_the_reviewer() {
-        let reviewer = Arc::new(Vouch(true, Mutex::new(Vec::new())));
-        let (asked, answer) =
-            permission_outcome("execute", "git push --force", Some(reviewer.clone()));
+    fn a_sensitive_or_mutating_request_reaches_the_contextual_evaluator_and_falls_back_to_the_person()
+     {
+        let deny = Arc::new(Vouch(false, Mutex::new(Vec::new())));
+        let (asked, answer) = permission_outcome("execute", "git push --force", Some(deny.clone()));
         assert!(asked);
         assert_eq!(answer, "reject-once");
-        let (asked, _) = permission_outcome("read", ".env", Some(reviewer.clone()));
+        let (asked, _) = permission_outcome("read", ".env", Some(deny.clone()));
         assert!(asked);
-        assert!(reviewer.1.lock().is_empty());
+        let seen = deny.1.lock();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].command.as_deref(), Some("git push --force"));
+        assert!(seen[1].paths.iter().any(|path| path == ".env"));
     }
 
     #[test]
@@ -1009,7 +1034,7 @@ mod tests {
         assert!(!asked);
         assert_eq!(answer, "allow-once");
         assert_eq!(yes.1.lock().len(), 1);
-        assert!(yes.1.lock()[0].contains("pnpm install"));
+        assert_eq!(yes.1.lock()[0].command.as_deref(), Some("pnpm install"));
 
         let no = Arc::new(Vouch(false, Mutex::new(Vec::new())));
         let (asked, answer) = permission_outcome("execute", "pnpm install", Some(no));
