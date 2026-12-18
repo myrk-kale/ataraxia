@@ -4,7 +4,8 @@ description: >
   Zig as the C, C++ and Objective-C compiler and as the linker, cargo-zigbuild to drive it, and the
   macOS SDK (the system headers and the framework stubs the linker reads). Exports SDKROOT and the
   settings the C and C++ code of the dependencies (whisper.cpp, SQLite, tree-sitter) is built with.
-  The runner also needs cmake and libclang (bindgen), and the Rust targets, which the caller adds.
+  It also installs rcodesign, which signs the result. The runner needs cmake and libclang (bindgen),
+  and the Rust targets, which the caller adds.
 
 runs:
   using: composite
@@ -37,6 +38,19 @@ runs:
       with:
         tool: cargo-zigbuild@0.25.0
 
+    - name: Install rcodesign
+      shell: bash
+      run: |
+        # Apple's codesign, as a program that runs on Linux. Apple silicon refuses a binary with no
+        # signature, so what is built here is signed ad hoc, the way the app has always been.
+        archive="$RUNNER_TEMP/rcodesign.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+        echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  $archive" | sha256sum -c -
+        mkdir -p "$HOME/.local/bin"
+        tar -xzf "$archive" --strip-components=1 -C "$HOME/.local/bin" --wildcards '*/rcodesign'
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
     - name: Point the build at the macOS SDK
       shell: bash
       run: |
@@ -48,4 +62,8 @@ runs:
           # whisper.cpp tunes itself to the machine that compiles it unless told not to. That
           # machine is the runner, not the Mac that will run the app.
           echo "GGML_NATIVE=OFF"
+          # Zig's clang is newer than the one the SDK headers were written for, and reads their
+          # `typedef enum ... : type` as an error in C++ (whisper.cpp includes Accelerate).
+          echo "CXXFLAGS_aarch64_apple_darwin=-Wno-elaborated-enum-base"
+          echo "CXXFLAGS_x86_64_apple_darwin=-Wno-elaborated-enum-base"
         } >> "$GITHUB_ENV"

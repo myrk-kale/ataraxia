@@ -1,7 +1,8 @@
 name: Release
 
-# A tag like v0.2.0 builds every artifact on its own platform, publishes the GitHub release, the
-# Homebrew tap and the crate. Nothing is built or published by hand.
+# A tag like v0.2.0 builds every artifact (macOS too, which is compiled on Linux: no job needs a
+# Mac), publishes the GitHub release, the Homebrew tap and the crate. Nothing is built or published
+# by hand.
 #
 # Run by hand (Actions > Release > Run workflow) it builds everything the same way and keeps the
 # files on the run, but publishes nothing: that is how a release is rehearsed.
@@ -72,12 +73,14 @@ jobs:
       matrix:
         include:
           # macOS: one universal app and its bare binary, both for Homebrew (the cask puts the app in
-          # Applications, the formula puts the binary on the path). There is no installer.
+          # Applications, the formula puts the binary on the path). There is no installer. It is
+          # built on Linux, with Zig as the linker and the macOS SDK (the macos-cross action and
+          # scripts/build-macos.sh), because Tauri's bundler cannot make the app there.
           - name: macOS (universal)
-            os: macos-15
+            os: ubuntu-24.04
+            cross: macos
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundle-args: --bundles app
             kinds: tarball app
           # Linux is built on Ubuntu 22.04, the oldest release that has WebKitGTK 4.1, so the
           # binaries run on it and on everything newer: Ubuntu 22.04 and 24.04, Debian 12,
@@ -130,7 +133,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Install the Linux libraries
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.cross != 'macos'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -138,10 +141,24 @@ jobs:
             libxdo-dev libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev librsvg2-dev
 
+      - name: Install what the dependencies' build scripts need to target macOS
+        if: matrix.cross == 'macos'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libclang-dev
+
+      - uses: ./.github/actions/macos-cross
+        if: matrix.cross == 'macos'
+
       - name: Install the JS workspace
         run: pnpm install --frozen-lockfile
 
+      - name: Build the app for macOS
+        if: matrix.cross == 'macos'
+        run: scripts/build-macos.sh
+
       - name: Build the app and its packages
+        if: matrix.cross != 'macos'
         working-directory: src-tauri
         shell: bash
         env:
@@ -151,7 +168,8 @@ jobs:
 
       - name: Smoke test the binary
         # Not on Windows: the binary there is a window-only program, with no console to answer on.
-        if: runner.os != 'Windows'
+        # Not the macOS one either: it was built here but cannot run here (see the next steps).
+        if: runner.os != 'Windows' && matrix.cross != 'macos'
         shell: bash
         run: scripts/smoke-binary.sh "src-tauri/target/${{ matrix.target }}/release/ataraxia"
 
@@ -160,6 +178,12 @@ jobs:
         run: |
           echo "Files:"
           scripts/collect-release-files.sh "${TAG}" "${{ matrix.target }}" dist ${{ matrix.kinds }}
+
+      - name: Check the macOS app
+        # What can be said without running it: the files, the version, both architectures, the
+        # frameworks it is linked against (Metal among them) and its signature.
+        if: matrix.cross == 'macos'
+        run: scripts/check-macos-app.sh "dist/ataraxia-${TAG}-universal-apple-darwin.app.tar.gz" "${{ needs.version.outputs.version }}"
 
       - name: Sign the package the in-app updater installs
         # A rehearsal without the secret skips this; a tag without it was stopped by the version job.
