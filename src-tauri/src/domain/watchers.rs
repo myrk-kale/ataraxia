@@ -20,7 +20,7 @@ pub struct Watcher {
 /// The text an agent is given when a command is refused: what it was, and what to use instead.
 pub fn refusal(watcher: Watcher) -> String {
     format!(
-        "Refused: `{}` waits in the terminal, which holds the turn and is lost if the process dies. Register a monitor instead (POST /v1/monitors; `schedule.md` in the Ataraxia guide says how): Ataraxia runs it outside your turn and always sends you a message when it ends, whatever the reason. If the developer asked for this exact command, add `# {ALLOW_MARKER}` to it.",
+        "Refused: `{}` waits in the terminal, which holds the turn and is lost if the process dies. Register a monitor instead (the `monitor_add` tool of the `ataraxia` MCP server; `schedule.md` in the Ataraxia guide says how): Ataraxia runs it outside your turn and always sends you a message when it ends, whatever the reason. If the developer asked for this exact command, add `# {ALLOW_MARKER}` to it.",
         watcher.what
     )
 }
@@ -304,7 +304,7 @@ mod tests {
     fn the_refusal_names_the_monitor_and_the_way_out() {
         let text = refusal(watcher_in("tail -f x").unwrap());
         assert!(text.contains("monitor"));
-        assert!(text.contains("/v1/monitors"));
+        assert!(text.contains("monitor_add"));
         assert!(text.contains(ALLOW_MARKER));
     }
 }

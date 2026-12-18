@@ -169,18 +169,14 @@ pub fn compose_env(
     base
 }
 
-pub const API_URL_ENV: &str = "ATARAXIA_API_URL";
-pub const API_TOKEN_ENV: &str = "ATARAXIA_API_TOKEN";
 pub const API_SESSION_ENV: &str = "ATARAXIA_SESSION_ID";
 
-/// The variables that point an agent process at the local API; empty without API access.
+/// The session variable for an agent process with local MCP access; empty without API access.
+/// The MCP server URL and bearer token live in the harness's MCP configuration, not in the shell
+/// environment.
 pub fn api_env(session_id: SessionId, api: Option<&ApiAccess>) -> Vec<(String, String)> {
     match api {
-        Some(access) => vec![
-            (API_URL_ENV.into(), access.url.clone()),
-            (API_TOKEN_ENV.into(), access.token.clone()),
-            (API_SESSION_ENV.into(), session_id.0.to_string()),
-        ],
+        Some(_) => vec![(API_SESSION_ENV.into(), session_id.0.to_string())],
         None => Vec::new(),
     }
 }
@@ -336,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn the_api_variables_name_the_address_the_token_and_the_session() {
+    fn the_api_variables_expose_only_the_session_id_and_not_the_token() {
         let session = SessionId::new();
         let access = ApiAccess {
             url: "http://127.0.0.1:4000".into(),
@@ -345,14 +341,7 @@ mod tests {
         let env = api_env(session, Some(&access));
         assert_eq!(
             env,
-            vec![
-                (
-                    "ATARAXIA_API_URL".to_string(),
-                    "http://127.0.0.1:4000".to_string()
-                ),
-                ("ATARAXIA_API_TOKEN".to_string(), "tok".to_string()),
-                ("ATARAXIA_SESSION_ID".to_string(), session.0.to_string()),
-            ]
+            vec![("ATARAXIA_SESSION_ID".to_string(), session.0.to_string())]
         );
         assert!(api_env(session, None).is_empty());
         assert!(!format!("{access:?}").contains("\"tok\""));
@@ -360,7 +349,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_spawned_process_sees_the_api_variables() {
+    fn a_spawned_process_sees_the_session_variable() {
         use std::sync::mpsc;
         use std::time::Duration;
 
@@ -375,10 +364,7 @@ mod tests {
         let _process = ManagedProcess::spawn(
             &SpawnSpec {
                 program: "sh".into(),
-                args: vec![
-                    "-c".into(),
-                    "echo \"$ATARAXIA_API_URL $ATARAXIA_API_TOKEN $ATARAXIA_SESSION_ID\"".into(),
-                ],
+                args: vec!["-c".into(), "echo \"$ATARAXIA_SESSION_ID\"".into()],
                 cwd: std::env::temp_dir(),
                 env: api_env(session, Some(&access)),
                 env_remove: Vec::new(),
@@ -392,10 +378,7 @@ mod tests {
         let line = received
             .recv_timeout(Duration::from_secs(10))
             .expect("the process printed its environment");
-        assert_eq!(
-            line,
-            format!("http://127.0.0.1:4000 secret-token {}", session.0)
-        );
+        assert_eq!(line, session.0.to_string());
     }
 
     #[test]
