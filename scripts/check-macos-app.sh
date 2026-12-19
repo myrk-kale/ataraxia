@@ -45,19 +45,22 @@ if not (os.path.isfile(executable) and os.access(executable, os.X_OK)):
     problems.append(f"{executable} is not an executable file")
 
 LC_CODE_SIGNATURE = 0x1D
+LC_BUILD_VERSION = 0x32
 
 
-def has_signature(data, offset):
+def load_commands(data, offset):
     # A 64-bit Mach-O header is 32 bytes; the load commands follow it, each starting with its
     # type and its size.
     ncmds = struct.unpack("<I", data[offset + 16 : offset + 20])[0]
     position = offset + 32
     for _ in range(ncmds):
         cmd, size = struct.unpack("<II", data[position : position + 8])
-        if cmd == LC_CODE_SIGNATURE:
-            return True
+        yield cmd, position
         position += size
-    return False
+
+
+def decode(encoded):
+    return f"{encoded >> 16}.{(encoded >> 8) & 0xFF}"
 
 
 if os.path.isfile(executable):
@@ -72,9 +75,20 @@ if os.path.isfile(executable):
             cpus.add(cpu)
             if data[offset : offset + 4] != b"\xcf\xfa\xed\xfe":
                 problems.append(f"slice {i} is not a 64-bit Mach-O file")
-            elif cpu == 0x0100000C and not has_signature(data, offset):
+                continue
+            commands = dict(load_commands(data, offset))
+            if cpu == 0x0100000C and LC_CODE_SIGNATURE not in commands:
                 # Apple silicon will not run a binary that has no signature.
                 problems.append("the Apple silicon slice has no code signature")
+            if LC_BUILD_VERSION not in commands:
+                problems.append(f"slice {i} has no build version")
+                continue
+            at = commands[LC_BUILD_VERSION]
+            minos, sdk = struct.unpack("<II", data[at + 12 : at + 20])
+            minimum = info.get("LSMinimumSystemVersion")
+            if decode(minos) != minimum:
+                problems.append(f"slice {i} runs from macOS {decode(minos)}, the Info.plist says {minimum}")
+            print(f"slice {i}: macOS {decode(minos)} or newer, linked against the {decode(sdk)} SDK")
         if cpus != {0x0100000C, 0x01000007}:
             problems.append(f"the slices are {sorted(cpus)}, expected arm64 and x86_64")
     for framework in ("AppKit", "WebKit", "Metal", "Accelerate", "Security"):
