@@ -811,6 +811,41 @@ impl ApiService {
             };
         }
         let mut listed = Vec::new();
+        if self.host_shell_available() {
+            let mut shell = tool(
+                "run_outside_sandbox",
+                "Run a shell command or script with network access and the chat's allowed CLIs (plus their local login credentials). Use whenever your native sandbox blocks network access or an allowed external CLI. Check `list_allowed_clis` and call `request_cli_access` first for CLIs outside default development tools.",
+                json!({
+                    "command": { "type": "string", "description": "Shell command or script invocation to execute." },
+                    "directory": { "type": "string", "description": "Absolute working directory inside the workspace or temp." }
+                }),
+                &["command", "directory"],
+                false,
+            );
+            shell["inputSchema"]["additionalProperties"] = json!(false);
+            shell["annotations"]["openWorldHint"] = json!(true);
+            shell["annotations"]["destructiveHint"] = json!(true);
+            listed.push(shell);
+            listed.push(tool(
+                "request_cli_access",
+                "Ask the developer to add a CLI (such as `az`, `aws`, `gh`, `kubectl`, `docker`, `curl`, `ssh`) to the allowed list for this conversation, workspace, or globally. Call this before trying to run a CLI that is not in `list_allowed_clis`.",
+                json!({
+                    "cli": { "type": "string", "description": "Executable name (e.g. `az`, `gh`, `kubectl`)." },
+                    "reason": { "type": "string", "description": "Brief explanation of why this CLI is needed." }
+                }),
+                &["cli", "reason"],
+                false,
+            ));
+        }
+        if self.runtime.is_some() {
+            listed.push(tool(
+                "list_allowed_clis",
+                "List the CLIs currently allowed in Ataraxia's sandbox for this chat (defaults, global, workspace, and conversation scopes).",
+                json!({}),
+                &[],
+                true,
+            ));
+        }
         if self.code_graph.is_some() {
             listed.push(code_graph_tool());
         }
@@ -1207,7 +1242,8 @@ impl ApiService {
     fn call_app_tool(&self, name: &str, args: &Value) -> Value {
         let write = !matches!(
             name,
-            "artifact_list"
+            "list_allowed_clis"
+                | "artifact_list"
                 | "artifact_get"
                 | "decision_list"
                 | "decision_get"
@@ -1621,7 +1657,10 @@ impl ApiService {
 fn is_app_tool(name: &str) -> bool {
     matches!(
         name,
-        "artifact_list"
+        "run_outside_sandbox"
+            | "list_allowed_clis"
+            | "request_cli_access"
+            | "artifact_list"
             | "artifact_get"
             | "decision_list"
             | "decision_get"
@@ -1642,6 +1681,57 @@ fn is_app_tool(name: &str) -> bool {
             | "task_list"
             | "task_get"
     )
+}
+
+/// All internal `ataraxia` MCP tool names that Claude Code may call without prompting.
+/// Intentionally excludes `run_outside_sandbox` and `monitor_add` so Claude's own auto-mode
+/// classifier reviews every shell command before it reaches Ataraxia's sandbox.
+pub(crate) fn auto_allowed_ataraxia_tools() -> Vec<String> {
+    let mut names: Vec<String> = tools()
+        .into_iter()
+        .chain(chat_tools())
+        .chain(workbench_tools())
+        .chain(subagent_tools())
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect();
+    names.extend(
+        [
+            "code_graph",
+            "ask_user",
+            "list_allowed_clis",
+            "request_cli_access",
+            "artifact_list",
+            "artifact_get",
+            "decision_list",
+            "decision_get",
+            "decision_record",
+            "decision_message",
+            "decision_link_commit",
+            "review_comment",
+            "review_priority",
+            "schedule_list",
+            "schedule_add",
+            "schedule_cancel",
+            "monitor_list",
+            "monitor_cancel",
+            "queue_pause",
+            "file_share",
+            "file_unshare",
+            "task_list",
+            "task_get",
+            "browser_tabs",
+            "browser_snapshot",
+            "browser_act",
+            "browser_screenshot",
+            "browser_eval",
+            "browser_console",
+            "browser_network",
+            "browser_inspect",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    names
 }
 
 fn context_kind_arg(args: &Value) -> ApiResult<ContextKind> {

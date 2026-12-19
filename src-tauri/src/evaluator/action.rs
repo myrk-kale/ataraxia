@@ -150,8 +150,18 @@ fn kind_of(tool: &str) -> ToolKind {
         return ToolKind::Mcp;
     }
     match tool {
-        "Bash" | "Shell" | "PowerShell" | "RunShellCommand" | "run_shell_command" | "shell"
-        | "shell_command" | "exec_command" | "execute" | "run_command" => ToolKind::Shell,
+        "Bash"
+        | "Shell"
+        | "PowerShell"
+        | "RunShellCommand"
+        | "run_shell_command"
+        | "shell"
+        | "shell_command"
+        | "exec_command"
+        | "execute"
+        | "run_command"
+        | "run_outside_sandbox"
+        | "monitor_add" => ToolKind::Shell,
         "Read" | "Grep" | "Glob" | "LS" | "NotebookRead" | "read" | "grep" | "glob" | "list"
         | "view_file" | "list_dir" | "search" => ToolKind::Read,
         "Write"

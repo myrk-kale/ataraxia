@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn managed_agy_runs_native_auto_allows_app_mcp_and_surfaces_native_prompts() {
+    fn managed_agy_allows_app_mcp_and_rejects_unapproved_native_commands() {
         struct Reviewer;
         impl crate::ports::PermissionReviewer for Reviewer {
             fn review_action(
@@ -468,36 +468,19 @@ mod tests {
             .session
             .prompt(TurnId::new(), "permission-probe")
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut permission_events = 0;
-        let mut replies = Vec::new();
-        while Instant::now() < deadline {
-            if let Ok(event) = harness.events.recv_timeout(Duration::from_millis(50)) {
-                match event {
-                    BackendEvent::Permission {
-                        request_id,
-                        tool_name,
-                        ..
-                    } => {
-                        assert_eq!(tool_name, "Shell");
-                        permission_events += 1;
-                        harness
-                            .session
-                            .resolve_permission(&crate::domain::PermissionDecision {
-                                request_id,
-                                allow: false,
-                                remember: false,
-                                answers: Default::default(),
-                            })
-                            .expect("resolve");
-                    }
-                    BackendEvent::Delta { text, .. } => replies.push(text),
-                    BackendEvent::TurnDone { .. } | BackendEvent::Error { .. } => break,
-                    _ => {}
-                }
-            }
-        }
-        assert_eq!(permission_events, 1);
+        let events = harness.until_done(Duration::from_secs(10));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, BackendEvent::Permission { .. }))
+        );
+        let replies: Vec<_> = events
+            .into_iter()
+            .filter_map(|event| match event {
+                BackendEvent::Delta { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
         assert_eq!(
             replies,
             [

@@ -1,40 +1,96 @@
-//! Ataraxia's own sandbox, for a harness that has none (OpenCode). It follows Codex's
-//! `workspace-write`: the harness and every command it runs may write only to the chat's
-//! folders, the temporary folders and the harness's own data, may not touch Git hooks or config,
-//! and may not read the credentials kept in the home. Network stays open: the harness talks to
-//! its provider from the same process, and the command filter decides which commands run.
-//! macOS only, through Seatbelt.
+//! Ataraxia's own OS sandbox, shared by OpenCode isolation, `run_outside_sandbox` and `monitor_add`.
+//!
+//! Policy:
+//! - Writes stay inside the chat's workspace folders, temporary folders, harness own data, and the
+//!   credential directories of explicitly allowed CLIs. `.git/hooks`, `.git/config`, and worktree
+//!   `.git` pointer files stay read-only.
+//! - Credential directories, harness auth stores, Ataraxia's session MCP config dir (bearer tokens),
+//!   and ambient env tokens of non-approved CLIs are denied (read & write).
+//! - Third-party CLI binary directories and sensitive OS binaries are denied for both execution and
+//!   reading (preventing copy-to-/tmp bypasses) unless the CLI is in `allowed_clis`.
+//! - Network is controlled by `network` (open for `run_outside_sandbox`, monitors and OpenCode).
+
+#[cfg(target_os = "linux")]
+mod linux;
+pub(crate) mod policy;
+#[cfg(windows)]
+mod windows;
+
 use crate::domain::{Error, ErrorCode, Result};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub use windows::run_windows_sandbox;
+
+#[cfg(target_os = "macos")]
 pub(super) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
-/// Credentials under the home that no command needs to read.
-const SECRETS: &[&str] = &[
-    ".ssh",
-    ".aws",
-    ".gnupg",
-    ".kube",
-    ".netrc",
-    ".git-credentials",
-    ".docker/config.json",
-    ".config/gcloud",
-    ".config/gh",
+/// Directories where user-installed third-party CLIs live on macOS; denied for execution and data
+/// reads by default and selectively reopened for CLIs in `allowed_clis`.
+#[cfg(target_os = "macos")]
+const THIRD_PARTY_BIN_DIRS: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/opt/homebrew/Caskroom",
+    "/usr/local/bin",
+    "/usr/local/sbin",
+    "/usr/local/Caskroom",
+    "/Applications/Docker.app/Contents/Resources/bin",
 ];
 
-/// What the sandbox lets the harness write, besides the temporary folders.
-pub(super) struct Confinement {
-    /// The chat's folders: the project and the workspace's other repositories and files.
+/// Directories under `$HOME` where third-party CLIs/toolchains live on macOS.
+#[cfg(target_os = "macos")]
+const HOME_BIN_DIRS: &[&str] = &[
+    ".local/bin",
+    "bin",
+    ".cargo/bin",
+    "go/bin",
+    ".bun/bin",
+    ".deno/bin",
+    ".npm-global/bin",
+    "google-cloud-sdk/bin",
+    "Library/Python",
+    ".nvm",
+    ".pyenv",
+    ".volta",
+    ".asdf",
+    ".local/share/mise",
+];
+
+/// What the sandbox lets a confined process read, write and execute.
+#[derive(Debug, Clone)]
+#[cfg_attr(windows, derive(serde::Serialize, serde::Deserialize))]
+pub(crate) struct Confinement {
+    /// The chat's writable folders: the project and the workspace's other repositories and files.
     pub folders: Vec<PathBuf>,
     /// The harness's own configuration, data and caches.
     pub own: Vec<PathBuf>,
     pub home: PathBuf,
+    pub read_only: Vec<PathBuf>,
+    /// Extra read-only directories exposed inside the sandbox (such as the `filtered_path` temp
+    /// directory on Linux/Windows).
+    pub extra_ro_binds: Vec<PathBuf>,
+    /// Extra paths denied for reading and writing (e.g. Ataraxia's session config dir holding MCP
+    /// bearer tokens).
+    pub denied_read_paths: Vec<PathBuf>,
+    /// Effective CLI names allowed in this sandbox (defaults + global + workspace + session).
+    pub allowed_clis: Vec<String>,
+    /// Extra executable paths or directories always allowed (e.g. the harness binary itself).
+    pub extra_exec: Vec<PathBuf>,
+    /// Extra directories denied for execution and reading (used in tests to verify kernel
+    /// enforcement without touching system folders).
+    pub extra_denied_exec: Vec<PathBuf>,
+    /// Whether outbound network access is open (true for `run_outside_sandbox` and OpenCode).
+    pub network: bool,
+    #[cfg(windows)]
+    pub profile_env: Vec<String>,
 }
 
 fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Unsupported, format!("Sandbox: {message}"))
 }
 
+#[cfg(target_os = "macos")]
 fn quoted(path: &Path) -> Result<String> {
     let text = path
         .to_str()
@@ -43,35 +99,208 @@ fn quoted(path: &Path) -> Result<String> {
     Ok(format!("\"{text}\""))
 }
 
-/// A path as the kernel sees it, so a link in it does not escape the rule.
-fn real(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+/// Canonicalizes `path` as the kernel sees it. When `path` does not exist yet, canonicalizes the
+/// nearest existing ancestor and re-attaches the remaining segments so `/var` -> `/private/var`
+/// symlinks still match Seatbelt rules.
+pub(crate) fn real(path: &Path) -> PathBuf {
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = cur.parent() else {
+            return path.to_path_buf();
+        };
+        cur = parent;
+        if let Ok(mut canon) = cur.canonicalize() {
+            for seg in tail.into_iter().rev() {
+                canon.push(seg);
+            }
+            return canon;
+        }
+    }
+    path.to_path_buf()
 }
 
+/// Builds a temporary directory populated with symlinks to only the resolved allowed CLIs, and
+/// returns `(temp_dir_guard, PATH_value)`. Keep the `TempDir` alive for the lifetime of the child.
+#[cfg(unix)]
+pub(crate) fn filtered_path(allowed_clis: &[String]) -> Result<(tempfile::TempDir, String)> {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::Builder::new()
+        .prefix("ataraxia-cli-path-")
+        .tempdir()
+        .map_err(failure)?;
+    for cli in allowed_clis {
+        let Some(target) = super::process::resolve_program(cli) else {
+            continue;
+        };
+        let link = dir.path().join(policy::base_name(cli));
+        if !link.exists() {
+            let _ = symlink(&target, &link);
+        }
+    }
+    let path = format!("{}:/usr/bin:/bin", dir.path().display());
+    Ok((dir, path))
+}
+
+#[cfg(windows)]
+pub(crate) fn filtered_path(allowed_clis: &[String]) -> Result<(tempfile::TempDir, String)> {
+    let dir = tempfile::Builder::new()
+        .prefix("ataraxia-cli-path-")
+        .tempdir()
+        .map_err(failure)?;
+    let mut entries = vec![dir.path().to_path_buf()];
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let root = PathBuf::from(root);
+        entries.push(root.join("System32"));
+        entries.push(root);
+    }
+    for cli in allowed_clis {
+        if let Some(target) = super::process::resolve_program(cli)
+            && let Some(parent) = target.parent()
+            && !entries.iter().any(|p| p == parent)
+        {
+            entries.push(parent.to_path_buf());
+        }
+    }
+    let joined = std::env::join_paths(entries)
+        .map_err(failure)?
+        .to_string_lossy()
+        .into_owned();
+    Ok((dir, joined))
+}
+
+#[cfg(target_os = "macos")]
 impl Confinement {
-    pub(super) fn profile(&self) -> Result<String> {
+    pub(super) fn profile(&self, program: Option<&Path>) -> Result<String> {
+        let home = real(&self.home);
+        let (denied_creds, allowed_creds) = policy::credential_paths(&home, &self.allowed_clis);
+        let resolved = policy::resolve_allowed_clis(&self.allowed_clis);
+
         let mut text = String::from(
             "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n  \
              (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\")\n  \
              (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\")\n  \
              (subpath \"/private/tmp\") (subpath \"/private/var/folders\")",
         );
-        for path in self.folders.iter().chain(&self.own) {
+        for path in self.folders.iter().chain(&self.own).chain(&allowed_creds) {
             text.push_str(&format!("\n  (subpath {})", quoted(&real(path))?));
         }
         text.push_str(")\n(deny file-write*");
         for folder in &self.folders {
             let folder = real(folder);
+            let dot_git = folder.join(".git");
+            if dot_git.is_file() {
+                // Git worktrees store a `.git` pointer file; keep it read-only so hooks cannot be
+                // redirected into a writable temp directory.
+                text.push_str(&format!("\n  (literal {})", quoted(&dot_git)?));
+            }
             text.push_str(&format!(
                 "\n  (subpath {}) (literal {})",
                 quoted(&folder.join(".git/hooks"))?,
                 quoted(&folder.join(".git/config"))?
             ));
         }
-        text.push_str(")\n(deny file-read* file-write*");
-        let home = real(&self.home);
-        for secret in SECRETS {
-            text.push_str(&format!("\n  (subpath {})", quoted(&home.join(secret))?));
+        for path in &self.read_only {
+            text.push_str(&format!("\n  (subpath {})", quoted(&real(path))?));
+        }
+        text.push_str(")\n");
+
+        if !self.network {
+            text.push_str(
+                "(deny network*)\n\
+                 (allow network* (remote ip \"localhost:*\") (local ip \"localhost:*\"))\n",
+            );
+        }
+
+        // Prevent LaunchServices breakout (launching GUI apps or `.command` scripts outside Seatbelt).
+        text.push_str(
+            "(deny mach-lookup\n  \
+             (global-name \"com.apple.coreservices.launchservicesd\")\n  \
+             (global-name-prefix \"com.apple.lsd.\"))\n",
+        );
+
+        // Block reading and writing credentials of every non-approved CLI, always-denied secrets
+        // (Keychains, harness auth), and Ataraxia's own session MCP config directory (bearer tokens).
+        if !denied_creds.is_empty() || !self.denied_read_paths.is_empty() {
+            text.push_str("(deny file-read* file-write*");
+            for secret in denied_creds.iter().chain(&self.denied_read_paths) {
+                text.push_str(&format!("\n  (subpath {})", quoted(&real(secret))?));
+            }
+            text.push_str(")\n");
+        }
+
+        // Deny execution AND data reads of third-party CLI binaries/libexec trees and sensitive
+        // OS binaries so disallowed CLIs cannot be copied into /tmp or loaded by python3/node.
+        // Shared libraries under `/opt/homebrew/(Cellar|opt)/*/lib` remain readable for approved CLIs.
+        text.push_str(
+            "(deny process-exec file-read-data\n  \
+             (regex #\"^/opt/homebrew/(Cellar|opt)/[^/]+/([^/]+/)?(bin|sbin|libexec)(/|$)\")\n  \
+             (regex #\"^/usr/local/(Cellar|opt)/[^/]+/([^/]+/)?(bin|sbin|libexec)(/|$)\")",
+        );
+        for dir in THIRD_PARTY_BIN_DIRS {
+            text.push_str(&format!("\n  (subpath {})", quoted(Path::new(dir))?));
+        }
+        for rel in HOME_BIN_DIRS {
+            text.push_str(&format!("\n  (subpath {})", quoted(&home.join(rel))?));
+        }
+        for dir in &self.extra_denied_exec {
+            text.push_str(&format!("\n  (subpath {})", quoted(&real(dir))?));
+        }
+        for bin in policy::SENSITIVE_SYSTEM_BINARIES {
+            if !policy::is_allowed(&self.allowed_clis, bin) {
+                for base in ["/usr/bin", "/bin"] {
+                    let candidate = Path::new(base).join(bin);
+                    if candidate.exists() {
+                        text.push_str(&format!("\n  (literal {})", quoted(&candidate)?));
+                    }
+                }
+            }
+        }
+        text.push_str(")\n");
+
+        // Re-allow execution and reads for workspace folders, harness own data, temp, resolved
+        // allowed CLIs (including their package subtrees such as Homebrew Cellar/opt), and the
+        // launched program itself.
+        text.push_str(
+            "(allow process-exec file-read-data\n  \
+             (subpath \"/private/tmp\") (subpath \"/private/var/folders\")",
+        );
+        for path in self
+            .folders
+            .iter()
+            .chain(&self.own)
+            .chain(&self.read_only)
+            .chain(&self.extra_ro_binds)
+        {
+            text.push_str(&format!("\n  (subpath {})", quoted(&real(path))?));
+        }
+        for root in &resolved.package_roots {
+            text.push_str(&format!("\n  (subpath {})", quoted(&real(root))?));
+        }
+        for bin in &resolved.binaries {
+            text.push_str(&format!("\n  (literal {})", quoted(bin)?));
+            let canonical = real(bin);
+            if canonical != *bin {
+                text.push_str(&format!("\n  (literal {})", quoted(&canonical)?));
+            }
+        }
+        for path in self.extra_exec.iter().map(PathBuf::as_path).chain(program) {
+            let canonical = real(path);
+            if canonical.is_dir() {
+                text.push_str(&format!("\n  (subpath {})", quoted(&canonical)?));
+            } else {
+                text.push_str(&format!("\n  (literal {})", quoted(path)?));
+                if canonical != *path {
+                    text.push_str(&format!("\n  (literal {})", quoted(&canonical)?));
+                }
+                if let Some(root) = policy::package_root(&canonical) {
+                    text.push_str(&format!("\n  (subpath {})", quoted(&real(&root))?));
+                }
+            }
         }
         text.push_str(")\n");
         Ok(text)
@@ -79,17 +308,12 @@ impl Confinement {
 
     /// The command that runs `program` inside the sandbox. It first proves the profile loads,
     /// so a machine that cannot sandbox fails here with the reason.
-    pub(super) fn wrap(
+    pub(crate) fn wrap(
         &self,
         program: PathBuf,
         args: Vec<String>,
     ) -> Result<(PathBuf, Vec<String>)> {
-        if !cfg!(target_os = "macos") {
-            return Err(failure(
-                "this harness has no sandbox of its own on this platform",
-            ));
-        }
-        let profile = self.profile()?;
+        let profile = self.profile(Some(&program))?;
         let probe = std::process::Command::new(SANDBOX_EXEC)
             .args(["-p", &profile, "/usr/bin/true"])
             .output()
@@ -103,7 +327,7 @@ impl Confinement {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
     use super::*;
     use std::fs;
@@ -116,6 +340,21 @@ mod tests {
         dir
     }
 
+    fn base_confinement(project: PathBuf, own: PathBuf, home: PathBuf) -> Confinement {
+        Confinement {
+            folders: vec![project],
+            own: vec![own],
+            home,
+            read_only: vec![],
+            extra_ro_binds: vec![],
+            denied_read_paths: vec![],
+            allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+            extra_exec: vec![],
+            extra_denied_exec: vec![],
+            network: true,
+        }
+    }
+
     #[test]
     fn commands_write_only_where_the_chat_works_and_cannot_read_credentials() {
         let root = tempfile::Builder::new()
@@ -126,16 +365,24 @@ mod tests {
         let home = root.join("home");
         let project = root.join("project");
         let own = root.join("own");
-        for dir in [home.join(".ssh"), project.join(".git/hooks"), own.clone()] {
+        let mcp_cfg = root.join("mcp-config");
+        for dir in [
+            home.join(".ssh"),
+            home.join(".azure"),
+            home.join(".aws"),
+            project.join(".git/hooks"),
+            own.clone(),
+            mcp_cfg.clone(),
+        ] {
             fs::create_dir_all(dir).unwrap();
         }
         fs::write(home.join(".ssh/id_ed25519"), "secret").unwrap();
+        fs::write(home.join(".azure/accessTokens.json"), "az-secret").unwrap();
+        fs::write(home.join(".aws/credentials"), "aws-secret").unwrap();
+        fs::write(mcp_cfg.join("mcp.json"), "bearer-token").unwrap();
         fs::write(project.join("visible"), "ok").unwrap();
-        let confinement = Confinement {
-            folders: vec![project.clone()],
-            own: vec![own.clone()],
-            home: home.clone(),
-        };
+        let mut confinement = base_confinement(project.clone(), own.clone(), home.clone());
+        confinement.denied_read_paths.push(mcp_cfg.clone());
         let (program, args) = confinement
             .wrap("/bin/sh".into(), vec!["-c".into(), String::new()])
             .unwrap();
@@ -157,7 +404,190 @@ mod tests {
         assert!(!run("echo x > .git/config"));
         assert!(!run("echo x > .git/hooks/pre-commit"));
         assert!(!run(&format!("cat {}/.ssh/id_ed25519", home.display())));
+        assert!(!run(&format!(
+            "cat {}/.azure/accessTokens.json",
+            home.display()
+        )));
+        assert!(!run(&format!("cat {}/.aws/credentials", home.display())));
+        assert!(!run(&format!("cat {}/mcp.json", mcp_cfg.display())));
         assert!(!root.join("outside").exists());
+    }
+
+    #[test]
+    fn approving_a_cli_unlocks_only_its_own_credentials() {
+        let root = tempfile::Builder::new()
+            .prefix("sandbox-cred-unlock")
+            .tempdir_in(outside_temp())
+            .unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let home = root.join("home");
+        let project = root.join("project");
+        let own = root.join("own");
+        for dir in [
+            home.join(".azure"),
+            home.join(".aws"),
+            project.clone(),
+            own.clone(),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(home.join(".azure/accessTokens.json"), "az-token").unwrap();
+        fs::write(home.join(".aws/credentials"), "aws-token").unwrap();
+
+        let mut confinement = base_confinement(project.clone(), own, home.clone());
+        confinement.allowed_clis.push("az".into());
+        let (program, args) = confinement
+            .wrap("/bin/sh".into(), vec!["-c".into(), String::new()])
+            .unwrap();
+        let run = |script: &str| {
+            let mut args = args.clone();
+            *args.last_mut().unwrap() = script.into();
+            Command::new(&program)
+                .args(args)
+                .current_dir(&project)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(run(&format!(
+            "cat {}/.azure/accessTokens.json",
+            home.display()
+        )));
+        assert!(run(&format!(
+            "echo refreshed > {}/.azure/token_cache",
+            home.display()
+        )));
+        assert!(!run(&format!("cat {}/.aws/credentials", home.display())));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn python_subprocess_cannot_execute_or_copy_disallowed_cli_or_sensitive_system_binary() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::Builder::new()
+            .prefix("sandbox-exec-deny")
+            .tempdir_in(outside_temp())
+            .unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let home = root.join("home");
+        let project = root.join("project");
+        let own = root.join("own");
+        let fake_bin = root.join("third-party-bin");
+        for dir in [&home, &project, &own, &fake_bin] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let fake_az = fake_bin.join("az");
+        fs::write(&fake_az, "#!/bin/sh\necho az-ran\n").unwrap();
+        fs::set_permissions(&fake_az, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut confinement = base_confinement(project.clone(), own.clone(), home.clone());
+        confinement.extra_denied_exec.push(fake_bin.clone());
+
+        // Direct execution by absolute path must fail.
+        let py_script = format!(
+            "import subprocess, sys; sys.exit(subprocess.call(['{}']))",
+            fake_az.display()
+        );
+        let (program, args) = confinement
+            .wrap("python3".into(), vec!["-c".into(), py_script.clone()])
+            .unwrap();
+        let out = Command::new(&program)
+            .args(&args)
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "disallowed CLI should not execute");
+
+        // Copying a disallowed binary into /tmp to bypass path-based process-exec must also fail.
+        let copy_bypass = format!(
+            "import shutil, subprocess; shutil.copy('{}', '/tmp/az-copy'); subprocess.check_call(['/tmp/az-copy'])",
+            fake_az.display()
+        );
+        let (program, args) = confinement
+            .wrap("python3".into(), vec!["-c".into(), copy_bypass])
+            .unwrap();
+        let out = Command::new(&program)
+            .args(&args)
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "copying a disallowed CLI to /tmp must fail"
+        );
+
+        // Sensitive /usr/bin/ssh and /usr/bin/open are blocked by Seatbelt unless approved.
+        for bin in ["/usr/bin/ssh", "/usr/bin/open", "/bin/launchctl"] {
+            let script =
+                format!("import subprocess, sys; sys.exit(subprocess.call(['{bin}', '-h']))");
+            let (program, args) = confinement
+                .wrap("python3".into(), vec!["-c".into(), script])
+                .unwrap();
+            let out = Command::new(&program)
+                .args(&args)
+                .current_dir(&project)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "{bin} should be blocked");
+        }
+
+        // Once explicitly allowed via extra_exec (as resolved allowed_clis does), it runs.
+        confinement.extra_exec.push(fake_az.clone());
+        let (program, args) = confinement
+            .wrap("python3".into(), vec!["-c".into(), py_script])
+            .unwrap();
+        let out = Command::new(&program)
+            .args(&args)
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "approved CLI should run: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "az-ran");
+    }
+
+    #[test]
+    fn the_isolated_process_can_reach_the_loopback_gateway() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let policy = Confinement {
+            folders: vec![],
+            own: vec![],
+            home: root.path().join("home"),
+            read_only: vec![root.path().to_owned()],
+            extra_ro_binds: vec![],
+            denied_read_paths: vec![],
+            allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+            extra_exec: vec![],
+            extra_denied_exec: vec![],
+            network: true,
+        };
+        let (program, args) = policy
+            .wrap(
+                "python3".into(),
+                vec![
+                    "-c".into(),
+                    format!(
+                        "import socket; socket.create_connection(('127.0.0.1', {}), 3)",
+                        listener.local_addr().unwrap().port()
+                    ),
+                ],
+            )
+            .unwrap();
+        let output = Command::new(program)
+            .args(args)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
@@ -171,6 +601,13 @@ mod tests {
             folders: Vec::new(),
             own: Vec::new(),
             home: root.join("home"),
+            read_only: vec![root.clone()],
+            extra_ro_binds: Vec::new(),
+            denied_read_paths: Vec::new(),
+            allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+            extra_exec: vec![],
+            extra_denied_exec: vec![],
+            network: true,
         };
         let (program, mut args) = confinement
             .wrap(

@@ -117,7 +117,8 @@ pub fn repository_mcp_approval(cwd: &Path) -> Result<Option<RepositoryMcpApprova
 
 #[derive(Debug, Clone, Default)]
 pub struct AgentConfiguration {
-    pub(crate) gateway: Option<std::sync::Arc<super::gateway::Gateway>>,
+    /// Effective CLI names allowed for this chat's sandbox (defaults + global + workspace + session).
+    pub(crate) allowed_clis: Vec<String>,
     /// Standard MCP server objects, keyed by server name.
     pub mcp_servers: Map<String, Value>,
     /// Strict MCP config file consumed by CLI harnesses such as Claude Code.
@@ -319,7 +320,7 @@ impl AgentConfiguration {
         }
 
         Ok(Self {
-            gateway: None,
+            allowed_clis: Vec::new(),
             mcp_servers: servers,
             mcp_config_path,
             preamble,

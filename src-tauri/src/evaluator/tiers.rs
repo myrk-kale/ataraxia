@@ -52,6 +52,10 @@ pub fn precheck(action: &Action, ctx: &Context, config: &Config) -> Precheck {
         return Precheck::Ask(rule.to_string());
     }
 
+    // Even a read-only sandboxed/monitor command crosses the harness's boundary.
+    if matches!(action.tool.as_str(), "run_outside_sandbox" | "monitor_add") {
+        return Precheck::Classify;
+    }
     let shell_action = action.kind == ToolKind::Shell;
     if !(shell_action && config.classify_all_shell) {
         if let Some(rules) = allowed_by_rules(config, action, parsed.as_ref(), cwd) {

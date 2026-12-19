@@ -83,8 +83,8 @@ impl Flavor {
 
     fn args(self) -> Vec<String> {
         match self {
-            Self::Cursor => vec!["--disable-auto-update".to_string(), "acp".to_string()],
-            Self::Grok => vec!["acp".to_string()],
+            Self::Cursor => vec!["--disable-auto-update".into(), "acp".into()],
+            Self::Grok => vec!["acp".into()],
         }
     }
 
@@ -225,16 +225,11 @@ impl AgentBackend for CursorBackend {
         let (program, args, own_env) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        if ctx.config.gateway.is_some() && Flavor::of(&program) == Flavor::Grok {
-            return Err(Error::new(
-                ErrorCode::Unsupported,
-                "Command filtering requires standalone cursor-agent. Grok does not support Cursor inspection.",
-            ));
-        }
+        let flavor = Flavor::of(&program);
         let mut base = api_env(ctx.session_id, ctx.api.as_ref());
         // Grok Build's sandbox is off unless a profile is named; a launch profile may choose
         // another one.
-        if Flavor::of(&program) == Flavor::Grok {
+        if flavor == Flavor::Grok {
             base.push(("GROK_SANDBOX".into(), "workspace".into()));
         }
         base.extend(own_env);
@@ -265,8 +260,7 @@ impl AgentBackend for CursorBackend {
             env.push(("HOME".into(), home.to_string_lossy().into_owned()));
             env.push(("CURSOR_CONFIG_DIR".into(), cursor.clone()));
             env.push(("CURSOR_DATA_DIR".into(), cursor));
-            if matches!(&self.launcher, Launcher::Resolve) && Flavor::of(&program) == Flavor::Cursor
-            {
+            if matches!(&self.launcher, Launcher::Resolve) && flavor == Flavor::Cursor {
                 skill_policy = Some(prepare_skill_policy(&home, &ctx.config.skills, &mut env)?);
             }
         } else if ctx.config.mcp_config_path.is_some() {
@@ -921,9 +915,12 @@ mod tests {
         Ok(Harness { session, events })
     }
 
-    struct Vouch(bool, Mutex<Vec<crate::evaluator::action::Action>>);
+    struct Verdict(
+        crate::ports::ReviewOutcome,
+        Mutex<Vec<crate::evaluator::action::Action>>,
+    );
 
-    impl crate::ports::PermissionReviewer for Vouch {
+    impl crate::ports::PermissionReviewer for Verdict {
         fn review_action(
             &self,
             _session: crate::domain::ids::SessionId,
@@ -931,11 +928,7 @@ mod tests {
             _cwd: Option<&std::path::Path>,
         ) -> crate::ports::ReviewOutcome {
             self.1.lock().push(action.clone());
-            if self.0 {
-                crate::ports::ReviewOutcome::Allow
-            } else {
-                crate::ports::ReviewOutcome::Block("refused in test".into())
-            }
+            self.0.clone()
         }
     }
 
@@ -1004,45 +997,58 @@ mod tests {
 
     #[test]
     fn a_safe_request_is_allowed_without_asking_the_person() {
+        // Native shell requests without sandbox confinement are refused (no native escape).
         let (asked, answer) = permission_outcome("execute", "git status --short", None);
         assert!(!asked);
-        assert_eq!(answer, "allow-once");
+        assert_eq!(answer, "reject-once");
         let (asked, answer) = permission_outcome("edit", "src/a.rs", None);
         assert!(!asked);
         assert_eq!(answer, "allow-once");
     }
 
     #[test]
-    fn a_sensitive_or_mutating_request_reaches_the_contextual_evaluator_and_falls_back_to_the_person()
-     {
-        let deny = Arc::new(Vouch(false, Mutex::new(Vec::new())));
+    fn a_refused_action_goes_back_to_the_agent_without_asking_the_person() {
+        let deny = Arc::new(Verdict(
+            crate::ports::ReviewOutcome::Block("refused".into()),
+            Mutex::new(Vec::new()),
+        ));
+        // Native shell escape is rejected immediately without invoking the reviewer.
         let (asked, answer) = permission_outcome("execute", "git push --force", Some(deny.clone()));
-        assert!(asked);
+        assert!(!asked);
         assert_eq!(answer, "reject-once");
-        let (asked, _) = permission_outcome("read", ".env", Some(deny.clone()));
-        assert!(asked);
+        // Non-shell sensitive reads still go to the contextual reviewer.
+        let (asked, answer) = permission_outcome("read", ".env", Some(deny.clone()));
+        assert!(!asked);
+        assert_eq!(answer, "reject-once");
         let seen = deny.1.lock();
-        assert_eq!(seen.len(), 2);
-        assert_eq!(seen[0].command.as_deref(), Some("git push --force"));
-        assert!(seen[1].paths.iter().any(|path| path == ".env"));
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].paths.iter().any(|path| path == ".env"));
     }
 
     #[test]
-    fn a_doubtful_request_waits_for_the_reviewer_and_goes_to_the_person_without_its_vouch() {
-        let yes = Arc::new(Vouch(true, Mutex::new(Vec::new())));
-        let (asked, answer) = permission_outcome("execute", "pnpm install", Some(yes.clone()));
+    fn a_command_only_runs_with_an_affirmative_verdict() {
+        let yes = Arc::new(Verdict(
+            crate::ports::ReviewOutcome::Allow,
+            Mutex::new(Vec::new()),
+        ));
+        // Non-shell requests that require review run only on an affirmative verdict.
+        let (asked, answer) = permission_outcome("read", ".env", Some(yes.clone()));
         assert!(!asked);
         assert_eq!(answer, "allow-once");
         assert_eq!(yes.1.lock().len(), 1);
-        assert_eq!(yes.1.lock()[0].command.as_deref(), Some("pnpm install"));
+        assert!(yes.1.lock()[0].paths.iter().any(|path| path == ".env"));
 
-        let no = Arc::new(Vouch(false, Mutex::new(Vec::new())));
-        let (asked, answer) = permission_outcome("execute", "pnpm install", Some(no));
-        assert!(asked);
+        let undecided = Arc::new(Verdict(
+            crate::ports::ReviewOutcome::Ask("no verdict".into()),
+            Mutex::new(Vec::new()),
+        ));
+        let (asked, answer) = permission_outcome("read", ".env", Some(undecided));
+        assert!(!asked);
         assert_eq!(answer, "reject-once");
-
-        let (asked, _) = permission_outcome("execute", "pnpm install", None);
-        assert!(asked);
+        // Native shell escape is rejected without asking even when no reviewer is present.
+        let (asked, answer) = permission_outcome("execute", "pnpm install", None);
+        assert!(!asked);
+        assert_eq!(answer, "reject-once");
     }
 
     fn done(event: &BackendEvent) -> bool {
@@ -1069,6 +1075,20 @@ mod tests {
     }
 
     #[test]
+    fn automatic_review_never_sets_a_permanent_command_permission() {
+        let h = start(false).unwrap();
+        h.session.prompt(TurnId::new(), "persistent-only").unwrap();
+        let seen = h.until("turn done", |event| {
+            assert!(!matches!(event, BackendEvent::Permission { .. }));
+            done(event)
+        });
+        h.session.shutdown();
+        assert!(seen.iter().any(|event| matches!(
+            event, BackendEvent::Delta { text, .. } if text == "cancelled"
+        )));
+    }
+
+    #[test]
     fn persistent_approval_selects_the_cursor_allowlist_option() {
         let h = start(false).expect("start");
         h.session
@@ -1087,8 +1107,8 @@ mod tests {
         else {
             panic!("expected permission");
         };
-        assert_eq!(tool_name, "Shell");
-        assert_eq!(detail, &format!("Allow running: echo {}", "x".repeat(4000)));
+        assert_eq!(tool_name, "edit");
+        assert_eq!(detail, "Allow editing: /work/a.txt");
         assert_eq!(allow_always.as_deref(), Some("Allow always"));
         h.session
             .resolve_permission(&PermissionDecision {

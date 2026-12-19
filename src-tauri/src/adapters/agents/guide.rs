@@ -73,7 +73,8 @@ pub fn restore(index: &Path) {
 pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     let text = base_preamble(index);
     let mut extra = format!(
-        "- Evaluator refused a command or MCP call? {}\n",
+        "- Sandbox & CLIs: native sandbox has no network or escape; use `run_outside_sandbox` for network or allowed CLIs, and `list_allowed_clis` + `request_cli_access` before non-default CLIs.\n\
+         - Evaluator refused a command or MCP call? {}\n",
         crate::evaluator::REFUSAL_GUIDANCE
     );
     if let Some(shim) = parhel {

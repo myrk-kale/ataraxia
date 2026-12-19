@@ -2,12 +2,14 @@
 //! it started, with the end of their output kept.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
+use crate::adapters::agents::host_shell::{sanitized_env, shell_program};
+use crate::adapters::agents::sandbox::{Confinement, filtered_path, real};
 use crate::domain::{Error, ErrorCode, Result};
 use crate::ports::{Shell, ShellJob};
 
@@ -20,6 +22,7 @@ struct Job {
     child: Child,
     output: Arc<Mutex<Vec<u8>>>,
     readers: Vec<std::thread::JoinHandle<()>>,
+    _path_guard: Option<tempfile::TempDir>,
 }
 
 fn drain(
@@ -42,6 +45,32 @@ fn drain(
     })
 }
 
+fn finish_spawn(
+    mut process: Command,
+    path_guard: Option<tempfile::TempDir>,
+) -> Result<Box<dyn ShellJob>> {
+    let mut child = process
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| Error::new(ErrorCode::Io, format!("could not start it: {error}")))?;
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let mut readers = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        readers.push(drain(stdout, Arc::clone(&output)));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        readers.push(drain(stderr, Arc::clone(&output)));
+    }
+    Ok(Box::new(Job {
+        child,
+        output,
+        readers,
+        _path_guard: path_guard,
+    }))
+}
+
 impl Shell for StdShell {
     fn spawn(&self, command: &str, cwd: &Path) -> Result<Box<dyn ShellJob>> {
         #[cfg(unix)]
@@ -57,27 +86,66 @@ impl Shell for StdShell {
             process.args(["/C", command]);
             process
         };
-        let mut child = process
+        process
             .current_dir(cwd)
-            .env("PATH", super::agents::process::enriched_path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| Error::new(ErrorCode::Io, format!("could not start it: {error}")))?;
-        let output = Arc::new(Mutex::new(Vec::new()));
-        let mut readers = Vec::new();
-        if let Some(stdout) = child.stdout.take() {
-            readers.push(drain(stdout, Arc::clone(&output)));
+            .env("PATH", super::agents::process::enriched_path());
+        finish_spawn(process, None)
+    }
+
+    fn spawn_confined(
+        &self,
+        command: &str,
+        cwd: &Path,
+        folders: &[PathBuf],
+        allowed_clis: &[String],
+        denied_read_paths: &[PathBuf],
+    ) -> Result<Box<dyn ShellJob>> {
+        let (shell_bin, shell_args) = shell_program(command)?;
+        let (path_guard, clean_path) = filtered_path(allowed_clis)?;
+        let env_vars = sanitized_env(&clean_path, allowed_clis);
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let mut confinement_folders = folders.to_vec();
+        let cwd_real = real(cwd);
+        let tmp = real(&std::env::temp_dir());
+        if cwd_real.starts_with(&tmp)
+            && cwd_real != tmp
+            && !confinement_folders
+                .iter()
+                .any(|folder| real(folder) == cwd_real)
+        {
+            confinement_folders.push(cwd_real);
         }
-        if let Some(stderr) = child.stderr.take() {
-            readers.push(drain(stderr, Arc::clone(&output)));
+        let confinement = Confinement {
+            folders: confinement_folders,
+            own: Vec::new(),
+            home,
+            read_only: Vec::new(),
+            extra_ro_binds: vec![path_guard.path().to_path_buf()],
+            denied_read_paths: denied_read_paths.to_vec(),
+            allowed_clis: allowed_clis.to_vec(),
+            extra_exec: Vec::new(),
+            extra_denied_exec: Vec::new(),
+            network: true,
+            #[cfg(windows)]
+            profile_env: env_vars
+                .iter()
+                .filter_map(|(k, _)| k.to_str().map(str::to_owned))
+                .collect(),
+        };
+        let (wrapped_program, wrapped_args) = confinement.wrap(shell_bin, shell_args)?;
+        let mut process = Command::new(&wrapped_program);
+        process.args(&wrapped_args).current_dir(cwd).env_clear();
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            process.process_group(0);
         }
-        Ok(Box::new(Job {
-            child,
-            output,
-            readers,
-        }))
+        for (key, value) in &env_vars {
+            process.env(key, value);
+        }
+        finish_spawn(process, Some(path_guard))
     }
 }
 
@@ -130,7 +198,14 @@ impl ShellJob for Job {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::adapters::agents::sandbox::policy::DEFAULT_CLIS;
     use std::time::{Duration, Instant};
+
+    fn outside_temp() -> PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/sandbox-tests");
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     fn finish(job: &mut dyn ShellJob) -> Option<i32> {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -164,5 +239,55 @@ mod tests {
         job.kill();
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(job.poll().unwrap().is_some());
+    }
+
+    #[test]
+    fn confined_monitor_job_blocks_writes_outside_workspace_and_denied_secrets() {
+        let root = tempfile::Builder::new()
+            .prefix("monitor-confined")
+            .tempdir_in(outside_temp())
+            .unwrap();
+        let root_path = root.path().canonicalize().unwrap();
+        let project = root_path.join("project");
+        let secret_dir = root_path.join("secret");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&secret_dir).unwrap();
+        std::fs::write(secret_dir.join("token"), "top-secret").unwrap();
+        let allowed: Vec<String> = DEFAULT_CLIS.iter().map(|s| (*s).to_string()).collect();
+
+        let mut ok_job = StdShell
+            .spawn_confined(
+                "echo monitor-ok > ran.txt && cat ran.txt",
+                &project,
+                std::slice::from_ref(&project),
+                &allowed,
+                std::slice::from_ref(&secret_dir),
+            )
+            .unwrap();
+        assert_eq!(finish(ok_job.as_mut()), Some(0));
+        assert!(ok_job.output().contains("monitor-ok"));
+
+        let mut blocked_secret = StdShell
+            .spawn_confined(
+                &format!("cat {}/token", secret_dir.display()),
+                &project,
+                std::slice::from_ref(&project),
+                &allowed,
+                std::slice::from_ref(&secret_dir),
+            )
+            .unwrap();
+        assert_ne!(finish(blocked_secret.as_mut()), Some(0));
+
+        let mut blocked_write = StdShell
+            .spawn_confined(
+                &format!("echo leak > {}/leak.txt", root_path.display()),
+                &project,
+                std::slice::from_ref(&project),
+                &allowed,
+                std::slice::from_ref(&secret_dir),
+            )
+            .unwrap();
+        assert_ne!(finish(blocked_write.as_mut()), Some(0));
+        assert!(!root_path.join("leak.txt").exists());
     }
 }
