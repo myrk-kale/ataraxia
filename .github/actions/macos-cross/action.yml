@@ -1,0 +1,69 @@
+name: Cross-build for macOS
+description: >
+  What a Linux runner needs to compile and link the app for macOS, so no job waits for a Mac:
+  Zig as the C, C++ and Objective-C compiler and as the linker, cargo-zigbuild to drive it, and the
+  macOS SDK (the system headers and the framework stubs the linker reads). Exports SDKROOT and the
+  settings the C and C++ code of the dependencies (whisper.cpp, SQLite, tree-sitter) is built with.
+  It also installs rcodesign, which signs the result. The runner needs cmake and libclang (bindgen),
+  and the Rust targets, which the caller adds.
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the macOS SDK
+      id: sdk
+      uses: actions/cache@v4
+      with:
+        path: ~/macos-sdk
+        key: macos-sdk-15.5-c15cf0f3
+
+    - name: Download the macOS SDK
+      if: steps.sdk.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # The same SDK archive the cargo-zigbuild Docker images are made from. The hash is pinned,
+        # so a changed file is refused.
+        archive="$RUNNER_TEMP/MacOSX15.5.sdk.tar.xz"
+        curl -fsSL --retry 3 -o "$archive" \
+          https://github.com/joseluisq/macosx-sdks/releases/download/15.5/MacOSX15.5.sdk.tar.xz
+        echo "c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd  $archive" | sha256sum -c -
+        mkdir -p ~/macos-sdk
+        tar -xJf "$archive" -C ~/macos-sdk
+
+    - uses: mlugg/setup-zig@v2
+      with:
+        version: 0.16.0
+
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-zigbuild@0.25.0
+
+    - name: Install rcodesign
+      shell: bash
+      run: |
+        # Apple's codesign, as a program that runs on Linux. Apple silicon refuses a binary with no
+        # signature, so what is built here is signed ad hoc, the way the app has always been.
+        archive="$RUNNER_TEMP/rcodesign.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+        echo "dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002  $archive" | sha256sum -c -
+        mkdir -p "$HOME/.local/bin"
+        tar -xzf "$archive" --strip-components=1 -C "$HOME/.local/bin" --wildcards '*/rcodesign'
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Point the build at the macOS SDK
+      shell: bash
+      run: |
+        {
+          echo "SDKROOT=$HOME/macos-sdk/MacOSX15.5.sdk"
+          # The oldest macOS the app supports (minimumSystemVersion in tauri.conf.json); Zig would
+          # otherwise use its own default.
+          echo "MACOSX_DEPLOYMENT_TARGET=11.0"
+          # whisper.cpp tunes itself to the machine that compiles it unless told not to. That
+          # machine is the runner, not the Mac that will run the app.
+          echo "GGML_NATIVE=OFF"
+          # Zig's clang is newer than the one the SDK headers were written for, and reads their
+          # `typedef enum ... : type` as an error in C++ (whisper.cpp includes Accelerate).
+          echo "CXXFLAGS_aarch64_apple_darwin=-Wno-elaborated-enum-base"
+          echo "CXXFLAGS_x86_64_apple_darwin=-Wno-elaborated-enum-base"
+        } >> "$GITHUB_ENV"
