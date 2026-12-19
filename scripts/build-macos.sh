@@ -31,6 +31,38 @@ pnpm --filter @ataraxia/desktop build
 out="src-tauri/target/universal-apple-darwin/release"
 mkdir -p "$out"
 cp "src-tauri/target/universal2-apple-darwin/release/${binary}" "${out}/${binary}"
+# Zig records the newest macOS it knows (26.x) as the SDK the binary was linked against, though
+# the SDK here is older. macOS 26 turns its new look on for a program linked against its own SDK,
+# which this app was not built for, so the SDK that was really used is written back.
+sdk="$(basename "$SDKROOT" .sdk)"
+python3 -I - "${out}/${binary}" "${sdk#MacOSX}" <<'PY'
+import struct
+import sys
+
+LC_BUILD_VERSION = 0x32
+path, version = sys.argv[1:3]
+major, minor = (int(part) for part in version.split(".")[:2])
+encoded = (major << 16) | (minor << 8)
+
+data = bytearray(open(path, "rb").read())
+magic, count = struct.unpack(">II", data[:8])
+assert magic == 0xCAFEBABE, "expected a universal binary"
+for i in range(count):
+    offset = struct.unpack(">I", data[8 + 20 * i + 8 : 8 + 20 * i + 12])[0]
+    ncmds = struct.unpack("<I", data[offset + 16 : offset + 20])[0]
+    position = offset + 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", data[position : position + 8])
+        if cmd == LC_BUILD_VERSION:
+            # cmd, cmdsize, platform, minos, sdk, ntools
+            struct.pack_into("<I", data, position + 16, encoded)
+            break
+        position += size
+    else:
+        sys.exit(f"slice {i} has no build version")
+open(path, "wb").write(data)
+PY
+
 # Apple silicon refuses a binary that has no signature at all, so it is signed ad hoc, which is
 # all the app has ever had: the app built on a Mac carried this signature and no seal on the bundle.
 # The bare binary is what the Homebrew formula installs, and the app holds a copy of it.
