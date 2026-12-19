@@ -218,39 +218,50 @@ pub(super) fn disable_cursor_project_mcps(home: &Path, cwd: &Path) -> Result<()>
     Ok(())
 }
 
-/// Keeps Cursor's own sandbox on in the chat's home. A user file that turns it off
-/// (`"type": "insecure_none"`) is replaced, in this home only, by a copy with the default type;
-/// every other setting of the user's is kept.
+/// Keeps Cursor's own sandbox on and network-disabled in the chat's isolated home. Any user
+/// file that disables it (`"type": "insecure_none"`) or enables network access is replaced in
+/// this chat's home only, without touching the user's real settings file.
 pub(super) fn keep_cursor_sandbox(home: &Path) -> Result<()> {
     let dir = home.join(".cursor");
-    let path = dir.join("sandbox.json");
-    let contents = match fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(io(&path, error)),
-    };
-    let mut value =
-        jsonc_parser::parse_to_serde_value::<serde_json::Value>(&contents, &Default::default())
-            .map_err(|error| {
-                Error::new(
-                    ErrorCode::Invalid,
-                    format!("~/.cursor/sandbox.json: {error}"),
-                )
-            })?;
-    if value["type"] != "insecure_none" {
-        return Ok(());
-    }
-    if fs::symlink_metadata(&dir)
-        .map_err(|error| io(&dir, error))?
-        .file_type()
-        .is_symlink()
+    if dir.exists()
+        && fs::symlink_metadata(&dir)
+            .map_err(|error| io(&dir, error))?
+            .file_type()
+            .is_symlink()
     {
         return Err(Error::new(
             ErrorCode::Unsupported,
             "could not keep Cursor's sandbox on without changing the user's own settings",
         ));
     }
-    value["type"] = "workspace_readwrite".into();
+    fs::create_dir_all(&dir).map_err(|error| io(&dir, error))?;
+    let path = dir.join("sandbox.json");
+    let mut value = match fs::read_to_string(&path) {
+        Ok(contents) => {
+            jsonc_parser::parse_to_serde_value::<serde_json::Value>(&contents, &Default::default())
+                .map_err(|error| {
+                    Error::new(
+                        ErrorCode::Invalid,
+                        format!("~/.cursor/sandbox.json: {error}"),
+                    )
+                })?
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(error) => return Err(io(&path, error)),
+    };
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    let already_confined = value["type"].is_string()
+        && value["type"] != "insecure_none"
+        && value["networkAccess"] == serde_json::json!(false);
+    if already_confined && path.exists() {
+        return Ok(());
+    }
+    if !value["type"].is_string() || value["type"] == "" || value["type"] == "insecure_none" {
+        value["type"] = "workspace_readwrite".into();
+    }
+    value["networkAccess"] = serde_json::json!(false);
     let encoded = serde_json::to_vec_pretty(&value)
         .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
     // Replace the link to the user's file, never the file behind it.
@@ -313,16 +324,17 @@ mod tests {
         let kept: serde_json::Value =
             serde_json::from_slice(&fs::read(home.join(".cursor/sandbox.json")).unwrap()).unwrap();
         assert_eq!(kept["type"], "workspace_readwrite");
+        assert_eq!(kept["networkAccess"], false);
         assert_eq!(kept["additionalReadwritePaths"][0], "/data");
         assert_eq!(
             fs::read_to_string(real.join(".cursor/sandbox.json")).unwrap(),
             original
         );
 
-        // A file that already sandboxes stays the user's own link.
+        // A file that already sandboxes and disables network stays the user's own link.
         fs::write(
             real.join(".cursor/sandbox.json"),
-            r#"{"type":"workspace_readonly"}"#,
+            r#"{"type":"workspace_readonly","networkAccess":false}"#,
         )
         .unwrap();
         let home = prepare(&root.path().join("other"), &real, &[]).unwrap();

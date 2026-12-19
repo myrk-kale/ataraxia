@@ -53,4 +53,3 @@ coverage/
 # Cloudflare
 .wrangler/
 .dev.vars
-/packages/command-policy/target/

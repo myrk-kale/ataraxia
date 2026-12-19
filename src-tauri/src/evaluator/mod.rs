@@ -1,7 +1,6 @@
 //! Contextual policy for proposed agent actions.
 
 pub mod action;
-pub mod allowed;
 pub mod config;
 pub mod paths;
 pub mod payload;
@@ -14,7 +13,7 @@ pub mod shell;
 pub mod tiers;
 pub mod verdict;
 
-pub(crate) const REFUSAL_GUIDANCE: &str = "Try a safer alternative or continue other work. Report refusals and unfinished work in your final reply.";
+pub(crate) const REFUSAL_GUIDANCE: &str = "Treat a denial as a refusal; do not retry native sandbox escapes. Use `run_outside_sandbox` and `request_cli_access`, or try a safer alternative. Report refusals in your final reply.";
 
 /// Operations implemented by the app whose effects are fixed by their inputs and session scope.
 pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
@@ -36,6 +35,8 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "subagent_harnesses"
         | "subagent_check"
         | "ask_user"
+        | "list_allowed_clis"
+        | "request_cli_access"
         | "browser_snapshot"
         | "browser_screenshot"
         | "artifact_list"
@@ -51,7 +52,6 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "schedule_add"
         | "schedule_cancel"
         | "monitor_list"
-        | "monitor_add"
         | "monitor_cancel"
         | "queue_pause"
         | "file_share"
@@ -107,6 +107,7 @@ mod tests {
             "memory_delete",
             "mcp__typesense__change_cluster_data",
             "browser_act",
+            "monitor_add",
             "subagent_run",
             "workbench_spawn",
         ] {

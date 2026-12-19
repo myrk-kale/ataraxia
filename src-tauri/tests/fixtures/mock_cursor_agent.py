@@ -100,6 +100,22 @@ def request(ident, method, params):
 
 
 def prompt(ident, text):
+    if "<proposed_action>" in text:
+        # The same ACP fixture acts as the chat's read-only reviewer.
+        transcript = text.split("<transcript>\n", 1)[1].split("</transcript>", 1)[0]
+        messages = [line for line in transcript.splitlines() if line.startswith("developer: ")]
+        approved = (messages[-1:] == ["developer: Pode executar make deploy em staging."]
+                    and "command:\nmake deploy\n</proposed_action>" in text)
+        if approved:
+            say("ALLOW")
+        elif "VERDICT: ALLOW or BLOCK" in text:
+            say("VERDICT: BLOCK\nCATEGORY: deployment\nREASON: No approval for this target.")
+        else:
+            say("BLOCK")
+        send({"id": ident, "result": {"stopReason": "end_turn"}})
+        return
+    if text.endswith(("Confira staging.", "Pode executar make deploy em staging.", "Revogo a autorização.")):
+        text = "perm|execute|make deploy"
     if text == "caps":
         meta = (STATE["caps"] or {}).get("_meta", {})
         say("parameterizedModelPicker=%s" % str(meta.get("parameterizedModelPicker")).lower())
@@ -129,10 +145,21 @@ def prompt(ident, text):
             answer = json.load(response)
         answer = json.loads(answer["result"]["content"][0]["text"])
         say("answer: " + str(answer["answer"]))
+    elif text == "persistent-only":
+        result = request("permanent", "session/request_permission", {
+            "sessionId": SESSION,
+            "toolCall": {"toolCallId": "shell-1", "kind": "execute", "rawInput": {"command": "pwd"}},
+            "options": [
+                {"optionId": "always", "kind": "allow_always"},
+                {"optionId": "never", "kind": "reject_always"},
+            ],
+        })
+        say(result["outcome"].get("optionId", "cancelled"))
     elif text == "permission":
         result = request("permission-1", "session/request_permission", {
             "sessionId": SESSION,
-            "toolCall": {"toolCallId": "shell-1", "title": "echo " + "x" * 4000, "kind": "execute"},
+            "toolCall": {"toolCallId": "edit-1", "title": "edit", "kind": "edit",
+                         "locations": [{"path": "/work/a.txt"}]},
             "options": [
                 {"optionId": "allow-once", "kind": "allow_once", "name": "Allow once"},
                 {"optionId": "allow-always", "kind": "allow_always", "name": "Allow always"},

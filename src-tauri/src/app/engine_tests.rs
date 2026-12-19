@@ -3099,6 +3099,54 @@ fn a_chat_is_titled_by_opencode() {
 }
 
 #[test]
+fn acp_reviews_the_same_command_again_after_chat_authorization_and_revocation() {
+    let backend = crate::adapters::agents::CursorBackend::with_command(
+        "python3".into(),
+        vec![
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/mock_cursor_agent.py"
+            )
+            .into(),
+        ],
+    );
+    let w = world_on(ProviderKind::Cursor, Arc::new(backend));
+    w.host
+        .set_reviewer(Arc::new(super::permission_review::EngineReviewer::new(
+            &w.engine,
+        )));
+    w.host.start_session(&w.session).unwrap();
+    for (message, expected) in [
+        ("Confira staging.", "reject-once"),
+        // Native sandbox escape via ACP is always rejected even after chat approval;
+        // authorized operations run through Ataraxia's `run_outside_sandbox` MCP tool.
+        ("Pode executar make deploy em staging.", "reject-once"),
+        ("Revogo a autorização.", "reject-once"),
+    ] {
+        let turn = w.host.prompt(&w.session.id, message).unwrap();
+        let answer = wait_for("ACP decision", || {
+            let snapshot = w.host.snapshot(&w.session.id).unwrap();
+            assert!(snapshot.pending_permission.is_none());
+            assert_ne!(snapshot.status, SessionStatus::Failed);
+            if snapshot.status != SessionStatus::Ready {
+                return None;
+            }
+            snapshot.items.into_iter().find_map(|item| match item {
+                ChatItem::Message(m)
+                    if m.role == ChatRole::Assistant && m.turn_id == Some(turn) =>
+                {
+                    Some(m.text)
+                }
+                _ => None,
+            })
+        });
+        assert_eq!(answer, expected);
+    }
+    w.host.stop_session(&w.session.id);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
 fn the_permission_reviewer_of_a_chat_is_one_helper_that_stays_until_the_chat_closes() {
     use crate::evaluator::action::Action;
     use crate::ports::{PermissionReviewer, ReviewOutcome};
@@ -3536,6 +3584,12 @@ fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
         output: "build ok\nall green",
     });
     w.host.start_session(&w.session).unwrap();
+    crate::adapters::agents::sandbox::policy::grant(
+        w.db.as_ref(),
+        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
+        "gh",
+    )
+    .unwrap();
     let monitor = w
         .engine
         .monitor_add(w.session.id, spec("gh run view 1", false, 60))
@@ -3570,6 +3624,12 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
         output: "",
     });
     w.host.start_session(&w.session).unwrap();
+    crate::adapters::agents::sandbox::policy::grant(
+        w.db.as_ref(),
+        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
+        "gh",
+    )
+    .unwrap();
     assert_eq!(w.engine.pending_work(), None);
     let monitor = w
         .engine
@@ -3585,6 +3645,34 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
     wait_for("the cancelled monitor to stop holding the machine", || {
         (!w.engine.monitors_running()).then_some(())
     });
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_rejects_disallowed_clis_until_approved() {
+    let (w, _) = monitor_world(|_| Script {
+        after: Some(Duration::from_millis(10)),
+        code: 0,
+        output: "ok",
+    });
+    w.host.start_session(&w.session).unwrap();
+    let err = w
+        .engine
+        .monitor_add(w.session.id, spec("az group list", false, 60))
+        .unwrap_err();
+    assert!(err.message.contains("request_cli_access"), "{err}");
+    crate::adapters::agents::sandbox::policy::grant(
+        w.db.as_ref(),
+        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
+        "az",
+    )
+    .unwrap();
+    let monitor = w
+        .engine
+        .monitor_add(w.session.id, spec("az group list", false, 60))
+        .unwrap();
+    let message = monitor_message(&w);
+    assert!(message.contains(monitor.short_id()), "{message}");
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 

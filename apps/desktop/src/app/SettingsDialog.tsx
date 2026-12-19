@@ -26,7 +26,7 @@ const TABS = [
   { id: "appearance", label: "Appearance" },
   { id: "pet", label: "Companion" },
   { id: "profiles", label: "Agent profiles" },
-  { id: "commands", label: "Allowed commands" },
+  { id: "commands", label: "Allowed CLIs" },
   { id: "resources", label: "Skills & MCP" },
   { id: "automations", label: "Scheduled work" },
   { id: "rules", label: "Rules" },
@@ -143,7 +143,7 @@ export function SettingsDialog({
 
             {tab === "pet" ? <PetSettings /> : null}
 
-            {tab === "commands" ? <CommandSettings /> : null}
+            {tab === "commands" ? <CommandSettings workspace={workspace} /> : null}
             {tab === "profiles" ? <ProfileSettings /> : null}
 
             {tab === "resources" ? <ResourcesSettings repository={repository} workspace={workspace} /> : null}

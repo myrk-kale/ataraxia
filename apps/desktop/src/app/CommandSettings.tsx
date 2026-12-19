@@ -1,96 +1,260 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import type { WorkspaceId } from "../lib/workspace";
 import { Button } from "../ui/Button";
-import { Toggle } from "../ui/Overlay";
-import { SettingRow } from "./appearance/AppearanceSettings";
 
-type Settings = { enabled: boolean; rules: string[] };
-type Policy = { settings: Settings; defaults: string[] };
+type CliPolicy = {
+  defaults: string[];
+  global: string[];
+  workspace: string[];
+};
 
-const field = "w-full rounded-cg-md border border-cg-control bg-cg-panel p-2 font-mono text-ui text-cg-ink";
+type WorkspaceTarget = {
+  id: WorkspaceId;
+  name: string;
+};
 
-export function CommandSettings() {
-  const [policy, setPolicy] = useState<Policy | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    invoke<Policy>("command_policy")
-      .then((data) => live && setPolicy(data))
-      .catch((error: unknown) => live && setProblem(String(error)));
-    return () => { live = false; };
-  }, []);
-  if (problem) return <p role="alert" className="text-cg-red">{problem}</p>;
-  return policy ? <CommandEditor {...policy} /> : <p role="status">Loading commands…</p>;
+type SaveScope = "global" | "workspace";
+
+const FIELD =
+  "w-full rounded-cg-md border border-cg-control bg-cg-panel p-2 font-mono text-ui text-cg-ink";
+
+function parseLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
-function CommandEditor({ settings, defaults }: Policy) {
-  const [enabled, setEnabled] = useState(settings.enabled);
-  const [text, setText] = useState(settings.rules.join("\n"));
+export function CommandSettings({ workspace = null }: { workspace?: WorkspaceTarget | null }) {
+  const [policy, setPolicy] = useState<CliPolicy | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const workspaceId = workspace?.id ?? null;
+
+  useEffect(() => {
+    let live = true;
+    setPolicy(null);
+    setProblem(null);
+    invoke<CliPolicy>("command_policy", { workspaceId })
+      .then((data) => {
+        if (live) setPolicy(data);
+      })
+      .catch((error: unknown) => {
+        if (live) setProblem(String(error));
+      });
+    return () => {
+      live = false;
+    };
+  }, [workspaceId]);
+
+  if (problem) {
+    return (
+      <p className="text-cg-red" role="alert">
+        {problem}
+      </p>
+    );
+  }
+  return policy ? (
+    <CliWhitelistEditor key={workspaceId ?? "global"} policy={policy} workspace={workspace} />
+  ) : (
+    <p role="status">Loading allowed CLIs…</p>
+  );
+}
+
+function CliWhitelistEditor({
+  policy,
+  workspace,
+}: {
+  policy: CliPolicy;
+  workspace: WorkspaceTarget | null;
+}) {
+  const [globalText, setGlobalText] = useState(policy.global.join("\n"));
+  const [workspaceText, setWorkspaceText] = useState(policy.workspace.join("\n"));
   const [command, setCommand] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [problem, setProblem] = useState("");
-  const rules = text.split("\n").map((line) => line.trim()).filter(Boolean);
 
-  function clear() {
+  const globalClis = parseLines(globalText);
+  const workspaceClis = parseLines(workspaceText);
+  const draftClis = [...globalClis, ...workspaceClis];
+
+  function clearStatus() {
     setNotice("");
     setProblem("");
   }
 
-  async function submit(save: boolean) {
-    clear();
+  function handleGlobalChange(event: ChangeEvent<HTMLTextAreaElement>) {
+    clearStatus();
+    setGlobalText(event.target.value);
+  }
+
+  function handleWorkspaceChange(event: ChangeEvent<HTMLTextAreaElement>) {
+    clearStatus();
+    setWorkspaceText(event.target.value);
+  }
+
+  function handleCommandChange(event: ChangeEvent<HTMLInputElement>) {
+    clearStatus();
+    setCommand(event.target.value);
+  }
+
+  async function saveScope(scope: SaveScope) {
+    clearStatus();
     setBusy(true);
     try {
-      if (save) {
-        await invoke("command_policy_save", { settings: { enabled, rules } });
-        setNotice("Saved. Active turns keep their settings. Changes apply on the next message.");
+      const clis = scope === "global" ? globalClis : workspaceClis;
+      const saved = await invoke<string[]>("command_policy_save", {
+        scope,
+        workspaceId: scope === "workspace" ? (workspace?.id ?? null) : null,
+        clis,
+      });
+      if (scope === "global") {
+        setGlobalText(saved.join("\n"));
+        setNotice("Global allowed CLIs saved. Changes apply immediately.");
       } else {
-        setNotice(await invoke<string>("command_policy_check", { rules, command }));
+        setWorkspaceText(saved.join("\n"));
+        setNotice(
+          `Workspace allowed CLIs saved for ${workspace?.name ?? "this workspace"}. Changes apply immediately.`,
+        );
       }
-    } catch (error) {
+    } catch (error: unknown) {
       setProblem(String(error));
     } finally {
       setBusy(false);
     }
   }
 
+  async function handleCheck(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    clearStatus();
+    setBusy(true);
+    try {
+      const result = await invoke<string>("command_policy_check", {
+        clis: draftClis,
+        command,
+      });
+      setNotice(result);
+    } catch (error: unknown) {
+      setProblem(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleSaveGlobal() {
+    void saveScope("global");
+  }
+
+  function handleSaveWorkspace() {
+    void saveScope("workspace");
+  }
+
   return (
     <section className="flex flex-col gap-5 text-ui text-cg-ink">
-      <SettingRow title="Filter shell commands" hint="Applies on the next message. Enabling downloads parallax7 from GitHub and verifies it locally.">
-        <Toggle hideLabel label="Filter shell commands" isDisabled={busy} isSelected={enabled} onChange={(value) => { clear(); setEnabled(value); }} />
-      </SettingRow>
-      <p className="text-small text-cg-muted-strong">
-        The filter checks supported model calls and permission requests. Commands still run in each agent's own sandbox, with its own automatic review. Custom endpoints and unlisted providers may bypass inspection.
-      </p>
-      <details>
-        <summary className="cursor-pointer font-medium">Default commands ({defaults.length})</summary>
-        <ul className="mt-2 grid grid-cols-2 gap-1 font-mono text-small">
-          {defaults.map((rule) => <li key={rule}>{rule}</li>)}
-        </ul>
-        <p className="mt-2 text-small text-cg-muted-strong">Defaults restrict paths and flags. Test a specific command below.</p>
-      </details>
-      <label className="flex flex-col gap-2">
-        Additional commands
-        <span className="text-small text-cg-muted-strong">
-          One command per line. A trailing * allows any remaining arguments, including flags.
-          Only allow scripts you trust. Custom rules can override default flag restrictions.
-        </span>
-        <textarea className={field} disabled={busy} rows={4} value={text} spellCheck={false} placeholder={"cargo check *\npnpm test"}
-          onChange={(event) => { clear(); setText(event.target.value); }} />
-      </label>
-      <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); void submit(false); }}>
-        <label className="flex min-w-0 flex-1 flex-col gap-2">
-          Check without running
-          <input className={field} disabled={busy} value={command} spellCheck={false} placeholder="git status && git log --oneline"
-            onChange={(event) => { clear(); setCommand(event.target.value); }} />
-        </label>
-        <Button disabled={busy || !command.trim()} type="submit">Check</Button>
-      </form>
-      <div className="flex items-center justify-between gap-3">
-        <p className="break-words text-small text-cg-muted-strong" role="status">{busy ? "Checking…" : notice}</p>
-        <Button disabled={busy} variant="primary" onClick={() => void submit(true)}>Save changes</Button>
+      <div className="flex flex-col gap-1.5">
+        <h3 className="text-heading font-semibold text-cg-ink">Allowed CLIs</h3>
+        <p className="text-small leading-5 text-cg-muted-strong">
+          Each harness stays inside its own offline sandbox with no native escape. Commands that need
+          network access or an approved external CLI run through Ataraxia&apos;s sandbox, which
+          unlocks only the CLIs below (and their local login credentials). Agents can also ask in
+          chat to allow a CLI for a conversation, workspace, or globally. For granular per-operation
+          control, connect an MCP server and configure tool permissions in Skills &amp; MCP.
+        </p>
       </div>
-      {problem && <p className="break-words text-small text-cg-red" role="alert">{problem}</p>}
+
+      <details>
+        <summary className="cursor-pointer font-medium">
+          Default development CLIs ({policy.defaults.length})
+        </summary>
+        <ul className="mt-2 grid grid-cols-3 gap-1 font-mono text-small">
+          {policy.defaults.map((cli) => (
+            <li key={cli}>{cli}</li>
+          ))}
+        </ul>
+        <p className="mt-2 text-small text-cg-muted-strong">
+          Cloud, infrastructure, database, hosting and SSH CLIs are blocked by default until
+          approved.
+        </p>
+      </details>
+
+      <div className="flex flex-col gap-2">
+        <label className="flex flex-col gap-1.5">
+          <span className="font-medium">Global additional CLIs</span>
+          <span className="text-small text-cg-muted-strong">
+            One executable name per line (available in every workspace).
+          </span>
+          <textarea
+            aria-label="Global additional CLIs"
+            className={FIELD}
+            disabled={busy}
+            placeholder={"gh\ncurl"}
+            rows={4}
+            spellCheck={false}
+            value={globalText}
+            onChange={handleGlobalChange}
+          />
+        </label>
+        <div className="flex justify-end">
+          <Button disabled={busy} variant="primary" onClick={handleSaveGlobal}>
+            Save global
+          </Button>
+        </div>
+      </div>
+
+      {workspace ? (
+        <div className="flex flex-col gap-2">
+          <label className="flex flex-col gap-1.5">
+            <span className="font-medium">Workspace CLIs ({workspace.name})</span>
+            <span className="text-small text-cg-muted-strong">
+              One executable name per line (available only in this workspace).
+            </span>
+            <textarea
+              aria-label="Workspace additional CLIs"
+              className={FIELD}
+              disabled={busy}
+              placeholder={"az\nkubectl\nwrangler"}
+              rows={4}
+              spellCheck={false}
+              value={workspaceText}
+              onChange={handleWorkspaceChange}
+            />
+          </label>
+          <div className="flex justify-end">
+            <Button disabled={busy} variant="primary" onClick={handleSaveWorkspace}>
+              Save workspace
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <form className="flex items-end gap-2" onSubmit={handleCheck}>
+        <label className="flex min-w-0 flex-1 flex-col gap-2">
+          Check command against draft whitelist
+          <input
+            className={FIELD}
+            disabled={busy}
+            placeholder="az group list"
+            spellCheck={false}
+            value={command}
+            onChange={handleCommandChange}
+          />
+        </label>
+        <Button disabled={busy || !command.trim()} type="submit">
+          Check
+        </Button>
+      </form>
+
+      {notice ? (
+        <p className="break-words text-small text-cg-muted-strong" role="status">
+          {notice}
+        </p>
+      ) : null}
+      {problem ? (
+        <p className="break-words text-small text-cg-red" role="alert">
+          {problem}
+        </p>
+      ) : null}
     </section>
   );
 }

@@ -40,8 +40,6 @@ jobs:
           cache: pnpm
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
 
       - name: Install the Linux libraries (cargo builds the crate to verify it)
         run: |
@@ -86,8 +84,6 @@ jobs:
           # cargo's own check builds the package and then fails when Tauri's build script writes its
           # schemas (gen/) next to the sources. So the package is made without that check and
           # checked the same way, by unpacking it and building it as a user of the crate would.
-          cargo build --manifest-path ../packages/command-policy/Cargo.toml --release --locked --target wasm32-unknown-unknown
-          cp ../packages/command-policy/target/wasm32-unknown-unknown/release/command_policy.wasm .
           cargo package --locked --allow-dirty --no-verify
           mkdir -p "$RUNNER_TEMP/crate"
           tar -xzf "target/package/${name}-${version}.crate" -C "$RUNNER_TEMP/crate"

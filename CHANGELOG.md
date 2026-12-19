@@ -8,14 +8,20 @@ are the section of this file for its version.
 
 ### Added
 
-- Deterministic command filtering (Settings > Allowed commands) enforced through a Rust/Wasm policy plugin (`packages/command-policy`) running on `parallax7` across harnesses, with an editable allowlist on top of safe defaults and a live command checker.
-- Native sandboxes enabled across harnesses (Claude Code, Codex, Antigravity, Cursor, Grok Build) plus Ataraxia's Seatbelt sandbox (`sandbox-exec`) for OpenCode on macOS.
+- Settings > Allowed CLIs manages the live CLI whitelist (global and per-workspace, plus per-conversation grants requested in chat via `request_cli_access` and inspected via `list_allowed_clis`).
+- Native sandboxes stay enabled and offline with no native escape across harnesses (Claude Code, Codex, Antigravity, Cursor, Grok Build); OpenCode runs inside Ataraxia's hardened OS sandbox (Seatbelt, Bubblewrap, Windows AppContainer).
+- Every harness can run commands and scripts needing network access or approved CLIs through the `run_outside_sandbox` MCP tool, which executes inside Ataraxia's OS sandbox with network open, workspace-write isolation, filtered `PATH`, and credentials unlocked only for approved CLIs.
 - All remaining Ataraxia agent capabilities (artifacts, decisions, review comments and priorities, schedules, monitors, queue pause, file sharing, tasks) are now exposed as native tools on the `ataraxia` MCP server.
 
 ### Changed
 
-- Unified Ataraxia's permission evaluator on the two-stage contextual evaluator (`evaluator/`) with a warmed helper session and per-harness fast default models, covering external MCP calls (`ataraxia-mcp`) for Antigravity, Cursor/Grok Build and OpenCode, and commands attempting to run outside the sandbox on Cursor/Grok Build and OpenCode.
-- Ataraxia's internal MCP tools are always allowed without prompting, while external MCP servers go through each harness's evaluator (or Ataraxia's contextual evaluator where the harness has none).
+- ACP agents receive a one-time rejection when automatic command review does not approve a request or when a command attempts to escape the native sandbox.
+- Unified Ataraxia's permission evaluator on the two-stage contextual evaluator (`evaluator/`) with a warmed helper session and per-harness fast default models, covering external MCP calls (`ataraxia-mcp`) for Antigravity, Cursor/Grok Build and OpenCode, and `run_outside_sandbox` calls for harnesses without a native MCP classifier.
+- Ataraxia's internal MCP tools are always allowed without prompting, while `run_outside_sandbox` and external MCP servers go through each harness's evaluator (or Ataraxia's contextual evaluator where the harness has none).
+
+### Fixed
+
+- Fixed horizontal overflow and hidden Save/Cancel actions in the MCP server granular tool permissions dialog when servers return long tool descriptions.
 
 ### Removed
 

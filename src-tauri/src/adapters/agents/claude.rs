@@ -156,12 +156,13 @@ impl ClaudeBackend {
                         "--strict-mcp-config".into(),
                         "--mcp-config".into(),
                         path.to_string_lossy().into_owned(),
-                        // The memory tools are Ataraxia's own and are checked on its side (a
-                        // read-only chat cannot write), so they never ask for permission. So does
-                        // listing the developer's servers; calling one of their tools asks like
-                        // any other server's tool.
+                        // Ataraxia's own tools (except `run_outside_sandbox`) and listing the
+                        // developer's servers run without asking. `run_outside_sandbox` and calling
+                        // an external server's tool stay under Claude's own review.
                         "--allowedTools".into(),
-                        std::iter::once(format!("mcp__{}", super::config::ATARAXIA_MCP))
+                        crate::api::mcp::auto_allowed_ataraxia_tools()
+                            .into_iter()
+                            .map(|tool| format!("mcp__{}__{tool}", super::config::ATARAXIA_MCP))
                             .chain(
                                 GATEWAY_READS.iter().map(|tool| {
                                     format!("mcp__{}__{tool}", super::config::GATEWAY_MCP)
@@ -218,15 +219,15 @@ fn claude_env(
     env
 }
 
-/// Claude Code's own sandbox for Bash, on in every chat. Its auto mode still reviews commands and
-/// decides a retry outside the sandbox. With the command filter on, a machine that cannot
-/// sandbox fails at startup instead of running commands unconfined.
-fn sandbox_settings(required: bool) -> String {
+/// Claude Code's own sandbox for Bash, always strict: enabled, required, no external network,
+/// and no native escape outside the sandbox (agents use Ataraxia's `run_outside_sandbox` MCP tool).
+fn sandbox_settings() -> String {
     serde_json::json!({
         "sandbox": {
             "enabled": true,
-            "failIfUnavailable": required,
-            "network": { "allowLocalBinding": true },
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "network": { "allowLocalBinding": true, "allowedDomains": [] },
         }
     })
     .to_string()
@@ -247,7 +248,7 @@ fn claude_isolation_env() -> Vec<(String, String)> {
 /// Permission mode passed to `claude --permission-mode`. Defaults to `auto`; set
 /// `ATARAXIA_CLAUDE_PERMISSION_MODE` to another mode, or to an empty value to defer to the
 /// user's own Claude settings.
-fn permission_mode() -> Option<String> {
+pub(crate) fn permission_mode() -> Option<String> {
     match std::env::var(PERMISSION_MODE_ENV) {
         Ok(value) if value.trim().is_empty() => None,
         Ok(value) => Some(value.trim().to_string()),
@@ -385,7 +386,7 @@ impl AgentBackend for ClaudeBackend {
             &[],
             None,
             None,
-            &sandbox_settings(false),
+            &sandbox_settings(),
         )
         .map(|_| ())
     }
@@ -409,11 +410,10 @@ impl AgentBackend for ClaudeBackend {
                 &accessible_dirs,
                 ctx.config.mcp_config_path.as_deref(),
                 plugin.as_ref().map(|dir| dir.path()),
-                &sandbox_settings(ctx.config.gateway.is_some()),
+                &sandbox_settings(),
             )
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
         let shared = Arc::new(ClaudeShared {
-            gateway: ctx.config.gateway.clone(),
             emit: ctx.emit,
             process: OnceLock::new(),
             exit: Mutex::new(None),
@@ -513,7 +513,6 @@ struct ClaudeState {
 }
 
 struct ClaudeShared {
-    gateway: Option<Arc<super::gateway::Gateway>>,
     emit: Emitter,
     process: OnceLock<Arc<ManagedProcess>>,
     exit: Mutex<Option<ExitInfo>>,
@@ -1162,11 +1161,13 @@ impl ClaudeShared {
             .unwrap_or_default()
             .to_string();
         let input = request.get("input").cloned().unwrap_or(Value::Null);
-        if self.gateway.as_ref().is_some_and(|g| {
-            crate::evaluator::allowed::unsupported_tool(&tool_name)
-                || (crate::evaluator::allowed::is_shell_tool(&tool_name)
-                    && !g.policy.permits_input(&input))
-        }) {
+        // Never allow escaping Claude's native sandbox; agents use Ataraxia's `run_outside_sandbox`.
+        if tool_name.eq_ignore_ascii_case("bash")
+            && input
+                .get("dangerouslyDisableSandbox")
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
             drop(state);
             self.respond_permission(control_id, &tool_use_id, &input, false);
             return;
@@ -2009,19 +2010,13 @@ mod tests {
     }
 
     #[test]
-    fn the_sandbox_is_enabled_and_required_under_the_filter() {
-        let open: Value = serde_json::from_str(&sandbox_settings(false)).unwrap();
-        assert_eq!(open["sandbox"]["enabled"], true);
-        assert_eq!(open["sandbox"]["failIfUnavailable"], false);
-        assert!(open["sandbox"]["network"].get("allowedDomains").is_none());
-        let filtered: Value = serde_json::from_str(&sandbox_settings(true)).unwrap();
-        assert_eq!(filtered["sandbox"]["enabled"], true);
-        assert_eq!(filtered["sandbox"]["failIfUnavailable"], true);
-        assert!(
-            filtered["sandbox"]["network"]
-                .get("allowedDomains")
-                .is_none()
-        );
+    fn the_sandbox_is_strict_and_forbids_external_network_and_native_escape() {
+        let settings: Value = serde_json::from_str(&sandbox_settings()).unwrap();
+        assert_eq!(settings["sandbox"]["enabled"], true);
+        assert_eq!(settings["sandbox"]["failIfUnavailable"], true);
+        assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+        assert_eq!(settings["sandbox"]["network"]["allowLocalBinding"], true);
+        assert_eq!(settings["sandbox"]["network"]["allowedDomains"], json!([]));
     }
 
     #[test]
@@ -2042,9 +2037,14 @@ mod tests {
                 &[],
                 Some(mcp_config),
                 Some(Path::new("/tmp/ataraxia-plugin")),
-                &sandbox_settings(false),
+                &sandbox_settings(),
             )
             .expect("build Claude command");
+
+        let allowed_idx = args.iter().position(|a| a == "--allowedTools").unwrap();
+        assert!(args[allowed_idx + 1].contains("mcp__ataraxia__memory_search"));
+        assert!(args[allowed_idx + 1].contains("mcp__ataraxia__list_allowed_clis"));
+        assert!(!args[allowed_idx + 1].contains("run_outside_sandbox"));
 
         // Only the scheduling tools that cannot come back are denied; skills stay available.
         let denied = args
