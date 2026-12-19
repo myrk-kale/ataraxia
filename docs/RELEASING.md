@@ -1,19 +1,20 @@
 # Releasing Ataraxia
 
-Everything a release contains is built by GitHub Actions, on the platform it is for. Nothing is built
-or uploaded from a laptop.
+Everything a release contains is built by GitHub Actions. Nothing is built or uploaded from a laptop, and
+no job runs on a Mac: Linux and Windows are built on their own platforms, and macOS is compiled on Linux (see
+"macOS without a Mac").
 
 ```text
 git tag vX.Y.Z  ──►  Release workflow
                       ├─ ci                CI workflow: lint, typecheck, tests, build, cargo fmt/test/check
                       ├─ version           Cargo.toml, tauri.conf.json, the tag and the CHANGELOG agree
                       ├─ build  (x4)       macOS universal · Linux x86_64 · Linux aarch64 · Windows x64
-                      │                    each smoke-tests the binary (`--version`, and on macOS and Linux
-                      │                    that it answers as `git-parhel`), signs the package the in-app
-                      │                    updater installs, and attests its files
+                      │                    each smoke-tests the binary (`--version`, and on Linux that it
+                      │                    answers as `git-parhel`; the macOS one is inspected, not run),
+                      │                    signs the package the in-app updater installs, and attests its files
                       ├─ release           writes latest.json, checks the files and their checksums,
                       │                    creates the GitHub release
-                      ├─ homebrew          installs the formula on macOS and Linux, then pushes it to the tap
+                      ├─ homebrew          installs the formula on Linux, checks the macOS app, then pushes to the tap
                       └─ crates            dispatches crates.yml, which publishes the crate
 ```
 
@@ -30,8 +31,33 @@ installs an update (the macOS `.app.tar.gz`, the two AppImages and the Windows `
 carries `latest.json`, the manifest the app reads to find them (see "In-app updates"). That makes 29 files. The Homebrew formula (`brew install myrk-kale/tap/ataraxia`, the binary on macOS and
 Linux) and the cask (`brew install --cask myrk-kale/tap/ataraxia`, `Ataraxia.app` in Applications on
 macOS) are generated from those checksums by `packaging/render.sh`. The Homebrew workflow installs the
-cask on a macOS runner and runs `ataraxia --version` from the installed app before it pushes anything. The crate is `ataraxia-ide` (the name `ataraxia` on crates.io belongs to
+formula on Linux and, since it cannot install the cask without a Mac, downloads the app the cask names and
+checks it with `scripts/check-macos-app.sh` before it pushes anything. The crate is `ataraxia-ide` (the name `ataraxia` on crates.io belongs to
 another project); its binary is still `ataraxia`.
+
+## macOS without a Mac
+
+The macOS build runs on `ubuntu-24.04`, in `.github/actions/macos-cross` and `scripts/build-macos.sh`:
+
+- **Zig** is the C, C++ and Objective-C compiler and the linker for the macOS target, driven by
+  `cargo-zigbuild`. whisper.cpp (with Metal), SQLite and tree-sitter are compiled that way too.
+- **The macOS SDK** supplies the system headers and the framework stubs (AppKit, WebKit, Metal, Accelerate...)
+  the linker reads. It is the `MacOSX15.5.sdk` archive from `joseluisq/macosx-sdks`, the one the cargo-zigbuild
+  Docker images use, pinned by its sha256 in the action and cached between runs. To move to a newer SDK, change
+  the version and the hash there. Apple's license allows its SDKs on Apple hardware only, so using the archive
+  on a Linux runner is a choice the project makes.
+- **The app** is put together by the script, because Tauri's bundler makes a `.app` only on a Mac: the universal
+  binary (`universal2-apple-darwin`, both architectures in one file), the icon and an `Info.plist` made from
+  `tauri.conf.json` and `src-tauri/Info.plist`. **rcodesign** signs it ad hoc, as the app has always been (no
+  Developer ID, so no notarization; the cask removes the quarantine mark).
+- `src-tauri/build.rs` adds what a build script that asks "am I on a Mac?" gets wrong when the Mac is only the
+  target: the BLAS backend of whisper.cpp.
+
+What a Linux machine cannot do is run the result. The pull request's `Compile for macOS` job builds and links
+the app and its tests for Apple silicon, so a macOS-only change that does not compile is found there, but the
+tests of macOS-only code are not run anywhere any more. `scripts/check-macos-app.sh` inspects the finished
+app (version, both architectures, the frameworks it is linked against, Metal among them, the signature) in
+the release and in the Homebrew workflow. Open the first release built this way on a Mac before trusting it.
 
 ## Cutting a release
 
@@ -69,6 +95,9 @@ These live in the repository settings (Settings > Secrets and variables > Action
 | `TAURI_SIGNING_PRIVATE_KEY` | secret | The private updater key: the text of `~/.tauri/ataraxia-updater.key`. A tag without it is stopped by the version job |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | The key's password. Leave it out when the key has none (the current one has none) |
 | `PUBLISH_CRATE` | variable | `true` to publish the crate in a release; anything else skips it |
+
+The required checks of `main` (Settings > Branches) are `frontend`, `rust`, `Compile on windows-latest` and
+`Compile for macOS`; a job renamed in `ci.yml` has to be renamed there too.
 
 The tap is shared with other projects; this one adds `Formula/ataraxia.rb` and `Casks/ataraxia.rb`. The crate needs no secret: it
 is published with Trusted Publishing (below).
