@@ -30,8 +30,9 @@ use super::schedule::unix_now;
 
 /// How many monitors one chat may have running.
 pub const MAX_PER_CHAT: usize = 5;
-/// The longest a monitor may run.
-pub const MAX_TIMEOUT_SECS: i64 = 4 * 3600;
+/// The longest a monitor runs. A longer wait asks for more and gets this; when it times out, the
+/// agent registers a new monitor if what it waits for is still on its way.
+pub const MAX_TIMEOUT_SECS: i64 = 20 * 60;
 /// The shortest and longest gap between two runs of a condition.
 pub const MIN_INTERVAL_SECS: i64 = 2;
 pub const MAX_INTERVAL_SECS: i64 = 3600;
@@ -137,11 +138,8 @@ impl Engine {
         if command.is_empty() {
             return Err(invalid("`command` is empty"));
         }
-        if !(1..=MAX_TIMEOUT_SECS).contains(&spec.timeout_secs) {
-            return Err(invalid(format!(
-                "the timeout must be between 1 second and {} hours",
-                MAX_TIMEOUT_SECS / 3600
-            )));
+        if spec.timeout_secs < 1 {
+            return Err(invalid("the timeout must be at least 1 second"));
         }
         if spec.until && !(MIN_INTERVAL_SECS..=MAX_INTERVAL_SECS).contains(&spec.interval_secs) {
             return Err(invalid(format!(
@@ -202,7 +200,7 @@ impl Engine {
             command: command.to_string(),
             until: spec.until,
             interval_secs: spec.interval_secs,
-            timeout_secs: spec.timeout_secs,
+            timeout_secs: spec.timeout_secs.min(MAX_TIMEOUT_SECS),
             started_at: unix_now(),
         };
         let cancel = Arc::new(AtomicBool::new(false));

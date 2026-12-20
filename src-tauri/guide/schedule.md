@@ -32,7 +32,7 @@ the ending is kept until this chat is running again, so a restart does not lose 
 Call `monitor_add` on the `ataraxia` MCP server:
 
 ```json
-{"command": "gh run watch 123 --exit-status", "description": "release run 123", "timeout_minutes": 45}
+{"command": "gh run watch 123 --exit-status", "description": "release run 123", "timeout_minutes": 20}
 ```
 
 Arguments:
@@ -43,9 +43,11 @@ Arguments:
 - `until`: `true` when the command is a **check** instead: Ataraxia runs it again every
   `interval_seconds` (2 to 3600, default 15) and the monitor ends when it exits 0. Use it for a
   condition: `{"command": "test -f build/done.txt", "until": true}`.
-- `timeout_minutes`: 1 to 240, default 30. A condition that can never come true ends by timeout and
-  still wakes you. `pgrep -f "pytest -q"` as a check matches its own command line, so it is true at
-  once and tells you nothing: wait on a process id, or on a line in an output file, instead.
+- `timeout_minutes`: 1 to 20, default 20 (more is cut to 20). A wait that takes longer, such as a
+  release run, ends by timeout and wakes you: register a new monitor with the same command to keep
+  waiting. A condition that can never come true ends by timeout and still wakes you.
+  `pgrep -f "pytest -q"` as a check matches its own command line, so it is true at once and tells
+  you nothing: wait on a process id, or on a line in an output file, instead.
 
 At most 5 at once per chat. `monitor_list` lists them, `monitor_cancel` (with `monitor_id`, the id
 or its first 8 characters) cancels one (you are sent the message of its ending too). When the
