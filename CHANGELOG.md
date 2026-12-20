@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-20
+
 ### Added
 
 - Settings > Allowed CLIs manages the live CLI whitelist (global and per-workspace, plus per-conversation grants requested in chat via `request_cli_access` and inspected via `list_allowed_clis`).
