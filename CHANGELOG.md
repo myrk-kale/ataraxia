@@ -6,6 +6,21 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Fixed
+
+- Codex chats failed to start with "askForApproval.granular requires experimentalApi capability". Ataraxia now declares the `experimentalApi` capability when it connects to the Codex app-server.
+- A refusal (by the evaluator, the sandbox or the developer) no longer reads as a reason to stop: every harness is told to carry on with the rest of the task and to list what was refused at the end of its reply. Claude gets this with each denied tool call instead of a bare "denied".
+- The agent prompt now says that CLIs needing a login or network, and reads or writes outside the workspace, go through `run_outside_sandbox`.
+- Antigravity could leave its sandbox on its own: in `auto` mode it approved `BypassSandbox` commands itself. It now runs in `accept-edits` with `toolPermission: proceed-in-sandbox`, so commands inside its sandbox run without asking and a request to leave it is declined; the way out is `run_outside_sandbox`.
+- A native command Ataraxia refuses through ACP or Codex (a request to leave the harness's sandbox) used to reach the agent as a bare rejection. The chat now shows why, and the agent is told with its next message that `run_outside_sandbox` is the way out.
+- `gh` failed with HTTP 401 in `run_outside_sandbox` and monitors on macOS, because its token lives in the keychain, which sandboxed commands never read. A login made in the workspace's terminal is kept in the workspace sandbox, where those commands find it.
+
+### Changed
+
+- Each workspace has a sandbox of its own, where `run_outside_sandbox`, monitors and the terminal run. It runs any CLI, and Ataraxia's reviewer still checks every command an agent sends there. The allowed-CLI list is gone (Settings > Allowed CLIs, `list_allowed_clis`, `request_cli_access`). The sandbox has its own home in Ataraxia's data folder, a mirror of yours without your credentials. Log in to a CLI once in the workspace's terminal (`gh auth login`, `supabase login`...) and the agents' commands in that workspace use that login. Your personal logins, the keychain and credential variables (`GH_TOKEN`, `AWS_*`...) never reach them. When a command fails for a missing login, the agent is told to ask you to log in from the terminal.
+- The terminal is the workspace sandbox's. Its header says so and names the workspace, its shell writes only inside the workspace's folders, and the logins made in it stay with that workspace.
+- A monitor runs for at most 20 minutes (was 4 hours), and 20 is the default. A longer request is cut to 20. When one times out, the agent is told to register a new monitor if what it waits for is still on its way.
+
 ## [0.50.0] - 2026-12-20
 
 ### Added

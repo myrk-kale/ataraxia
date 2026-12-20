@@ -579,6 +579,26 @@ impl Inner {
         }
     }
 
+    /// A refusal the agent got without its reason: the developer sees it in the chat, and the agent
+    /// is told with its next message.
+    fn tell_refusal(
+        &self,
+        live: &mut Live,
+        session_id: SessionId,
+        turn_id: TurnId,
+        reason: String,
+    ) {
+        append_text(&mut live.transcript, ChatRole::System, turn_id, &reason);
+        self.sink.emit_agent(AgentEvent::Delta {
+            session_id,
+            turn_id,
+            role: ChatRole::System,
+            text: reason.clone(),
+            images: Vec::new(),
+        });
+        live.notices.push(reason);
+    }
+
     fn handle_event(&self, session_id: SessionId, event: BackendEvent) {
         let mut sessions = self.sessions.lock();
         let Some(live) = sessions.get_mut(&session_id) else {
@@ -755,15 +775,7 @@ impl Inner {
                             answers: Default::default(),
                         });
                     });
-                    append_text(&mut live.transcript, ChatRole::System, turn_id, &reason);
-                    self.sink.emit_agent(AgentEvent::Delta {
-                        session_id,
-                        turn_id,
-                        role: ChatRole::System,
-                        text: reason.clone(),
-                        images: Vec::new(),
-                    });
-                    live.notices.push(reason);
+                    self.tell_refusal(live, session_id, turn_id, reason);
                     return;
                 }
                 let pending = PendingPermission {
@@ -779,6 +791,11 @@ impl Inner {
                     live.deferred_permission = Some(pending);
                 } else {
                     self.show_permission(session_id, live, pending);
+                }
+            }
+            BackendEvent::Refused { turn_id, reason } => {
+                if live.active_turn == Some(turn_id) {
+                    self.tell_refusal(live, session_id, turn_id, reason);
                 }
             }
             BackendEvent::TurnDone { turn_id, ok } => {
@@ -1391,7 +1408,7 @@ impl AgentHost {
         }
         if is_chat && !read_only && !is_command && guide_index.is_some() {
             sent.push_str(
-                "[CLI protocol] Check `list_allowed_clis` and call `request_cli_access` for missing CLIs. Use `run_outside_sandbox` for every OpenCode shell command or instead of native escalation.\n\n",
+                "[CLI protocol] CLIs that need network or a login, and reads or writes outside the workspace, run through the `run_outside_sandbox` MCP tool (also every OpenCode shell command), never a native escalation. It runs any CLI with this workspace's own logins. When a command fails for a missing login, tell the developer to log in to that CLI in Ataraxia's terminal, which is the workspace sandbox. A refusal does not end your turn: carry on and report it at the end.\n\n",
             );
         }
         sent.push_str(expanded.as_deref().unwrap_or(text));
@@ -1886,11 +1903,6 @@ impl AgentRuntime for AgentHost {
             live.active_turn.ok_or_else(unavailable)?
         };
         let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), &chat)?;
-        let allowed = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session),
-        )?;
         let mut folders: Vec<PathBuf> = self
             .workspace_members(&session)
             .into_iter()
@@ -1910,15 +1922,13 @@ impl AgentRuntime for AgentHost {
             .map(PathBuf::from)
             .unwrap_or_default();
         let config_dir = self.inner.config_dir.lock().clone();
-        let denied_read =
-            super::host_shell::protected_config_paths(config_dir.as_deref(), &folders);
+        let sandbox =
+            super::workspace_sandbox::for_folders(config_dir.as_deref(), workspace_id, folders)?;
         // Reviewing reads the live transcript, so the session lock must be released first.
         super::host_shell::run(
             session,
-            &folders,
+            &sandbox,
             &home,
-            &allowed.effective(),
-            &denied_read,
             reviewer,
             command,
             directory,
@@ -1940,125 +1950,6 @@ impl AgentRuntime for AgentHost {
 
     fn config_dir(&self) -> Option<PathBuf> {
         self.inner.config_dir.lock().clone()
-    }
-
-    fn list_allowed_clis(&self, session: SessionId) -> Result<Value> {
-        let chat = self
-            .inner
-            .store
-            .get_session(session)?
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
-        let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), &chat)?;
-        let allowed = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session),
-        )?;
-        let effective = allowed.effective();
-        Ok(serde_json::json!({
-            "defaults": allowed.defaults,
-            "global": allowed.global,
-            "workspace": allowed.workspace,
-            "session": allowed.session,
-            "effective": effective,
-        }))
-    }
-
-    fn request_cli_access(&self, session: SessionId, cli: &str, reason: &str) -> Result<Value> {
-        let name = super::sandbox::policy::normalize_cli(cli)?;
-        let chat = self
-            .inner
-            .store
-            .get_session(session)?
-            .filter(|s| s.kind == crate::domain::SessionKind::Chat)
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorCode::Invalid,
-                    "CLI access can only be requested in a writable chat.",
-                )
-            })?;
-        let (workspace_id, workspace_name) = session_workspace(self.inner.store.as_ref(), &chat)?;
-        let current = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session),
-        )?;
-        if current.contains(&name) {
-            return Ok(serde_json::json!({
-                "allowed": true,
-                "cli": name,
-                "scope": "already_allowed",
-            }));
-        }
-        const OPT_CONVERSATION: &str = "Allow for this conversation";
-        const OPT_WORKSPACE: &str = "Allow for this workspace";
-        const OPT_GLOBAL: &str = "Allow globally";
-        const OPT_DENY: &str = "Deny";
-
-        let mut options = vec![crate::domain::QuestionOption {
-            label: OPT_CONVERSATION.into(),
-            description: "Only this chat may run this CLI.".into(),
-        }];
-        if workspace_id.is_some() {
-            options.push(crate::domain::QuestionOption {
-                label: OPT_WORKSPACE.into(),
-                description: match workspace_name {
-                    Some(ref ws) => format!("Any chat in workspace `{ws}` may run this CLI."),
-                    None => "Any chat in this workspace may run this CLI.".into(),
-                },
-            });
-        }
-        options.push(crate::domain::QuestionOption {
-            label: OPT_GLOBAL.into(),
-            description: "Any chat in Ataraxia may run this CLI.".into(),
-        });
-        options.push(crate::domain::QuestionOption {
-            label: OPT_DENY.into(),
-            description: "Keep this CLI blocked.".into(),
-        });
-
-        let reason = reason.trim();
-        let prompt = if reason.is_empty() {
-            format!("Allow running `{name}` (with its local login) inside Ataraxia's sandbox?")
-        } else {
-            format!(
-                "Allow running `{name}` (with its local login) inside Ataraxia's sandbox?\nReason: {reason}"
-            )
-        };
-        let answer = self.ask_user(
-            session,
-            PermissionQuestion {
-                header: format!("Allow CLI `{name}`"),
-                question: prompt,
-                options,
-                multi_select: false,
-            },
-        )?;
-        let granted = match answer.as_deref().map(str::trim) {
-            Some(OPT_CONVERSATION) => Some((
-                super::sandbox::policy::CliScope::Session(session),
-                "conversation",
-            )),
-            Some(OPT_WORKSPACE) => workspace_id
-                .map(|id| (super::sandbox::policy::CliScope::Workspace(id), "workspace")),
-            Some(OPT_GLOBAL) => Some((super::sandbox::policy::CliScope::Global, "global")),
-            _ => None,
-        };
-        match granted {
-            Some((scope, label)) => {
-                super::sandbox::policy::grant(self.inner.store.as_ref(), scope, &name)?;
-                Ok(serde_json::json!({
-                    "allowed": true,
-                    "cli": name,
-                    "scope": label,
-                }))
-            }
-            None => Ok(serde_json::json!({
-                "allowed": false,
-                "cli": name,
-                "scope": Value::Null,
-            })),
-        }
     }
 
     fn repository_mcp_approval(
@@ -2240,13 +2131,6 @@ impl AgentRuntime for AgentHost {
         } else {
             worktree.path.clone()
         };
-        let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), session)?;
-        let allowed_clis = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session.id),
-        )?
-        .effective();
         let repository_mcp_fingerprint = if contextual_review {
             None
         } else {
@@ -2283,7 +2167,6 @@ impl AgentRuntime for AgentHost {
             None => AgentConfiguration::default(),
         };
         let mut agent_config = agent_config;
-        agent_config.allowed_clis = allowed_clis;
         if contextual_review {
             agent_config.mcp_servers.clear();
             agent_config.preamble.clear();
@@ -3319,7 +3202,7 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_command_enforces_cli_whitelist_and_discards_late_authorization() {
+    fn sandbox_command_runs_after_review_and_discards_late_authorization() {
         struct Reviewer(Weak<Inner>, AtomicBool);
         impl crate::ports::PermissionReviewer for Reviewer {
             fn review_action(
@@ -3358,10 +3241,7 @@ mod tests {
             .get_mut(&id)
             .unwrap()
             .active_turn = Some(TurnId::new());
-        // Disallowed CLI is rejected before running, pointing to request_cli_access.
-        let err = run("az group list").unwrap_err();
-        assert!(err.message.contains("request_cli_access"), "{err}");
-        // Default allowed command runs inside Ataraxia's sandbox.
+        // The command runs in the workspace sandbox.
         assert_eq!(run("echo sandbox-ok").unwrap()["exitCode"], 0);
         // If the turn ends during review, late authorization is discarded.
         assert!(
@@ -3370,67 +3250,6 @@ mod tests {
                 .to_string()
                 .contains("turn or directory changed")
         );
-    }
-
-    #[test]
-    fn request_cli_access_grants_in_the_chosen_scope_and_takes_effect_immediately() {
-        let h = harness();
-        let id = h.session.id;
-        h.host
-            .inner
-            .sessions
-            .lock()
-            .get_mut(&id)
-            .unwrap()
-            .active_turn = Some(TurnId::new());
-        let host = Arc::new(h.host);
-        let waiter = Arc::clone(&host);
-        let handle =
-            std::thread::spawn(move || waiter.request_cli_access(id, "az", "inspect webapp"));
-        // Wait for the permission question to appear and answer "Allow for this conversation".
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        let (request_id, question_text) = loop {
-            if let Some(pending) = host
-                .inner
-                .sessions
-                .lock()
-                .get(&id)
-                .and_then(|live| live.pending.clone())
-            {
-                break (pending.request_id, pending.questions[0].question.clone());
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "question did not appear"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        let mut answers = std::collections::BTreeMap::new();
-        answers.insert(question_text, "Allow for this conversation".into());
-        host.resolve_permission(
-            &id,
-            PermissionDecision {
-                request_id,
-                allow: true,
-                remember: false,
-                answers,
-            },
-        )
-        .unwrap();
-        let granted = handle.join().unwrap().unwrap();
-        assert_eq!(granted["allowed"], true);
-        assert_eq!(granted["scope"], "conversation");
-        let listed = host.list_allowed_clis(id).unwrap();
-        assert!(
-            listed["session"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v == "az")
-        );
-        // Requesting again immediately succeeds without prompting.
-        let again = host.request_cli_access(id, "az", "again").unwrap();
-        assert_eq!(again["scope"], "already_allowed");
     }
 
     #[test]
@@ -3822,33 +3641,6 @@ mod tests {
             r##"{{"profiles":[{{"id":"work","provider":"fake","name":"Work","color":"#3b82f6","command":{command:?}}}]}}"##
         );
         h.store.set_preference(PROFILES_KEY, &json).expect("store");
-    }
-
-    #[test]
-    fn allowed_clis_update_live_without_restarting_the_harness() {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let h = harness_with_backend(Arc::new(Launches {
-            inner: FakeBackend::new(Duration::ZERO),
-            seen: Arc::clone(&seen),
-            emit: Arc::new(Mutex::new(None)),
-        }));
-        assert_eq!(seen.lock().len(), 1);
-        crate::adapters::agents::sandbox::policy::grant(
-            h.store.as_ref(),
-            crate::adapters::agents::sandbox::policy::CliScope::Global,
-            "az",
-        )
-        .unwrap();
-        h.host.follow_launch_settings(&h.session.id).unwrap();
-        assert_eq!(seen.lock().len(), 1, "CLI whitelist changes apply live");
-        let listed = h.host.list_allowed_clis(h.session.id).unwrap();
-        assert!(
-            listed["effective"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v == "az")
-        );
     }
 
     #[test]
@@ -5106,6 +4898,62 @@ mod tests {
         h.host.prompt(&h.session.id, "go on").expect("prompt");
         let sent = prompts.lock().clone();
         assert!(sent[0].contains("[Ataraxia] Refused:"), "{}", sent[0]);
+        assert!(sent[0].ends_with("go on"));
+    }
+
+    #[test]
+    fn a_refusal_the_harness_could_not_explain_is_shown_and_told_to_the_agent() {
+        let mut h = harness();
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        h.host
+            .backends
+            .insert(ProviderKind::Fake, Arc::new(Recorder(Arc::clone(&prompts))));
+        h.host.shutdown_all();
+        h.host.start_session(&h.session).expect("restart");
+        let turn = TurnId::new();
+        h.host
+            .inner
+            .sessions
+            .lock()
+            .get_mut(&h.session.id)
+            .unwrap()
+            .active_turn = Some(turn);
+        let reason = crate::evaluator::sandbox_escape_refusal("gh pr create");
+        h.host.inner.handle_event(
+            h.session.id,
+            BackendEvent::Refused {
+                turn_id: turn,
+                reason: reason.clone(),
+            },
+        );
+        // Not from the turn that is running: nothing.
+        h.host.inner.handle_event(
+            h.session.id,
+            BackendEvent::Refused {
+                turn_id: TurnId::new(),
+                reason: "stale".into(),
+            },
+        );
+        let shown = h.host.snapshot(&h.session.id).expect("snapshot");
+        assert!(shown.items.iter().any(|item| matches!(item,
+            ChatItem::Message(m) if m.role == ChatRole::System && m.text == reason)));
+        assert!(!shown.items.iter().any(|item| matches!(item,
+            ChatItem::Message(m) if m.text == "stale")));
+        h.host
+            .inner
+            .sessions
+            .lock()
+            .get_mut(&h.session.id)
+            .unwrap()
+            .active_turn = None;
+        h.host.prompt(&h.session.id, "go on").expect("prompt");
+        let sent = prompts.lock().clone();
+        assert!(
+            sent[0].contains("[Ataraxia] Refused: `gh pr create` asked to run outside the sandbox"),
+            "{}",
+            sent[0]
+        );
+        assert!(sent[0].contains("run_outside_sandbox"));
         assert!(sent[0].ends_with("go on"));
     }
 
