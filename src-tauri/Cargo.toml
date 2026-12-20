@@ -59,12 +59,15 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 anyhow = "1"
+ast-grep-config = "0.51"
+ast-grep-core = "0.51"
 base64 = "0.23.1"
 calamine = { version = "0.35", features = ["dates"] }
 cfb = "0.16"
 command-group = "5.0.1"
 csv = "1.4.0"
 encoding_rs = "0.8"
+globset = "0.4"
 ignore = "0.4"
 jsonc-parser = { version = "0.34", features = ["serde"] }
 lopdf = { version = "0.42.0", default-features = false }
@@ -88,7 +91,7 @@ thiserror = "2"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 toml = "0.9"
 trash = { version = "5.2", default-features = false, features = ["coinit_apartmentthreaded"] }
-tree-sitter = "0.26.13"
+tree-sitter = "0.27"
 tree-sitter-go = "0.25.0"
 tree-sitter-java = "0.23.5"
 tree-sitter-javascript = "0.25.0"

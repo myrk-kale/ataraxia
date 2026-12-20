@@ -240,6 +240,16 @@ pub fn chat_change_summaries(
     state.engine.change_summaries(session_id).map_err(map_error)
 }
 
+/// What the repositories of the chat give its agents (linters, judges, instructions, skills)
+/// and what the checks last found.
+#[tauri::command(async)]
+pub fn chat_checks(
+    state: tauri::State<'_, AppState>,
+    session_id: SessionId,
+) -> Res<crate::domain::ChecksStatus> {
+    state.engine.checks_status(session_id).map_err(map_error)
+}
+
 /// The diff of one file of one of those lists.
 #[tauri::command(async)]
 pub fn chat_change_diff(
