@@ -45,10 +45,12 @@ src-tauri/WixTools/
 .env.*
 !.env.example
 
-# Logs / coverage
+# Logs / coverage / e2e
 *.log
 coverage/
 .nyc_output/
+test-results/
+playwright-report/
 
 # Cloudflare
 .wrangler/

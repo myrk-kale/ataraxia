@@ -19,6 +19,9 @@ async function start() {
     await startRemoteHost();
     return;
   }
+  if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
+    await import("./dev/tauriMock");
+  }
   if (isPetWindow) {
     document.documentElement.classList.add("pet-window");
     const { PetWindow } = await import("./pet/PetWindow");
@@ -33,9 +36,6 @@ async function start() {
   }
   if (introEnabled()) {
     document.documentElement.setAttribute("data-intro-running", "");
-  }
-  if (import.meta.env.DEV && !("__TAURI_INTERNALS__" in window)) {
-    await import("./dev/tauriMock");
   }
   installContextMenu();
   ReactDOM.createRoot(document.getElementById("root")!).render(
