@@ -820,7 +820,7 @@ impl ApiService {
         if self.host_shell_available() {
             let mut shell = tool(
                 "run_outside_sandbox",
-                "Run a reviewed command or script in Ataraxia's sandbox with network access and the chat's allowed CLIs and credentials. Use for all OpenCode shell commands, or when another harness needs network access or an additional CLI. Check `list_allowed_clis` and call `request_cli_access` for missing CLIs.",
+                "Run a reviewed command or script in this workspace's sandbox: network access, any CLI, and the CLI logins the developer made in Ataraxia's terminal (the workspace sandbox terminal), never their personal ones. Use for all OpenCode shell commands, or when another harness needs network access, a CLI login, or paths outside the workspace. When a command fails for a missing login, ask the developer to log in to that CLI in Ataraxia's terminal.",
                 json!({
                     "command": { "type": "string", "description": "Shell command or script invocation to execute." },
                     "directory": { "type": "string", "description": "Absolute working directory inside the workspace or temp." }
@@ -832,25 +832,6 @@ impl ApiService {
             shell["annotations"]["openWorldHint"] = json!(true);
             shell["annotations"]["destructiveHint"] = json!(true);
             listed.push(shell);
-            listed.push(tool(
-                "request_cli_access",
-                "Ask the developer to add a CLI (such as `az`, `aws`, `gh`, `kubectl`, `docker`, `curl`, `ssh`) to the allowed list for this conversation, workspace, or globally. Call this before trying to run a CLI that is not in `list_allowed_clis`.",
-                json!({
-                    "cli": { "type": "string", "description": "Executable name (e.g. `az`, `gh`, `kubectl`)." },
-                    "reason": { "type": "string", "description": "Brief explanation of why this CLI is needed." }
-                }),
-                &["cli", "reason"],
-                false,
-            ));
-        }
-        if self.runtime.is_some() {
-            listed.push(tool(
-                "list_allowed_clis",
-                "List the CLIs currently allowed in Ataraxia's sandbox for this chat (defaults, global, workspace, and conversation scopes).",
-                json!({}),
-                &[],
-                true,
-            ));
         }
         if self.code_graph.is_some() {
             listed.push(code_graph_tool());
@@ -867,6 +848,13 @@ impl ApiService {
                 super::checklist::tools()
                     .into_iter()
                     .filter(|tool| self.allow_write || tool["name"] == "checklist_read"),
+            );
+        }
+        if self.has_plan_execute() {
+            listed.extend(
+                super::plan_execute::tools()
+                    .into_iter()
+                    .filter(|tool| self.allow_write || tool["name"] == "plan_read"),
             );
         }
         if self
@@ -1100,7 +1088,7 @@ impl ApiService {
                             "description": { "type": "string", "description": "Short label shown to the developer." },
                             "until": { "type": "boolean", "description": "True when the command is a check re-run every interval_seconds until exit code 0." },
                             "interval_seconds": { "type": "number", "minimum": 2, "maximum": 3600, "description": "Interval for until=true (default 15)." },
-                            "timeout_minutes": { "type": "number", "minimum": 1, "maximum": 240, "description": "Timeout in minutes (default 30)." }
+                            "timeout_minutes": { "type": "number", "minimum": 1, "maximum": 20, "description": "Timeout in minutes (default and most 20). Still waiting when it times out? Register a new monitor." }
                         }),
                         &["command"],
                         false,
@@ -1173,6 +1161,9 @@ impl ApiService {
         if self.allow_write && self.has_checklist() {
             parts.push(super::checklist::INSTRUCTIONS);
         }
+        if self.allow_write && self.has_plan_execute() {
+            parts.push(super::plan_execute::INSTRUCTIONS);
+        }
         match self
             .workbench
             .as_ref()
@@ -1228,6 +1219,17 @@ impl ApiService {
                 }),
             };
         }
+        if matches!(
+            name,
+            "plan_read"
+                | "plan_write"
+                | "plan_step_start"
+                | "plan_step_complete"
+                | "plan_integrate"
+                | "plan_finish"
+        ) {
+            return self.call_plan_execute_tool(name, &args);
+        }
         if name.starts_with("subagent_") {
             return self.call_subagent_tool(name, &args);
         }
@@ -1272,8 +1274,7 @@ impl ApiService {
     fn call_app_tool(&self, name: &str, args: &Value) -> Value {
         let write = !matches!(
             name,
-            "list_allowed_clis"
-                | "artifact_list"
+            "artifact_list"
                 | "artifact_get"
                 | "decision_list"
                 | "decision_get"
@@ -1692,8 +1693,6 @@ fn is_app_tool(name: &str) -> bool {
     matches!(
         name,
         "run_outside_sandbox"
-            | "list_allowed_clis"
-            | "request_cli_access"
             | "artifact_list"
             | "artifact_get"
             | "decision_list"
@@ -1732,8 +1731,6 @@ pub(crate) fn auto_allowed_ataraxia_tools() -> Vec<String> {
         [
             "code_graph",
             "ask_user",
-            "list_allowed_clis",
-            "request_cli_access",
             "artifact_list",
             "artifact_get",
             "decision_list",

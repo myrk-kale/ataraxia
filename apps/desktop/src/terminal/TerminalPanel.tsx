@@ -1,7 +1,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { registerTerminalSelection } from "../app/contextMenu";
-import { X } from "lucide-react";
+import { ShieldCheck, X } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import "@xterm/xterm/css/xterm.css";
 import { familyFor } from "../app/appearance/fonts";
@@ -21,11 +21,18 @@ import { currentFocus, restoreFocus } from "./focus";
 
 type TerminalPanelProps = {
   worktreeId: string;
+  /** The workspace whose sandbox the shell runs in. */
+  workspaceId: string;
+  workspaceName: string;
   cwd: string;
   /** Which repository this terminal is in, when the workspace has more than one. */
   label?: string;
   onClose: () => void;
 };
+
+/** What the terminal is, said in its header and when its shell starts. */
+const SANDBOX_NOTE =
+  "CLI logins made here (gh auth login, supabase login…) belong to this workspace, and its agents use them. The shell writes only inside the workspace's folders.";
 
 const MIN_HEIGHT = 150;
 const DEFAULT_HEIGHT = 245;
@@ -47,6 +54,8 @@ const XTERM_THEMES = {
 
 export function TerminalPanel({
   worktreeId,
+  workspaceId,
+  workspaceName,
   cwd,
   label,
   onClose,
@@ -123,11 +132,14 @@ export function TerminalPanel({
       try {
         const cols = Math.max(term.cols, 1);
         const rows = Math.max(term.rows, 1);
-        const ensured = await terminalEnsure(worktreeId, cwd, cols, rows);
+        const ensured = await terminalEnsure(worktreeId, workspaceId, cwd, cols, rows);
         if (disposed) {
           return;
         }
         sessionRef.current = ensured.sessionId;
+        if (ensured.created) {
+          term.write(`\x1b[2m[Workspace sandbox · ${workspaceName}] ${SANDBOX_NOTE}\x1b[0m\r\n`);
+        }
         if (ensured.replay) {
           term.write(decodeTerminalBytes(ensured.replay));
         }
@@ -185,7 +197,7 @@ export function TerminalPanel({
       fitRef.current = null;
       // Keep PTY alive on hide; do not kill here.
     };
-  }, [worktreeId, cwd, fontReady]);
+  }, [worktreeId, workspaceId, workspaceName, cwd, fontReady]);
 
   const paletteKey = JSON.stringify(palette);
   useEffect(() => {
@@ -270,8 +282,16 @@ export function TerminalPanel({
         <span className="absolute top-0.5 left-1/2 h-0.5 w-11 -translate-x-1/2 rounded-cg-sm bg-cg-control group-hover:bg-cg-muted-strong" />
       </div>
       <header className="flex h-6 flex-none items-center justify-between gap-3 px-4">
-        <span className="min-w-0 truncate font-mono text-small" style={{ color: palette.foreground }} title={cwd}>
-          {label ?? ""}
+        <span
+          className="flex min-w-0 items-center gap-1.5 font-mono text-small"
+          style={{ color: palette.foreground }}
+          title={`${cwd}\n${SANDBOX_NOTE}`}
+        >
+          <ShieldCheck aria-hidden="true" className="flex-none" size={12} />
+          <span className="truncate">
+            Workspace sandbox · {workspaceName}
+            {label ? ` · ${label}` : ""}
+          </span>
         </span>
         <button
           aria-label="Close terminal"

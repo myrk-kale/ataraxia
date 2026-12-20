@@ -536,7 +536,7 @@ impl Store for FakeStore {
 
 #[derive(Debug, Default)]
 pub struct FakePty {
-    sessions: Mutex<HashMap<WorktreeId, PtySessionId>>,
+    sessions: Mutex<HashMap<(WorkspaceId, WorktreeId), PtySessionId>>,
     writers: Mutex<HashMap<PtySessionId, Vec<u8>>>,
 }
 
@@ -550,7 +550,8 @@ impl PtyHost for FakePty {
         req: crate::ports::PtySpawnRequest,
     ) -> Result<crate::ports::PtyEnsureResponse> {
         let mut sessions = self.sessions.lock().expect("sessions");
-        if let Some(existing) = sessions.get(&req.worktree_id) {
+        let key = (req.workspace_id, req.worktree_id);
+        if let Some(existing) = sessions.get(&key) {
             return Ok(crate::ports::PtyEnsureResponse {
                 session_id: *existing,
                 created: false,
@@ -558,7 +559,7 @@ impl PtyHost for FakePty {
             });
         }
         let session_id = PtySessionId::new();
-        sessions.insert(req.worktree_id, session_id);
+        sessions.insert(key, session_id);
         self.writers
             .lock()
             .expect("writers")

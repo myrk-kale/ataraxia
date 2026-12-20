@@ -1,6 +1,6 @@
 //! Windows sandbox via Workpen (restricted token + temporary ACLs).
 //! The parent owns the temporary ACLs and passes stdio to the sandboxed child.
-use super::{Confinement, failure, policy, real};
+use super::{Confinement, failure, real};
 use crate::domain::Result;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ impl Confinement {
         }
         let temp = tempfile::tempdir().map_err(failure)?;
         let home = real(&self.home);
-        let (denied_creds, allowed_creds) = policy::credential_paths(&home, &self.allowed_clis);
+        let (denied_creds, allowed_creds) = self.credentials(&home);
 
         // Only pass existing directories as writable roots; regular credential files (such as
         // `.pgpass` or `.netrc`) are readable via their parent or left out of directory roots.
@@ -74,7 +74,7 @@ impl Confinement {
                 .with_replace_existing(path, true)
                 .map_err(failure)?;
         }
-        let resolved = policy::resolve_allowed_clis(&self.allowed_clis);
+        let resolved = self.resolved_clis();
         let mut read_roots: BTreeSet<PathBuf> = self
             .read_only
             .iter()
@@ -94,6 +94,19 @@ impl Confinement {
                     .is_some_and(|root| real(parent).starts_with(root))
             {
                 read_roots.insert(parent.to_path_buf());
+            }
+        }
+        // The workspace sandbox runs every CLI on the developer's `PATH`.
+        if self.any_cli {
+            for dir in std::env::split_paths(&super::open_path()) {
+                if dir.is_dir()
+                    && dir != home
+                    && !system_root
+                        .as_ref()
+                        .is_some_and(|root| real(&dir).starts_with(root))
+                {
+                    read_roots.insert(dir);
+                }
             }
         }
         for path in &read_roots {
@@ -178,7 +191,11 @@ fn appcontainer_confines_writes_and_keeps_loopback() {
         read_only: vec![],
         extra_ro_binds: vec![],
         denied_read_paths: vec![],
-        allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+        allowed_clis: super::policy::DEFAULT_CLIS
+            .iter()
+            .map(|s| (*s).into())
+            .collect(),
+        any_cli: false,
         extra_exec: vec![],
         extra_denied_exec: vec![],
         network: true,

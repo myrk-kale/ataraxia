@@ -17,8 +17,10 @@ describe("the mode selector of the message field", () => {
     expect(out).toContain('aria-label="Mode"');
     expect(out).toContain('aria-haspopup="listbox"');
     expect(out).toContain(">Chat<");
+    expect(out).toContain(">Plan &amp; Execute<");
     expect(out).toContain(">Multitask<");
     expect(out).toContain("One agent works on what you ask.");
+    expect(out).toContain("isolated Virtual PRs");
     expect(out).toContain("They appear beside this chat&#x27;s subagents.");
     expect(out).toContain('aria-selected="true"');
   });
@@ -79,5 +81,12 @@ describe("choosing a mode", () => {
     const view = mount("multitask", picked);
     act(() => option(view, "Chat").click());
     expect(picked).toHaveBeenCalledWith("chat");
+  });
+
+  it("picks Plan & Execute from Chat", () => {
+    const picked = vi.fn();
+    const view = mount("chat", picked);
+    act(() => option(view, "Plan & Execute").click());
+    expect(picked).toHaveBeenCalledWith("plan_execute");
   });
 });

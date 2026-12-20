@@ -267,14 +267,14 @@ export const SLIDES: readonly Slide[] = [
   {
     id: "command-sandbox",
     eyebrow: "Safety",
-    title: "Commands run in a sandbox",
+    title: "One sandbox and terminal per workspace",
     problem: "An agent's shell could reach the network and the credentials of every CLI on your machine.",
     points: [
       "Claude Code, Codex, Cursor, Grok Build and Antigravity use their own sandbox; OpenCode runs in Ataraxia's",
-      "A command that needs the network or a CLI goes through run_outside_sandbox and is reviewed first",
-      "Settings > Allowed CLIs says which CLIs may run and unlocks their credentials, for all or for one workspace",
+      "Commands needing network, a CLI login or outside paths go through run_outside_sandbox and are reviewed first",
+      "Log in to any CLI once in the Workspace terminal; those logins stay with that workspace while your personal ones stay hidden",
     ],
-    visual: { scene: "command-sandbox" },
+    visual: { scene: "workspace-sandbox" },
   },
   {
     id: "agent-checks",

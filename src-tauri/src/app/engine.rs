@@ -64,6 +64,8 @@ pub struct Engine {
     pub(crate) checks: super::checks::State,
     /// What the reminders about the chats' checklists remember (see [`super::checklist`]).
     pub(crate) checklist: super::checklist::State,
+    /// Plan & Execute mode state (see [`super::plan_execute`]).
+    pub(crate) plan_execute: super::plan_execute::State,
     task_timeout: Duration,
 }
 
@@ -114,6 +116,7 @@ impl Engine {
             subagents: Default::default(),
             checks: Default::default(),
             checklist: Default::default(),
+            plan_execute: Default::default(),
             task_timeout: TASK_TIMEOUT,
         })
     }
@@ -337,12 +340,20 @@ impl Engine {
                 // The next message waits behind a continuation when a limit stopped this turn.
                 self.queue_advance(session_id, ok);
                 if last_of_the_work {
-                    if let Err(error) = self.summarize_changes(session_id, turn_id) {
-                        eprintln!("ataraxia: could not list the files the agent changed: {error}");
-                    }
-                    // The judges read the whole change once it is over.
-                    if ok {
-                        self.judge_work(&session, turn_id);
+                    if self.plan_execute_suppresses_changes(session_id, turn_id) {
+                        if let Err(error) = self.advance_changes_marker(session_id) {
+                            eprintln!("ataraxia: could not advance changes marker: {error}");
+                        }
+                    } else {
+                        if let Err(error) = self.summarize_changes(session_id, turn_id) {
+                            eprintln!(
+                                "ataraxia: could not list the files the agent changed: {error}"
+                            );
+                        }
+                        // The judges read the whole change once it is over.
+                        if ok {
+                            self.judge_work(&session, turn_id);
+                        }
                     }
                 }
                 // On a multitask run, what came for this agent while it worked reaches it now.

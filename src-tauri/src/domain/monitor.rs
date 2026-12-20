@@ -88,7 +88,7 @@ impl Monitor {
             ),
             MonitorEnd::TimedOut => (
                 format!("timed out after {} min", (self.timeout_secs + 59) / 60),
-                "It did not end in time, and it was stopped. It may be stuck, or the condition may never come true (check it by hand). Decide whether to register another monitor or tell the developer.".to_string(),
+                "It did not end in time, and it was stopped. If what it waits for is still on its way (a long CI run or deploy), register a new monitor with the same command to keep waiting. If it may be stuck, or the condition can never come true, check by hand and tell the developer.".to_string(),
             ),
             MonitorEnd::Cancelled => (
                 "cancelled".to_string(),

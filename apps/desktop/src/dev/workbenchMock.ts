@@ -263,6 +263,25 @@ export function handleWorkbench(cmd: string, args: Record<string, unknown> | und
       state = { crewId: CREW, role: "manager", manager: String(args?.sessionId ?? MANAGER), goal: String(args?.goal ?? ""), workers: 0 };
       return done(state);
     }
+    case "multitask_cleanup_plan":
+      return {
+        handled: true,
+        value: [
+          { sessionId: "s2", name: "Redis cache", branch: "multitask/redis-cache", fate: "working", note: "still working" },
+          { sessionId: "s3", name: "Service tests", branch: "multitask/service-tests", fate: "uncommitted", note: "uncommitted changes" },
+          { sessionId: "s4", name: "API docs", branch: "multitask/api-docs", fate: "merged", note: null },
+        ],
+      };
+    case "multitask_end": {
+      state = null;
+      ended = true;
+      return done({
+        removed: args?.cleanup ? ["API docs"] : [],
+        kept: [
+          { sessionId: "s2", name: "Redis cache", branch: "multitask/redis-cache", fate: "working", note: "still working" },
+        ],
+      });
+    }
     case "multitask_stop":
       state = null;
       ended = true;
