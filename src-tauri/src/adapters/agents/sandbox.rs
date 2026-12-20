@@ -1,13 +1,16 @@
-//! Ataraxia's own OS sandbox, shared by OpenCode isolation, `run_outside_sandbox` and `monitor_add`.
+//! Ataraxia's own OS sandbox: OpenCode's isolation, and the workspace sandbox where
+//! `run_outside_sandbox`, monitors and the workspace terminal run.
 //!
 //! Policy:
-//! - Writes stay inside the chat's workspace folders, temporary folders, harness own data, and the
-//!   credential directories of explicitly allowed CLIs. `.git/hooks`, `.git/config`, and worktree
-//!   `.git` pointer files stay read-only.
+//! - Writes stay inside the chat's workspace folders, temporary folders and `own` (the harness's
+//!   data, or the workspace sandbox's home). `.git/hooks`, `.git/config`, and worktree `.git`
+//!   pointer files stay read-only.
 //! - Credential directories, harness auth stores, Ataraxia's session MCP config dir (bearer tokens),
-//!   and ambient env tokens of non-approved CLIs are denied (read & write).
-//! - Third-party CLI binary directories and sensitive OS binaries are denied for both execution and
-//!   reading (preventing copy-to-/tmp bypasses) unless the CLI is in `allowed_clis`.
+//!   and ambient env tokens are denied (read & write). The workspace sandbox (`any_cli`) keeps its
+//!   logins in its own home instead, so no credential of the real home is ever opened there.
+//! - A confined harness runs only its CLIs: third-party CLI binary directories and sensitive OS
+//!   binaries are denied for both execution and reading (preventing copy-to-/tmp bypasses). The
+//!   workspace sandbox runs every CLI but `policy::ESCAPE_BINARIES`.
 //! - Network is controlled by `network` (open for `run_outside_sandbox`, monitors and OpenCode).
 
 #[cfg(target_os = "linux")]
@@ -38,8 +41,8 @@ const THIRD_PARTY_BIN_DIRS: &[&str] = &[
     "/Applications/Docker.app/Contents/Resources/bin",
 ];
 
-/// Directories under `$HOME` where third-party CLIs/toolchains live on macOS.
-#[cfg(target_os = "macos")]
+/// Directories under `$HOME` where third-party CLIs/toolchains live.
+#[cfg(unix)]
 const HOME_BIN_DIRS: &[&str] = &[
     ".local/bin",
     "bin",
@@ -73,8 +76,11 @@ pub(crate) struct Confinement {
     /// Extra paths denied for reading and writing (e.g. Ataraxia's session config dir holding MCP
     /// bearer tokens).
     pub denied_read_paths: Vec<PathBuf>,
-    /// Effective CLI names allowed in this sandbox (defaults + global + workspace + session).
+    /// The CLIs a confined harness may run. Ignored when `any_cli`.
     pub allowed_clis: Vec<String>,
+    /// The workspace sandbox: every CLI runs but `policy::ESCAPE_BINARIES`, and no credential of
+    /// the real home is readable, since its logins live in its own home (one of `own`).
+    pub any_cli: bool,
     /// Extra executable paths or directories always allowed (e.g. the harness binary itself).
     pub extra_exec: Vec<PathBuf>,
     /// Extra directories denied for execution and reading (used in tests to verify kernel
@@ -88,6 +94,43 @@ pub(crate) struct Confinement {
 
 fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Unsupported, format!("Sandbox: {message}"))
+}
+
+impl Confinement {
+    /// The credential paths under `home`, as `(denied, allowed)`.
+    pub(crate) fn credentials(&self, home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        if self.any_cli {
+            (policy::credential_paths(home, &[]).0, Vec::new())
+        } else {
+            policy::credential_paths(home, &self.allowed_clis)
+        }
+    }
+
+    /// Where the CLIs of a confined harness are; nothing for the workspace sandbox, which runs all.
+    pub(crate) fn resolved_clis(&self) -> policy::ResolvedClis {
+        if self.any_cli {
+            policy::ResolvedClis::default()
+        } else {
+            policy::resolve_allowed_clis(&self.allowed_clis)
+        }
+    }
+
+    /// Whether the OS binary `bin` (one of `policy::SENSITIVE_SYSTEM_BINARIES`, say) may run.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub(crate) fn runs_system_binary(&self, bin: &str) -> bool {
+        if self.any_cli {
+            !policy::ESCAPE_BINARIES.contains(&bin)
+        } else {
+            policy::is_allowed(&self.allowed_clis, bin)
+        }
+    }
+}
+
+/// `PATH` for the workspace sandbox, which runs every CLI: the developer's own.
+pub(crate) fn open_path() -> String {
+    super::process::enriched_path()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[cfg(target_os = "macos")]
@@ -177,8 +220,8 @@ pub(crate) fn filtered_path(allowed_clis: &[String]) -> Result<(tempfile::TempDi
 impl Confinement {
     pub(super) fn profile(&self, program: Option<&Path>) -> Result<String> {
         let home = real(&self.home);
-        let (denied_creds, allowed_creds) = policy::credential_paths(&home, &self.allowed_clis);
-        let resolved = policy::resolve_allowed_clis(&self.allowed_clis);
+        let (denied_creds, allowed_creds) = self.credentials(&home);
+        let resolved = self.resolved_clis();
 
         let mut text = String::from(
             "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n  \
@@ -233,6 +276,27 @@ impl Confinement {
             text.push_str(")\n");
         }
 
+        // The workspace sandbox runs every CLI: only what would leave the sandbox is denied.
+        if self.any_cli {
+            let mut denied = String::new();
+            for dir in &self.extra_denied_exec {
+                denied.push_str(&format!("\n  (subpath {})", quoted(&real(dir))?));
+            }
+            for bin in policy::ESCAPE_BINARIES {
+                for base in ["/usr/bin", "/bin"] {
+                    let candidate = Path::new(base).join(bin);
+                    if candidate.exists() {
+                        denied.push_str(&format!("\n  (literal {})", quoted(&candidate)?));
+                    }
+                }
+            }
+            // A rule with no filter would match everything.
+            if !denied.is_empty() {
+                text.push_str(&format!("(deny process-exec file-read-data{denied})\n"));
+            }
+            return Ok(text);
+        }
+
         // Deny execution AND data reads of third-party CLI binaries/libexec trees and sensitive
         // OS binaries so disallowed CLIs cannot be copied into /tmp or loaded by python3/node.
         // Shared libraries under `/opt/homebrew/(Cellar|opt)/*/lib` remain readable for approved CLIs.
@@ -251,7 +315,7 @@ impl Confinement {
             text.push_str(&format!("\n  (subpath {})", quoted(&real(dir))?));
         }
         for bin in policy::SENSITIVE_SYSTEM_BINARIES {
-            if !policy::is_allowed(&self.allowed_clis, bin) {
+            if !self.runs_system_binary(bin) {
                 for base in ["/usr/bin", "/bin"] {
                     let candidate = Path::new(base).join(bin);
                     if candidate.exists() {
@@ -349,6 +413,7 @@ mod tests {
             extra_ro_binds: vec![],
             denied_read_paths: vec![],
             allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+            any_cli: false,
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
@@ -550,6 +615,63 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "az-ran");
     }
 
+    /// The workspace sandbox runs any CLI and keeps its logins in its own home: the real home's
+    /// credentials stay hidden and the escape binaries stay denied.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_workspace_sandbox_runs_any_cli_with_its_own_logins_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::Builder::new()
+            .prefix("sandbox-workspace")
+            .tempdir_in(outside_temp())
+            .unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let home = root.join("home");
+        let sandbox_home = root.join("sandbox-home");
+        let project = root.join("project");
+        let tools = root.join("tools");
+        for dir in [
+            home.join(".config/gh"),
+            sandbox_home.join(".config/gh"),
+            project.clone(),
+            tools.clone(),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(home.join(".config/gh/hosts.yml"), "personal").unwrap();
+        let cli = tools.join("deploy");
+        fs::write(&cli, "#!/bin/sh\necho deployed\n").unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut confinement = base_confinement(project.clone(), sandbox_home.clone(), home.clone());
+        confinement.allowed_clis.clear();
+        confinement.any_cli = true;
+        let (program, args) = confinement
+            .wrap("/bin/sh".into(), vec!["-c".into(), String::new()])
+            .unwrap();
+        let run = |script: &str| {
+            let mut args = args.clone();
+            *args.last_mut().unwrap() = script.into();
+            Command::new(&program)
+                .args(args)
+                .current_dir(&project)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(run(&cli.display().to_string()));
+        assert!(run(&format!(
+            "echo token > {0}/.config/gh/hosts.yml && cat {0}/.config/gh/hosts.yml",
+            sandbox_home.display()
+        )));
+        assert!(!run(&format!(
+            "cat {}/.config/gh/hosts.yml",
+            home.display()
+        )));
+        assert!(!run("/usr/bin/security list-keychains"));
+        assert!(!run("/usr/bin/osascript -e 1"));
+    }
+
     #[test]
     fn the_isolated_process_can_reach_the_loopback_gateway() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -562,6 +684,7 @@ mod tests {
             extra_ro_binds: vec![],
             denied_read_paths: vec![],
             allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+            any_cli: false,
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
@@ -605,6 +728,7 @@ mod tests {
             extra_ro_binds: Vec::new(),
             denied_read_paths: Vec::new(),
             allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
+            any_cli: false,
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
