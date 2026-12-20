@@ -586,19 +586,28 @@ function McpDialog({
   }
 
   return (
-    <Dialog isOpen={isOpen} label={editing ? "Edit MCP server" : "Add MCP server"} size="md" onClose={onClose}>
+    <Dialog
+      className="flex max-h-[88vh] flex-col overflow-hidden p-0"
+      isOpen={isOpen}
+      label={editing ? "Edit MCP server" : "Add MCP server"}
+      size="md"
+      onClose={onClose}
+    >
       <form
-        className="flex flex-col gap-4 p-6"
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
         onSubmit={(event) => {
           event.preventDefault();
           void save();
         }}
       >
-        <h2 className="text-heading font-semibold text-cg-ink">{editing ? `Edit ${editing}` : "Add MCP server"}</h2>
-        <p className="text-small leading-5 text-cg-muted-strong">
-          Saved in the {SCOPE_LABEL[context.scope].toLowerCase()} scope. Values in the environment and headers are stored as typed
-          in that scope's file.
-        </p>
+        <div className="flex flex-none flex-col gap-1.5 px-6 pt-6 pb-3">
+          <h2 className="text-heading font-semibold text-cg-ink">{editing ? `Edit ${editing}` : "Add MCP server"}</h2>
+          <p className="text-small leading-5 text-cg-muted-strong">
+            Saved in the {SCOPE_LABEL[context.scope].toLowerCase()} scope. Values in the environment and headers are stored as typed
+            in that scope's file.
+          </p>
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pb-4">
         <label className="flex flex-col gap-1.5 text-ui text-cg-ink">
           <span>Name</span>
           <input
@@ -691,7 +700,8 @@ function McpDialog({
             {problem}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2">
+        </div>
+        <div className="flex flex-none justify-end gap-2 border-t border-cg-line px-6 py-4">
           <Button variant="quiet" onClick={onClose}>
             Cancel
           </Button>

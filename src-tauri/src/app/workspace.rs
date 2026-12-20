@@ -1544,6 +1544,7 @@ mod tests {
         let parent = snapshot.selected_session_id.expect("parent");
         let message = |id: &str, role: ChatRole, text: &str| {
             ChatItem::Message(ChatMessage {
+                developer_authored: false,
                 id: id.into(),
                 role,
                 text: text.into(),

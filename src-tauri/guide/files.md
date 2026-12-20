@@ -6,8 +6,8 @@ shows the file right there, in an `<object>`, and gives the developer a download
 start a server of your own for this: the one in Ataraxia is already running, only reachable from
 this machine, and cleans up after itself.
 
-This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Read `api.md` first for the
-environment variables and how to call the API.
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity), through the
+`file_share` and `file_unshare` tools of the `ataraxia` MCP server.
 
 ## When it earns its place
 
@@ -18,27 +18,26 @@ the editor, nor anything you only read. Do not share a file just because you can
 ## What may be shared
 
 Only a file inside this chat's own folders (its working directory and the other repositories of its
-workspace), as it is on disk when it is asked for. These are refused with 403: a file outside
-those folders, a path that leads out through a link, anything that looks like a secret (`.env`,
-keys, credentials, `.npmrc`...) and anything in `.git`. A folder is refused with 400. Write the file
-into the project first (a `tmp/` or `out/` folder you will not commit is a good place), then share it.
+workspace), as it is on disk when it is asked for. These are refused: a file outside those folders,
+a path that leads out through a link, anything that looks like a secret (`.env`, keys, credentials,
+`.npmrc`...), anything in `.git`, and folders. Write the file into the project first (a `tmp/` or
+`out/` folder you will not commit is a good place), then share it.
 
-A read-only session (a BTW question) cannot share files: the call answers 403.
+A read-only session (a BTW question) does not have `file_share`.
 
-## How
+## How (`file_share`)
 
-```bash
-curl -sS -X POST "$ATARAXIA_API_URL/v1/shares" \
-  -H "Authorization: Bearer $ATARAXIA_API_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"path": "out/report.pdf", "name": "Q3 report.pdf"}'
+Call `file_share` on the `ataraxia` MCP server:
+
+```json
+{"path": "out/report.pdf", "name": "Q3 report.pdf"}
 ```
 
 - `path` (required): absolute, or relative to the chat's working directory.
 - `name` (optional): the name the file is saved under. It defaults to the file's own name, and
   its extension decides the type the chat shows it as.
 
-The answer, with status 201:
+The answer:
 
 ```json
 {
@@ -67,15 +66,13 @@ to share it again. Share it again, with another `name`, only to hand over a seco
 | Video and audio (MP4, WebM, MP3, WAV) | yes, and they can be seeked |
 | JSON, CSV, text, Markdown, zip, anything else | download only (the chat offers a link) |
 
-## Stopping an offer
+## Stopping an offer (`file_unshare`)
 
-```bash
-curl -sS -X DELETE "$ATARAXIA_API_URL/v1/shares/<id>" -H "Authorization: Bearer $ATARAXIA_API_TOKEN"
-```
+Call `file_unshare` with `{"share_id": "<id>"}`.
 
-Answers `{"unshared": true}`, or 404 if that file is not shared. You rarely need it: every offer
-ends when Ataraxia is closed, and a reply that was written before that shows a file that can no
-longer be opened, with a note saying so.
+Answers `{"unshared": true}`, or an error if that file is not shared. You rarely need it: every
+offer ends when Ataraxia is closed, and a reply that was written before that shows a file that can
+no longer be opened, with a note saying so.
 
 ## Things to know
 

@@ -48,6 +48,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
+            bubblewrap \
             build-essential \
             cmake \
             libclang-dev \
@@ -96,9 +97,18 @@ jobs:
       - name: Check
         run: cargo check --locked
 
+      # The test binary of the lib exits 0xc0000139 (entry point not found) without the
+      # Common-Controls v6 manifest the app embeds, so the manifest is linked into the tests only.
+      - name: Test Ataraxia sandbox and host shell (Windows)
+        env:
+          RUSTFLAGS: -C link-arg=/MANIFEST:EMBED -C link-arg=/MANIFESTINPUT:${{ github.workspace }}\.github\windows-test.manifest
+        run: >-
+          cargo test --locked --lib --
+          adapters::agents::sandbox:: adapters::agents::host_shell:: --test-threads=1
+
   # No job runs on a Mac: macOS is compiled and linked on Linux, with Zig as the linker and the
   # macOS SDK (see the macos-cross action). What it cannot do is run the result, so the tests are
-  # built and linked here but only the Linux job runs them.
+  # built and linked here. The Linux job runs the full suite.
   macos:
     name: Compile for macOS
     runs-on: ubuntu-24.04

@@ -87,7 +87,7 @@ export function McpToolAccess({
   }
 
   return (
-    <fieldset className="flex flex-col gap-3 rounded-cg-md border border-cg-line p-3">
+    <fieldset className="flex min-w-0 flex-col gap-3 rounded-cg-md border border-cg-line p-3">
       <legend className="px-1 text-ui font-medium text-cg-ink">Tools agents may use</legend>
       <Segmented
         label="Tools agents may use"
@@ -162,35 +162,35 @@ export function McpToolAccess({
               </button>
             </div>
           ) : null}
-          <ul aria-label="Tools" className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+          <ul aria-label="Tools" className="flex max-h-60 min-w-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto">
             {shown.map((tool) => (
-              <li key={tool.name}>
-                <label className="flex cursor-pointer items-start gap-2.5 rounded-cg-sm px-1.5 py-1.5 hover:bg-cg-tint">
+              <li key={tool.name} className="min-w-0">
+                <label className="flex min-w-0 cursor-pointer items-start gap-2.5 rounded-cg-sm px-1.5 py-1.5 hover:bg-cg-tint">
                   <input
                     aria-label={`${verb} ${tool.name}`}
                     checked={chosen.has(tool.name)}
-                    className="mt-1"
+                    className="mt-1 shrink-0"
                     type="checkbox"
                     onChange={(event) => onChange(toggleTool(rule, tool.name, event.target.checked))}
                   />
-                  <span className="min-w-0">
-                    <span className="block font-mono text-small text-cg-ink">{tool.name}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words font-mono text-small text-cg-ink [overflow-wrap:anywhere]">{tool.name}</span>
                     {tool.description ? (
-                      <span className="line-clamp-2 block text-small text-cg-muted-strong">{tool.description}</span>
+                      <span className="line-clamp-2 break-words text-small text-cg-muted-strong [overflow-wrap:anywhere]">{tool.description}</span>
                     ) : null}
                   </span>
                 </label>
               </li>
             ))}
             {unknown.map((name) => (
-              <li key={name} className="flex items-center gap-2 rounded-cg-sm px-1.5 py-1.5">
+              <li key={name} className="flex min-w-0 items-center gap-2 rounded-cg-sm px-1.5 py-1.5">
                 <span className="min-w-0 flex-1">
-                  <span className="block font-mono text-small text-cg-ink">{name}</span>
+                  <span className="block break-words font-mono text-small text-cg-ink [overflow-wrap:anywhere]">{name}</span>
                   <span className="block text-small text-cg-muted-strong">The server does not offer it now</span>
                 </span>
                 <button
                   aria-label={`Remove ${name} from the list`}
-                  className="grid h-6 w-6 place-items-center rounded-cg-sm text-cg-muted hover:bg-cg-tint"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-cg-sm text-cg-muted hover:bg-cg-tint"
                   type="button"
                   onClick={() => onChange(toggleTool(rule, name, false))}
                 >

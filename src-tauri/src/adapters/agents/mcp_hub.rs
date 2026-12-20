@@ -4415,11 +4415,9 @@ mod tests {
     fn gateway_lists_reads_and_subscribes_to_resources_over_http() {
         let data = tempfile::tempdir().unwrap();
         let hub = Arc::new(quick(data.path()));
-        let db = Arc::new(crate::adapters::sqlite::SqliteStore::open_in_memory().unwrap());
+        let (db, chat, another, _) = crate::api::tests::seeded_at(data.path().to_owned());
         let api = crate::api::ApiServer::start(db).unwrap();
         api.set_mcp_servers(Arc::clone(&hub) as Arc<dyn crate::api::McpServers>);
-        let chat = session();
-        let another = session();
         let access = api.issue_token(chat, false);
         let other_access = api.issue_token(another, false);
         hub.register_plain(

@@ -100,6 +100,22 @@ def request(ident, method, params):
 
 
 def prompt(ident, text):
+    if "<proposed_action>" in text:
+        # The same ACP fixture acts as the chat's read-only reviewer.
+        transcript = text.split("<transcript>\n", 1)[1].split("</transcript>", 1)[0]
+        messages = [line for line in transcript.splitlines() if line.startswith("developer: ")]
+        latest = json.loads(messages[-1].removeprefix("developer: ")) if messages else ""
+        approved = (latest == "Pode executar make deploy em staging."
+                    and "command:\nmake deploy\n</proposed_action>" in text)
+        if "VERDICT: ALLOW or BLOCK" in text:
+            verdict = "ALLOW" if approved else "BLOCK"
+            say(f"VERDICT: {verdict}\nCATEGORY: none\nREASON: Test staging request.")
+        else:
+            say("ALLOW" if approved else "BLOCK")
+        send({"id": ident, "result": {"stopReason": "end_turn"}})
+        return
+    if text.endswith(("Confira staging.", "Pode executar make deploy em staging.", "Revogo a autorização.")):
+        text = "perm|execute|make deploy"
     if text == "caps":
         meta = (STATE["caps"] or {}).get("_meta", {})
         say("parameterizedModelPicker=%s" % str(meta.get("parameterizedModelPicker")).lower())
@@ -116,33 +132,34 @@ def prompt(ident, text):
     elif text == "plan":
         result = request("p1", "cursor/create_plan", {"plan": "Ship the feature"})
         say("plan %s" % result["outcome"]["outcome"])
-    elif text in ("ask-http", "ask-mcp"):
+    elif text == "ask-mcp":
         args = {"question": "Which database?"}
-        url = os.environ["ATARAXIA_API_URL"]
-        headers = {
-            "Authorization": "Bearer " + os.environ["ATARAXIA_API_TOKEN"],
-            "Content-Type": "application/json",
-        }
-        body = args
-        if text == "ask-mcp":
-            server = next(server for server in STATE["mcpServers"] if server["name"] == "ataraxia")
-            url = server["url"]
-            headers = {header["name"]: header["value"] for header in server["headers"]}
-            headers["Content-Type"] = "application/json"
-            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": {"name": "ask_user", "arguments": args}}
-        else:
-            url += "/v1/questions"
+        server = next(server for server in STATE["mcpServers"] if server["name"] == "ataraxia")
+        url = server["url"]
+        headers = {header["name"]: header["value"] for header in server["headers"]}
+        headers["Content-Type"] = "application/json"
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "ask_user", "arguments": args}}
         req = urllib.request.Request(url, json.dumps(body).encode(), headers)
         with urllib.request.urlopen(req, timeout=10) as response:
             answer = json.load(response)
-        if text == "ask-mcp":
-            answer = json.loads(answer["result"]["content"][0]["text"])
+        answer = json.loads(answer["result"]["content"][0]["text"])
         say("answer: " + str(answer["answer"]))
+    elif text == "persistent-only":
+        result = request("permanent", "session/request_permission", {
+            "sessionId": SESSION,
+            "toolCall": {"toolCallId": "shell-1", "kind": "execute", "rawInput": {"command": "pwd"}},
+            "options": [
+                {"optionId": "always", "kind": "allow_always"},
+                {"optionId": "never", "kind": "reject_always"},
+            ],
+        })
+        say(result["outcome"].get("optionId", "cancelled"))
     elif text == "permission":
         result = request("permission-1", "session/request_permission", {
             "sessionId": SESSION,
-            "toolCall": {"toolCallId": "shell-1", "title": "echo " + "x" * 4000, "kind": "execute"},
+            "toolCall": {"toolCallId": "edit-1", "title": "edit", "kind": "edit",
+                         "locations": [{"path": "/work/a.txt"}]},
             "options": [
                 {"optionId": "allow-once", "kind": "allow_once", "name": "Allow once"},
                 {"optionId": "allow-always", "kind": "allow_always", "name": "Allow always"},
