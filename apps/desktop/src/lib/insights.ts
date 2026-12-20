@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { MessageQueue, Monitor, Schedule } from "./agent";
+import type { ChecklistItem, MessageQueue, Monitor, Schedule } from "./agent";
 import type { ProviderKind } from "./workspace";
 import type { RepositoryId, SessionId, WorkspaceId, WorktreeId, ChatSession } from "./workspace";
 
@@ -294,6 +294,7 @@ export type InsightEvent =
   | { type: "queue"; sessionId: SessionId; queue: MessageQueue }
   | { type: "schedules"; sessionId: SessionId; schedules: Schedule[] }
   | { type: "monitors"; sessionId: SessionId; monitors: Monitor[] }
+  | { type: "checklist"; sessionId: SessionId; items: ChecklistItem[] }
   | { type: "memories" }
   | { type: "workbench"; workspaceId: WorkspaceId }
   | { type: "sessions"; workspaceId: WorkspaceId }

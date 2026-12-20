@@ -104,6 +104,8 @@ import { isUpwardKey, stickAfterScroll } from "./stick";
 import { useComposerPicker } from "./useComposerPicker";
 import { useMessageQueue } from "./useMessageQueue";
 import { useMonitors } from "./useMonitors";
+import { ChecklistPill } from "./ChecklistPill";
+import { useChecklist } from "./useChecklist";
 import { useSchedules } from "./useSchedules";
 import { loadDraft, saveDraft } from "./draftStore";
 import { FileLinksContext, type FileLinks } from "./fileLinks";
@@ -237,6 +239,7 @@ export function ChatPanel({
   const [queue, setQueue] = useMessageQueue(sessionId);
   const schedules = useSchedules(sessionId);
   const monitors = useMonitors(sessionId);
+  const checklist = useChecklist(sessionId);
   // Whether this chat is the manager of a multitask run, or a worker of one.
   const multitask = useMultitask(sessionId);
   // The workers of the run this chat manages, and the one of them whose chat is on screen.
@@ -1517,6 +1520,7 @@ export function ChatPanel({
                 void scheduleCancel(sessionId, id).catch(() => {});
               }}
             />
+            <ChecklistPill items={checklist} />
             <QueuedMessages queue={shownQueue} onRemove={removeQueued} onMove={moveQueued} onSendNow={sendQueuedNow} onSetPaused={setQueuePaused} />
           </>
         )}

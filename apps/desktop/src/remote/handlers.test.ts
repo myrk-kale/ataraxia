@@ -233,3 +233,36 @@ describe("what a phone may ask", () => {
     expect(invoke).toHaveBeenCalledWith("agent_queue_set_paused", { sessionId: CHAT, paused: true });
   });
 });
+
+describe("the chats a phone lists", () => {
+  it("leaves out the workers of a Multitask run, flags the run's chats and shows a worker's wait on the manager", async () => {
+    const chatOf = (id: string, status = "ready") => ({ id, title: id, provider: "claude", status });
+    invoke.mockImplementation(async (command: string) => {
+      switch (command) {
+        case "remote_overview":
+          return {
+            host: { name: "Mac", version: "0" },
+            repositories: [],
+            workspaces: [{ id: "w", name: "W", repositoryIds: [] }],
+            worktrees: [],
+            chats: [chatOf("m"), chatOf("k", "waiting-permission"), chatOf("plain")],
+          };
+        case "multitask_roster":
+          return [
+            { sessionId: "m", crewId: "c", manager: "m", role: "manager", reported: false },
+            { sessionId: "k", crewId: "c", manager: "m", role: "worker", reported: false },
+          ];
+        case "agent_list_providers":
+          return [];
+        case "profiles_list":
+          return { profiles: [] };
+        default:
+          return null;
+      }
+    });
+    const overview = (await setup().handle("overview", undefined)) as { chats: { id: string; status: string; multitask?: boolean }[] };
+    expect(overview.chats.map((item) => item.id)).toEqual(["m", "plain"]);
+    expect(overview.chats[0]).toMatchObject({ status: "waiting-permission", multitask: true });
+    expect(overview.chats[1]?.multitask).toBeUndefined();
+  });
+});

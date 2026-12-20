@@ -30,6 +30,8 @@ export type RemoteChat = {
   worktreeId: string;
   updatedAt: string;
   lastOpenedAt: string | null;
+  /** The chat is the manager or a worker of a Multitask run: its agent cannot be changed meanwhile. */
+  multitask?: boolean;
 };
 
 export type RemoteRepository = { id: string; name: string };

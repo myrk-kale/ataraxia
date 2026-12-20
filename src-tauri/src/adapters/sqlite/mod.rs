@@ -469,8 +469,8 @@ impl Store for SqliteStore {
             )
             .map_err(io)?;
             conn.execute(
-                "DELETE FROM app_state WHERE key = ?1",
-                params![format!("auto_title:{id}")],
+                "DELETE FROM app_state WHERE key = ?1 OR key = ?2",
+                params![format!("auto_title:{id}"), format!("checklist:{id}")],
             )
             .map_err(io)?;
             conn.execute(

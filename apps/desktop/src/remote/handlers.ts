@@ -22,6 +22,7 @@ import type {
   RemoteSharedFile,
   RemoteUsage,
 } from "@ataraxia/remote-core";
+import type { RosterEntry } from "../lib/workbench";
 import { sendTestPush } from "./push";
 
 /** What the host keeps for one connected phone. */
@@ -200,8 +201,31 @@ export function createHandler(context: Context) {
           invoke<{ kind: RemoteProvider; display_name: string; available: boolean }[]>("agent_list_providers"),
           invoke<{ profiles: (RemoteProfile & { command?: string })[] }>("profiles_list").catch(() => null),
         ]);
+        // The phone lists the chats the developer opens, so a Multitask run is its manager alone: its workers
+        // are left out, and a worker waiting for approval shows on the manager.
+        const roster = (
+          await Promise.all(
+            overview.workspaces.map((workspace) =>
+              invoke<RosterEntry[]>("multitask_roster", { workspaceId: workspace.id }).catch(() => [] as RosterEntry[]),
+            ),
+          )
+        ).flat();
+        const workers = new Set(roster.filter((entry) => entry.role === "worker").map((entry) => entry.sessionId));
+        const inRun = new Set(roster.map((entry) => entry.sessionId));
+        const waiting = new Set(
+          roster
+            .filter((entry) => entry.role === "worker" && overview.chats.some((chat) => chat.id === entry.sessionId && chat.status === "waiting-permission"))
+            .map((entry) => entry.manager),
+        );
         return {
           ...overview,
+          chats: overview.chats
+            .filter((chat) => !workers.has(chat.id))
+            .map((chat) => ({
+              ...chat,
+              ...(waiting.has(chat.id) ? { status: "waiting-permission" as const } : {}),
+              ...(inRun.has(chat.id) ? { multitask: true } : {}),
+            })),
           profiles: (profiles?.profiles ?? []).map(({ id, provider, name, color }) => ({ id, provider, name, color })),
           providers: providers.map((provider) => ({
             kind: provider.kind,
@@ -269,6 +293,7 @@ export function createHandler(context: Context) {
                 efforts: effortsSource,
               }
             : null;
+        const multitask = await invoke<unknown | null>("multitask_state", { sessionId }).catch(() => null);
         const { items, hiddenEarlier } = lighten(snapshot.items);
         const chat: RemoteChat = {
           id: session.id,
@@ -283,6 +308,7 @@ export function createHandler(context: Context) {
           worktreeId: session.worktree_id,
           updatedAt: session.updated_at,
           lastOpenedAt: session.last_opened_at,
+          ...(multitask ? { multitask: true } : {}),
         };
         return {
           chat,

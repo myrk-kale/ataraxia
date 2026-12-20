@@ -15,12 +15,13 @@
 
 mod cleanup;
 mod crew;
+mod pick;
 mod talk;
 mod tell;
 mod view;
 mod watch;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Instant;
@@ -67,6 +68,13 @@ pub(crate) struct State {
     pub(super) woken: Mutex<HashMap<SessionId, i64>>,
     /// The entry after which a worker was told it had said nothing: told once.
     pub(super) nudged: Mutex<HashMap<SessionId, i64>>,
+    /// Managers that spawned or cleaned up since their last turn ended: they used their workers.
+    pub(super) delegated: Mutex<HashSet<SessionId>>,
+    /// How many times a manager was told, with nobody spawned in between, to hand the work to
+    /// workers; per run.
+    pub(super) reminded: Mutex<HashMap<CrewId, u8>>,
+    /// Runs whose manager was told once that implementation belongs to the workers.
+    pub(super) reminded_files: Mutex<HashSet<CrewId>>,
     /// The guide page the briefings point at.
     pub(super) guide: OnceLock<PathBuf>,
     /// Makes the workers' worktrees.
@@ -651,7 +659,7 @@ impl crate::api::Workbench for Engine {
         self.workbench_spawn_by(session_id, args)
     }
 
-    fn finish(&self, session_id: SessionId, _args: &Value) -> Result<Value> {
-        self.workbench_finish_by(session_id)
+    fn cleanup(&self, session_id: SessionId, _args: &Value) -> Result<Value> {
+        self.workbench_cleanup_by(session_id)
     }
 }
