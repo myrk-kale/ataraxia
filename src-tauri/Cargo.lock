@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "ataraxia-ide"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "anyhow",
  "ast-grep-config",

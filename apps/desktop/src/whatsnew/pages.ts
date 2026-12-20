@@ -9,6 +9,54 @@ import type { Slide } from "../onboarding/slides";
  */
 export const PAGES: readonly Slide[] = [
   {
+    id: "command-sandbox",
+    eyebrow: "New in 0.50",
+    title: "Commands run in a sandbox",
+    problem: "An agent's shell could reach the network and the credentials of every CLI on your machine.",
+    points: [
+      "Claude Code, Codex, Cursor, Grok Build and Antigravity use their own sandbox; OpenCode runs in Ataraxia's",
+      "A command that needs the network or a CLI goes through run_outside_sandbox and is reviewed first",
+      "Settings > Allowed CLIs says which CLIs may run and unlocks their credentials, for all or for one workspace",
+    ],
+    visual: { scene: "command-sandbox" },
+  },
+  {
+    id: "agent-checks",
+    eyebrow: "New in 0.50",
+    title: "Checks your repository keeps for agents",
+    problem: "A rule the team never wrote down gets broken by every new chat.",
+    points: [
+      "Put linters (ast-grep rules) and judges (a criterion in Markdown) in .agents/ and the agent is held to them",
+      "Linters run on the files it changed at the end of each turn; errors go back to it at once",
+      "A Checks panel in the chat counts them and shows how the last pass went",
+    ],
+    visual: { scene: "agent-checks" },
+  },
+  {
+    id: "chat-checklist",
+    eyebrow: "New in 0.50",
+    title: "A checklist the agent keeps",
+    problem: "A model that stops early leaves half of what you asked undone, and you notice later.",
+    points: [
+      "The agent writes what you asked and its steps; a quiet 2/5 above the message box opens the list",
+      "If a turn ends with steps still open, it is told so and carries on, up to three reminders",
+      "Cancelling, or ending on a question to you, silences the reminder",
+    ],
+    visual: { scene: "chat-checklist" },
+  },
+  {
+    id: "manager-delegates",
+    eyebrow: "New in 0.50",
+    title: "A Multitask manager that delegates",
+    problem: "A manager that started coding itself left its workers idle, and could end the run on its own.",
+    points: [
+      "The manager plans in a few lines and hands every part to a worker, even a single one",
+      "Workers start on a cheaper model of the manager's agent; the manager can pick another",
+      "When the work is merged it clears the finished workers; only you end the run",
+    ],
+    visual: { scene: "manager-delegates" },
+  },
+  {
     id: "agent-updates",
     eyebrow: "New in 0.49",
     title: "Your agents, kept current from here",
