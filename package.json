@@ -13,9 +13,15 @@
     "tauri:dev": "pnpm tauri dev",
     "tauri:build": "pnpm tauri build",
     "test": "pnpm --filter @ataraxia/remote-core test && pnpm --filter @ataraxia/remote test && pnpm --filter @ataraxia/desktop test",
-    "test:remote-e2e": "pnpm --filter @ataraxia/remote test:e2e && REMOTE_E2E=1 pnpm --filter @ataraxia/desktop exec vitest run src/remote/host.test.ts"
+    "test:remote-e2e": "pnpm --filter @ataraxia/remote test:e2e && REMOTE_E2E=1 pnpm --filter @ataraxia/desktop exec vitest run src/remote/host.test.ts",
+    "test:e2e": "playwright test",
+    "test:e2e:desktop": "playwright test --project=desktop",
+    "test:e2e:remote": "playwright test --project=remote"
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }
