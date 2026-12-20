@@ -850,6 +850,13 @@ impl ApiService {
                     .filter(|tool| self.allow_write || tool["name"] == "checklist_read"),
             );
         }
+        if self.has_plan_execute() {
+            listed.extend(
+                super::plan_execute::tools()
+                    .into_iter()
+                    .filter(|tool| self.allow_write || tool["name"] == "plan_read"),
+            );
+        }
         if self
             .workbench
             .as_ref()
@@ -1154,6 +1161,9 @@ impl ApiService {
         if self.allow_write && self.has_checklist() {
             parts.push(super::checklist::INSTRUCTIONS);
         }
+        if self.allow_write && self.has_plan_execute() {
+            parts.push(super::plan_execute::INSTRUCTIONS);
+        }
         match self
             .workbench
             .as_ref()
@@ -1208,6 +1218,17 @@ impl ApiService {
                     "isError": true
                 }),
             };
+        }
+        if matches!(
+            name,
+            "plan_read"
+                | "plan_write"
+                | "plan_step_start"
+                | "plan_step_complete"
+                | "plan_integrate"
+                | "plan_finish"
+        ) {
+            return self.call_plan_execute_tool(name, &args);
         }
         if name.starts_with("subagent_") {
             return self.call_subagent_tool(name, &args);

@@ -14,6 +14,7 @@ pub mod memory;
 pub mod memory_context;
 pub mod monitor;
 pub mod office;
+pub mod plan_execute;
 pub mod profile;
 pub mod queue;
 pub mod repo;
@@ -45,6 +46,7 @@ pub use insight::{
 pub use memory::{Memory, MemoryAuthor, MemoryKind, MemoryLink, MemorySource, Relation};
 pub use memory_context::{ContextDoc, ContextKind, ContextWrite};
 pub use monitor::{MONITOR_PREFIX, Monitor, MonitorEnd};
+pub use plan_execute::{PlanDocument, PlanPhase, PlanRun, PlanStep, PlanStepStatus};
 pub use profile::{HarnessProfile, LaunchCommand, PROFILES_KEY, Profiles, parse_command};
 pub use queue::{MessageQueue, QueuedMessage};
 pub use repo::{BranchInfo, RepoInfo, Repository, Workspace, Worktree, WorktreeInfo};

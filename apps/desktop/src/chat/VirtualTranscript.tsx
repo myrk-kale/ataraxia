@@ -1,6 +1,14 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { estimateRow, type ChangesRow, type DecisionRow, type Row } from "./rows";
+import {
+  estimateRow,
+  type ChangesRow,
+  type DecisionRow,
+  type PlanProgressRow,
+  type PlanRow,
+  type Row,
+  type VirtualPrsRow,
+} from "./rows";
 import { TranscriptRow } from "./TranscriptRow";
 import type { ConversationJump } from "../lib/search";
 
@@ -25,6 +33,9 @@ export function VirtualTranscript({
   jumpTo,
   renderDecisions,
   renderChanges,
+  renderPlan,
+  renderPlanProgress,
+  renderVirtualPrs,
   onFork,
 }: {
   rows: Row[];
@@ -34,6 +45,9 @@ export function VirtualTranscript({
   jumpTo?: ConversationJump;
   renderDecisions?: (row: DecisionRow) => ReactNode;
   renderChanges?: (row: ChangesRow) => ReactNode;
+  renderPlan?: (row: PlanRow) => ReactNode;
+  renderPlanProgress?: (row: PlanProgressRow) => ReactNode;
+  renderVirtualPrs?: (row: VirtualPrsRow) => ReactNode;
   /** Makes a new chat from a reply; without it, replies have no Fork button. */
   onFork?: (messageId: string) => void;
 }) {
@@ -93,6 +107,12 @@ export function VirtualTranscript({
               renderDecisions?.(row)
             ) : "changes" in row ? (
               renderChanges?.(row)
+            ) : "planRun" in row ? (
+              renderPlan?.(row)
+            ) : "progressRun" in row ? (
+              renderPlanProgress?.(row)
+            ) : "virtualPrsRun" in row ? (
+              renderVirtualPrs?.(row)
             ) : (
               <TranscriptRow row={row} sessionId={sessionId} onFork={onFork} />
             )}

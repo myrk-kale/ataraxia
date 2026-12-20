@@ -1,5 +1,6 @@
 import type { ChatItem } from "../lib/agent";
 import type { ChangeSummary, Decision } from "../lib/insights";
+import { isPlanPhaseExecuting, type PlanRun } from "../lib/planExecute";
 import { toBlocks } from "./blocks";
 
 /** The space between two things said by the same side of the conversation, and between turns. */
@@ -35,7 +36,28 @@ export type ChangesRow = {
   after: number;
 };
 
-export type Row = MessageRow | DecisionRow | ChangesRow;
+/** The Plan & Execute plan card, anchored where the agent published it. */
+export type PlanRow = {
+  key: string;
+  planRun: PlanRun;
+  after: number;
+};
+
+/** Live execution progress during Plan & Execute (shown without review controls). */
+export type PlanProgressRow = {
+  key: string;
+  progressRun: PlanRun;
+  after: number;
+};
+
+/** Single unified Virtual PRs component presented after Plan & Execute finishes. */
+export type VirtualPrsRow = {
+  key: string;
+  virtualPrsRun: PlanRun;
+  after: number;
+};
+
+export type Row = MessageRow | DecisionRow | ChangesRow | PlanRow | PlanProgressRow | VirtualPrsRow;
 
 /**
  * The rows of a transcript. `restoredSplit` is the index of the first item the running agent
@@ -88,8 +110,11 @@ export function withDecisionRows(
   decisions: readonly Decision[],
   showActivity: boolean,
   changes: readonly ChangeSummary[] = [],
+  planRuns: readonly PlanRun[] = [],
 ): Row[] {
-  if (decisions.length === 0 && !showActivity && changes.length === 0) return rows;
+  if (decisions.length === 0 && !showActivity && changes.length === 0 && planRuns.length === 0) return rows;
+
+  const executingRun = [...planRuns].reverse().find((run) => isPlanPhaseExecuting(run.phase)) ?? null;
 
   const lastInTurn = new Map<string, number>();
   const firstReport = new Map<number, number>();
@@ -106,26 +131,50 @@ export function withDecisionRows(
   }
 
   const groups = new Map<number, Decision[]>();
-  for (const decision of decisions) {
-    if (decision.state === "superseded") continue;
-    const origin = decision.turn_id ? lastInTurn.get(decision.turn_id) : undefined;
-    const beforeReport = firstReport.get(decision.seq);
-    const slot = origin !== undefined ? origin + 1 : beforeReport ?? rows.length;
-    const group = groups.get(slot);
-    if (group) group.push(decision);
-    else groups.set(slot, [decision]);
+  // While Plan & Execute is executing, suppress review surfaces so only progress is shown.
+  if (!executingRun) {
+    for (const decision of decisions) {
+      if (decision.state === "superseded") continue;
+      const origin = decision.turn_id ? lastInTurn.get(decision.turn_id) : undefined;
+      const beforeReport = firstReport.get(decision.seq);
+      const slot = origin !== undefined ? origin + 1 : beforeReport ?? rows.length;
+      const group = groups.get(slot);
+      if (group) group.push(decision);
+      else groups.set(slot, [decision]);
+    }
   }
   // A list whose turn is no longer in the transcript is dropped, unless it is the newest.
   const lists = new Map<number, ChangeSummary[]>();
-  changes.forEach((summary, at) => {
-    const origin = summary.turnId ? lastInTurn.get(summary.turnId) : undefined;
-    if (origin === undefined && at !== changes.length - 1) return;
-    const slot = origin !== undefined ? origin + 1 : rows.length;
-    const list = lists.get(slot);
-    if (list) list.push(summary);
-    else lists.set(slot, [summary]);
-  });
+  if (!executingRun) {
+    changes.forEach((summary, at) => {
+      const origin = summary.turnId ? lastInTurn.get(summary.turnId) : undefined;
+      if (origin === undefined && at !== changes.length - 1) return;
+      const slot = origin !== undefined ? origin + 1 : rows.length;
+      const list = lists.get(slot);
+      if (list) list.push(summary);
+      else lists.set(slot, [summary]);
+    });
+  }
   const newest = changes.at(-1)?.id;
+
+  const planCards = new Map<number, PlanRun[]>();
+  const virtualPrCards = new Map<number, PlanRun[]>();
+  for (const run of planRuns) {
+    if (run.plan) {
+      const origin = run.planTurnId ? lastInTurn.get(run.planTurnId) : undefined;
+      const slot = origin !== undefined ? origin + 1 : rows.length;
+      const bucket = planCards.get(slot);
+      if (bucket) bucket.push(run);
+      else planCards.set(slot, [run]);
+    }
+    if ((run.phase === "reviewing" || (run.phase === "ended" && run.reviewTurnId !== null)) && run.steps.length > 0) {
+      const origin = run.reviewTurnId ? lastInTurn.get(run.reviewTurnId) : undefined;
+      const slot = origin !== undefined ? origin + 1 : rows.length;
+      const bucket = virtualPrCards.get(slot);
+      if (bucket) bucket.push(run);
+      else virtualPrCards.set(slot, [run]);
+    }
+  }
 
   const transcript: Row[] = [];
   const add = (row: Row) => {
@@ -135,12 +184,21 @@ export function withDecisionRows(
   };
   for (let slot = 0; slot <= rows.length; slot += 1) {
     const tail = slot < rows.length ? TURN_GAP : 0;
-    const pieces: Row[] = (lists.get(slot) ?? []).map((summary) => ({
-      key: `changes:${summary.id}`,
-      changes: summary,
-      latest: summary.id === newest,
-      after: GROUP_GAP,
-    }));
+    const pieces: Row[] = [];
+    for (const run of planCards.get(slot) ?? []) {
+      pieces.push({ key: `plan:${run.id}`, planRun: run, after: GROUP_GAP });
+    }
+    for (const summary of lists.get(slot) ?? []) {
+      pieces.push({
+        key: `changes:${summary.id}`,
+        changes: summary,
+        latest: summary.id === newest,
+        after: GROUP_GAP,
+      });
+    }
+    for (const run of virtualPrCards.get(slot) ?? []) {
+      pieces.push({ key: `virtual-prs:${run.id}`, virtualPrsRun: run, after: GROUP_GAP });
+    }
     const group = groups.get(slot);
     if (group) {
       pieces.push({ key: `decisions:${group[0].turn_id ?? group[0].id}`, decisions: group, after: GROUP_GAP });
@@ -148,7 +206,9 @@ export function withDecisionRows(
     pieces.forEach((piece, at) => add(at === pieces.length - 1 ? { ...piece, after: tail } : piece));
     if (slot < rows.length) transcript.push(rows[slot]);
   }
-  if (showActivity && !groups.has(rows.length)) {
+  if (executingRun) {
+    add({ key: `plan-progress:${executingRun.id}`, progressRun: executingRun, after: 0 });
+  } else if (showActivity && !groups.has(rows.length)) {
     add({ key: "decisions:activity", decisions: [], after: 0 });
   }
   return transcript;
@@ -216,6 +276,9 @@ function markdownHeight(text: string, perLine: number): number {
 export function estimateRow(row: Row): number {
   if ("decisions" in row) return 38 + row.after;
   if ("changes" in row) return (row.latest ? 60 + 40 * row.changes.repositories.reduce((n, repo) => n + repo.files.length, 0) : 38) + row.after;
+  if ("planRun" in row) return 220 + row.planRun.steps.length * 72 + row.after;
+  if ("progressRun" in row) return 72 + row.progressRun.steps.length * 40 + row.after;
+  if ("virtualPrsRun" in row) return 280 + row.after;
   const { item } = row;
   let height: number;
   if (item.kind === "tool") {
