@@ -364,6 +364,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn refuses_paths_outside_the_worktree() {
         let root = temp_dir();
