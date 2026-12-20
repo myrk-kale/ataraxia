@@ -36,6 +36,8 @@ it("edits global and workspace CLI whitelists and checks commands without runnin
     );
     expect(invoke).toHaveBeenCalledWith("command_policy", { workspaceId: "ws-1" });
     expect(host.textContent).toContain("git");
+    expect(host.textContent).toContain("OpenCode stays online");
+    expect(host.textContent).toContain("native shell is disabled");
     const globalArea = host.querySelector<HTMLTextAreaElement>(
       'textarea[aria-label="Global additional CLIs"]',
     );

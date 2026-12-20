@@ -874,6 +874,7 @@ fn append_user_message(
 ) {
     append_text(transcript, ChatRole::User, turn_id, text);
     if let Some(ChatItem::Message(last)) = transcript.last_mut() {
+        last.developer_authored = true;
         last.images = images;
     }
 }
@@ -893,6 +894,7 @@ fn append_text(transcript: &mut Vec<ChatItem>, role: ChatRole, turn_id: TurnId, 
         }
     }
     transcript.push(ChatItem::Message(ChatMessage {
+        developer_authored: false,
         id: Uuid::new_v4().to_string(),
         role,
         text: text.to_string(),
@@ -934,6 +936,7 @@ fn apply_subagent(
         SubagentUpdate::User { text } => {
             record.status = SubagentStatus::Running;
             record.items.push(ChatItem::Message(ChatMessage {
+                developer_authored: false,
                 id: Uuid::new_v4().to_string(),
                 role: ChatRole::User,
                 text: text.clone(),
@@ -949,6 +952,7 @@ fn apply_subagent(
                 }
             }
             record.items.push(ChatItem::Message(ChatMessage {
+                developer_authored: false,
                 id: uuid::Uuid::new_v4().to_string(),
                 role: ChatRole::Reasoning,
                 text: text.clone(),
@@ -964,6 +968,7 @@ fn apply_subagent(
                 }
             }
             record.items.push(ChatItem::Message(ChatMessage {
+                developer_authored: false,
                 id: Uuid::new_v4().to_string(),
                 role: ChatRole::Assistant,
                 text: text.clone(),
@@ -1298,7 +1303,7 @@ impl AgentHost {
             };
             live.active_turn = Some(turn_id);
             live.status = SessionStatus::Working;
-            if role == ChatRole::User {
+            if human {
                 append_user_message(&mut live.transcript, turn_id, text, attachments_of(&images));
             } else {
                 append_text(&mut live.transcript, role, turn_id, text);
@@ -1380,7 +1385,7 @@ impl AgentHost {
         }
         if is_chat && !read_only && !is_command && guide_index.is_some() {
             sent.push_str(
-                "[CLI protocol] Check `list_allowed_clis` and call `request_cli_access` before using non-default CLIs; use `run_outside_sandbox` instead of escaping the native sandbox.\n\n",
+                "[CLI protocol] Check `list_allowed_clis` and call `request_cli_access` for missing CLIs. Use `run_outside_sandbox` for every OpenCode shell command or instead of native escalation.\n\n",
             );
         }
         sent.push_str(expanded.as_deref().unwrap_or(text));

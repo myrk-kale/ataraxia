@@ -203,7 +203,7 @@ pub struct Config {
     pub roots: Vec<String>,
     /// Prose that says what is inside the trust boundary and what is sensitive.
     pub environment: Vec<String>,
-    /// Exceptions to the soft rules.
+    /// Examples of routine work within the rules.
     pub allow: Vec<String>,
     pub soft_deny: Vec<Rule>,
     pub hard_deny: Vec<Rule>,

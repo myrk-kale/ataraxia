@@ -277,7 +277,6 @@ impl AgentBackend for CursorBackend {
             env,
             Vec::new(),
             skill_policy,
-            false,
         )
     }
 }

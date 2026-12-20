@@ -104,14 +104,14 @@ def prompt(ident, text):
         # The same ACP fixture acts as the chat's read-only reviewer.
         transcript = text.split("<transcript>\n", 1)[1].split("</transcript>", 1)[0]
         messages = [line for line in transcript.splitlines() if line.startswith("developer: ")]
-        approved = (messages[-1:] == ["developer: Pode executar make deploy em staging."]
+        latest = json.loads(messages[-1].removeprefix("developer: ")) if messages else ""
+        approved = (latest == "Pode executar make deploy em staging."
                     and "command:\nmake deploy\n</proposed_action>" in text)
-        if approved:
-            say("ALLOW")
-        elif "VERDICT: ALLOW or BLOCK" in text:
-            say("VERDICT: BLOCK\nCATEGORY: deployment\nREASON: No approval for this target.")
+        if "VERDICT: ALLOW or BLOCK" in text:
+            verdict = "ALLOW" if approved else "BLOCK"
+            say(f"VERDICT: {verdict}\nCATEGORY: none\nREASON: Test staging request.")
         else:
-            say("BLOCK")
+            say("ALLOW" if approved else "BLOCK")
         send({"id": ident, "result": {"stopReason": "end_turn"}})
         return
     if text.endswith(("Confira staging.", "Pode executar make deploy em staging.", "Revogo a autorização.")):

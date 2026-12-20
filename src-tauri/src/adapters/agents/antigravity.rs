@@ -290,7 +290,6 @@ impl AgentBackend for AntigravityBackend {
             env,
             Vec::new(),
             None,
-            false,
         )?;
         if let Some(refresh) = refresh {
             refresh();

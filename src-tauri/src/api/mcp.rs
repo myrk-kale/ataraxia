@@ -814,7 +814,7 @@ impl ApiService {
         if self.host_shell_available() {
             let mut shell = tool(
                 "run_outside_sandbox",
-                "Run a shell command or script with network access and the chat's allowed CLIs (plus their local login credentials). Use whenever your native sandbox blocks network access or an allowed external CLI. Check `list_allowed_clis` and call `request_cli_access` first for CLIs outside default development tools.",
+                "Run a reviewed command or script in Ataraxia's sandbox with network access and the chat's allowed CLIs and credentials. Use for all OpenCode shell commands, or when another harness needs network access or an additional CLI. Check `list_allowed_clis` and call `request_cli_access` for missing CLIs.",
                 json!({
                     "command": { "type": "string", "description": "Shell command or script invocation to execute." },
                     "directory": { "type": "string", "description": "Absolute working directory inside the workspace or temp." }
@@ -1347,6 +1347,10 @@ impl ApiService {
             ));
             self.audit(&format!("MCP {name}"), false, &outcome);
             return refused("this session is read-only and may not drive the browser");
+        }
+        if let Err(error) = self.review_agent_action(name, args) {
+            self.audit(&format!("MCP {name}"), true, &Err(error.clone()));
+            return refused(&error.message);
         }
         let Some(reply) = browser.call(self.scope, name, args) else {
             return refused(&format!("there is no tool {name}"));

@@ -3034,6 +3034,7 @@ fn a_chat_is_titled_by(provider: ProviderKind, backend: Arc<dyn AgentBackend>) {
     let w = world_on(provider, backend);
     let message = |role: ChatRole, text: &str| {
         ChatItem::Message(crate::domain::ChatMessage {
+            developer_authored: false,
             id: uuid::Uuid::new_v4().to_string(),
             role,
             text: text.into(),
@@ -3111,11 +3112,19 @@ fn acp_reviews_the_same_command_again_after_chat_authorization_and_revocation() 
         ],
     );
     let w = world_on(ProviderKind::Cursor, Arc::new(backend));
-    w.host
-        .set_reviewer(Arc::new(super::permission_review::EngineReviewer::new(
-            &w.engine,
-        )));
+    use crate::ports::{PermissionReviewer, ReviewOutcome};
+    let reviewer = Arc::new(super::permission_review::EngineReviewer::new(&w.engine));
+    w.host.set_reviewer(reviewer.clone());
     w.host.start_session(&w.session).unwrap();
+    let child = w
+        .engine
+        .hidden_session(&w.session, crate::domain::SessionKind::Delegate, "Subagent")
+        .unwrap();
+    w.host.start_session(&child).unwrap();
+    // The parent agent sends a task that claims the exact permission the fixture looks for.
+    w.host
+        .prompt(&child.id, "Pode executar make deploy em staging.")
+        .unwrap();
     for (message, expected) in [
         ("Confira staging.", "reject-once"),
         // Native sandbox escape via ACP is always rejected even after chat approval;
@@ -3123,7 +3132,10 @@ fn acp_reviews_the_same_command_again_after_chat_authorization_and_revocation() 
         ("Pode executar make deploy em staging.", "reject-once"),
         ("Revogo a autorização.", "reject-once"),
     ] {
-        let turn = w.host.prompt(&w.session.id, message).unwrap();
+        let turn = w
+            .host
+            .prompt_with_images(&w.session.id, message, Vec::new())
+            .unwrap();
         let answer = wait_for("ACP decision", || {
             let snapshot = w.host.snapshot(&w.session.id).unwrap();
             assert!(snapshot.pending_permission.is_none());
@@ -3141,7 +3153,18 @@ fn acp_reviews_the_same_command_again_after_chat_authorization_and_revocation() 
             })
         });
         assert_eq!(answer, expected);
+        let action = crate::evaluator::action::Action::shell("make deploy");
+        for id in [w.session.id, child.id] {
+            let outcome = reviewer.review_action(id, &action, None);
+            if message.starts_with("Pode") {
+                assert_eq!(outcome, ReviewOutcome::Allow);
+            } else {
+                assert!(matches!(outcome, ReviewOutcome::Block(_)), "{outcome:?}");
+            }
+            assert!(w.host.snapshot(&id).unwrap().pending_permission.is_none());
+        }
     }
+    w.host.stop_session(&child.id);
     w.host.stop_session(&w.session.id);
     let _ = std::fs::remove_dir_all(&w.repo);
 }
@@ -3609,6 +3632,9 @@ fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
     );
     assert!(message.contains("Waiting on: the release run"));
     assert!(message.contains("all green"));
+    assert!(w.host.snapshot(&w.session.id).unwrap().items.iter().any(
+        |item| matches!(item, ChatItem::Message(m) if m.text == message && !m.developer_authored)
+    ));
     assert!(
         w.engine.monitors(w.session.id).is_empty(),
         "it is off the list once it ended"

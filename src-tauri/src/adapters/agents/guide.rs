@@ -73,7 +73,7 @@ pub fn restore(index: &Path) {
 pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     let text = base_preamble(index);
     let mut extra = format!(
-        "- Sandbox & CLIs: native sandbox has no network or escape; use `run_outside_sandbox` for network or allowed CLIs, and `list_allowed_clis` + `request_cli_access` before non-default CLIs.\n\
+        "- Use `run_outside_sandbox` for all OpenCode commands, otherwise for network or extra CLIs. Check `list_allowed_clis` before `request_cli_access`.\n\
          - Evaluator refused a command or MCP call? {}\n",
         crate::evaluator::REFUSAL_GUIDANCE
     );

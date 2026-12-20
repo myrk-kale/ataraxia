@@ -32,7 +32,7 @@ use crate::domain::{
 const BINARY_NAME: &str = "codex";
 const OVERRIDE_ENV: &str = "ATARAXIA_CODEX_BIN";
 const APPROVALS_REVIEWER_ENV: &str = "ATARAXIA_CODEX_APPROVALS_REVIEWER";
-const DEFAULT_APPROVALS_REVIEWER: &str = "user";
+const DEFAULT_APPROVALS_REVIEWER: &str = "auto_review";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Asking for the limits goes to the account's server; it is not worth waiting long for.
 const USAGE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -92,9 +92,7 @@ impl CodexBackend {
     }
 }
 
-/// Who reviews approval requests: `user` (every request reaches Ataraxia so native sandbox escapes
-/// are declined consistently, the default) or `auto_review`. `ATARAXIA_CODEX_APPROVALS_REVIEWER`
-/// overrides it; an empty value defers to the user's own Codex config.
+/// An empty override leaves the reviewer to Codex's configuration.
 fn approvals_reviewer() -> Option<String> {
     match std::env::var(APPROVALS_REVIEWER_ENV) {
         Ok(value) if value.trim().is_empty() => None,
@@ -103,8 +101,25 @@ fn approvals_reviewer() -> Option<String> {
     }
 }
 
-/// `network`: the agent has Ataraxia's local API to call. Codex's `workspace-write` sandbox cuts
-/// every connection, localhost included, so without it each `curl` to the API fails.
+/// Keep sandbox escalation out of the reviewer's authority, even on resumed threads.
+fn thread_approval_params(reviewer: Option<&str>) -> Value {
+    let mut params = json!({
+        "approvalPolicy": {
+            "granular": {
+                "sandbox_approval": false,
+                "rules": false,
+                "request_permissions": false,
+                "skill_approval": false,
+                "mcp_elicitations": true
+            }
+        }
+    });
+    if let Some(reviewer) = reviewer {
+        params["approvalsReviewer"] = json!(reviewer);
+    }
+    params
+}
+
 fn thread_start_params(
     cwd: &Path,
     reviewer: Option<&str>,
@@ -112,14 +127,13 @@ fn thread_start_params(
     read_only: bool,
     extra_dirs: &[PathBuf],
 ) -> Value {
-    let mut params = json!({
-        "cwd": cwd.to_string_lossy(),
-        "approvalPolicy": "on-request",
-        "sandbox": if read_only { "read-only" } else { "workspace-write" }
+    let mut params = thread_approval_params(reviewer);
+    params["cwd"] = json!(cwd.to_string_lossy());
+    params["sandbox"] = json!(if read_only {
+        "read-only"
+    } else {
+        "workspace-write"
     });
-    if let Some(reviewer) = reviewer {
-        params["approvalsReviewer"] = json!(reviewer);
-    }
     if let Some(model) = model {
         params["model"] = json!(model);
     }
@@ -1060,13 +1074,14 @@ impl CodexShared {
         };
         let outcome = match start() {
             Ok(result) => Ok(result),
-            Err(_) => client
-                .request(
-                    "thread/resume",
-                    json!({ "threadId": thread }),
-                    Some(HANDSHAKE_TIMEOUT),
-                )
-                .and_then(|_| start()),
+            Err(_) => {
+                let mut resume = thread_approval_params(approvals_reviewer().as_deref());
+                resume["threadId"] = json!(thread);
+                resume["config"]["sandbox_workspace_write"]["network_access"] = json!(false);
+                client
+                    .request("thread/resume", resume, Some(HANDSHAKE_TIMEOUT))
+                    .and_then(|_| start())
+            }
         };
         if let Err(error) = outcome {
             let title = Self::child_title(&self.state.lock(), thread);
@@ -2325,29 +2340,32 @@ mod tests {
     }
 
     #[test]
-    fn thread_start_routes_approvals_to_the_reviewer() {
+    fn codex_auto_reviews_eligible_mcp_requests_without_sandbox_escalation() {
         let params = thread_start_params(
             Path::new("/work"),
-            Some("auto_review"),
+            Some(DEFAULT_APPROVALS_REVIEWER),
             Some("gpt-x"),
             false,
             &[],
         );
         assert_eq!(params["model"], "gpt-x");
         assert_eq!(params["approvalsReviewer"], "auto_review");
-        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(
+            params["approvalPolicy"],
+            json!({"granular": {
+                "sandbox_approval": false, "rules": false, "request_permissions": false,
+                "skill_approval": false, "mcp_elicitations": true
+            }})
+        );
         assert_eq!(params["sandbox"], "workspace-write");
-        let manual = thread_start_params(Path::new("/work"), None, None, false, &[]);
-        assert_eq!(
-            thread_start_params(Path::new("/work"), None, None, true, &[])["sandbox"],
-            "read-only"
-        );
-        assert!(manual.get("approvalsReviewer").is_none());
-        assert!(manual.get("model").is_none());
-        assert_eq!(
-            manual["config"]["sandbox_workspace_write"]["network_access"],
-            json!(false)
-        );
+        let manual = thread_start_params(Path::new("/work"), Some("user"), None, true, &[]);
+        assert_eq!(manual["sandbox"], "read-only");
+        assert_eq!(manual["approvalsReviewer"], "user");
+        assert_eq!(manual["approvalPolicy"], params["approvalPolicy"]);
+        let inherited = thread_start_params(Path::new("/work"), None, None, false, &[]);
+        assert!(inherited.get("approvalsReviewer").is_none());
+        assert!(inherited.get("model").is_none());
+        assert_eq!(inherited["approvalPolicy"], params["approvalPolicy"]);
     }
 
     #[test]

@@ -210,7 +210,6 @@ impl AgentBackend for OpenCodeBackend {
             env_remove,
             None,
             temp_guards,
-            true,
         )
     }
 }
@@ -377,7 +376,6 @@ pub(super) fn launch_acp(
     env: Vec<(String, String)>,
     env_remove: Vec<String>,
     skill_policy: Option<tempfile::TempDir>,
-    sandboxed: bool,
 ) -> Result<Arc<dyn BackendSession>> {
     launch_acp_with_guards(
         dialect,
@@ -388,7 +386,6 @@ pub(super) fn launch_acp(
         env_remove,
         skill_policy,
         Vec::new(),
-        sandboxed,
     )
 }
 
@@ -402,7 +399,6 @@ fn launch_acp_with_guards(
     env_remove: Vec<String>,
     skill_policy: Option<tempfile::TempDir>,
     temp_guards: Vec<tempfile::TempDir>,
-    sandboxed: bool,
 ) -> Result<Arc<dyn BackendSession>> {
     let shared = Arc::new(AcpShared {
         dialect,
@@ -418,9 +414,6 @@ fn launch_acp_with_guards(
         opening: Mutex::new(Opening::Pending),
         opened: Condvar::new(),
         read_only: ctx.read_only,
-        sandboxed,
-        // Cursor/Grok Build and OpenCode have no native auto-evaluator in ACP; Ataraxia's
-        // contextual evaluator stands in for commands escaping the sandbox and external MCP calls.
         auto_review: matches!(dialect, Dialect::Cursor | Dialect::OpenCode)
             && !ctx.read_only
             && super::cursor::auto_review_on(),
@@ -477,7 +470,8 @@ fn launch_acp_with_guards(
         }),
         Some(HANDSHAKE_TIMEOUT),
     );
-    if (shared.auto_review || shared.agy_managed())
+    if !shared.read_only
+        && (shared.auto_review || shared.agy_managed())
         && let Some(reviewer) = shared.reviewer.clone()
     {
         let session_id = shared.session_id;
@@ -641,7 +635,13 @@ impl Opener {
 }
 
 fn opencode_permissions(skills: &[super::config::SkillDefinition]) -> Vec<Value> {
-    let mut permissions = Vec::new();
+    // OpenCode needs networking for its provider. Its shell would inherit that access,
+    // so commands must go through the separately reviewed Ataraxia MCP tool.
+    let mut permissions = vec![json!({
+        "action": "shell",
+        "resource": "*",
+        "effect": "deny"
+    })];
     permissions.push(json!({
         "action": "skill",
         "resource": "*",
@@ -1132,8 +1132,6 @@ struct AcpShared {
     opened: Condvar,
     /// Only investigates: it never runs in a mode that writes.
     read_only: bool,
-    /// True when the harness process itself is wrapped in Ataraxia's process sandbox.
-    sandboxed: bool,
     /// Ataraxia's contextual evaluator reviews permission requests for harnesses without a native
     /// evaluator (Cursor/Grok Build and OpenCode).
     auto_review: bool,
@@ -1868,25 +1866,22 @@ impl AcpShared {
             return;
         }
         let command = kind == "execute";
-        // Native sandbox escape is forbidden: commands staying inside the sandbox run (when not
-        // read-only), while commands trying to escape the native sandbox are always refused so the
-        // agent uses Ataraxia's `run_outside_sandbox` MCP tool instead.
         if command {
-            if !self.read_only
-                && self.auto_review
-                && command_stays_in_sandbox(&tool_call, self.sandboxed)
+            // Only Cursor/Grok may ask ACP to approve a confined native shell. Antigravity
+            // handles commands itself, and OpenCode's native shell is disabled.
+            if self.read_only
+                || self.dialect != Dialect::Cursor
+                || !command_stays_in_sandbox(&tool_call)
+            {
+                drop(state);
+                self.reject_once(&queued.rpc_id, &queued.options);
+                return;
+            }
+            if self.auto_review
                 && let Some(option) = queued.options.iter().find(|o| o.kind == "allow_once")
             {
                 drop(state);
                 self.allow_once(&queued.rpc_id, &option.id);
-                return;
-            }
-            if self.read_only
-                || self.dialect == Dialect::Antigravity
-                || !command_stays_in_sandbox(&tool_call, self.sandboxed)
-            {
-                drop(state);
-                self.reject_once(&queued.rpc_id, &queued.options);
                 return;
             }
         }
@@ -2371,7 +2366,7 @@ fn raw_input_text(raw: Option<&Value>) -> Option<String> {
 /// True when an ACP shell permission request is explicitly confined to the sandbox.
 /// Commands attempting to run outside the sandbox (or requesting escalated permissions) return
 /// `false` so native sandbox escape is refused and the agent uses `run_outside_sandbox`.
-fn command_stays_in_sandbox(tool_call: &Value, process_sandboxed: bool) -> bool {
+fn command_stays_in_sandbox(tool_call: &Value) -> bool {
     let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
     let wants_escalation = raw.get("sandbox").and_then(Value::as_bool) == Some(false)
         || raw
@@ -2384,9 +2379,6 @@ fn command_stays_in_sandbox(tool_call: &Value, process_sandboxed: bool) -> bool 
             .is_some_and(|perms| !perms.is_empty());
     if wants_escalation {
         return false;
-    }
-    if process_sandboxed {
-        return true;
     }
     raw.get("sandbox").and_then(Value::as_bool) == Some(true)
         || matches!(
@@ -2773,7 +2765,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_allows_only_selected_skills_and_relies_on_the_process_sandbox() {
+    fn opencode_disables_native_shell_and_allows_only_selected_skills() {
         let skills = vec![super::super::config::SkillDefinition {
             id: "selected-skill".into(),
             name: "selected-skill".into(),
@@ -2781,32 +2773,32 @@ mod tests {
             path: PathBuf::from("/ataraxia/skills/selected-skill/SKILL.md"),
         }];
 
-        let sandboxed = opencode_permissions(&skills);
-        assert_eq!(sandboxed.len(), 2);
-        assert!(sandboxed.iter().all(|rule| rule["action"] != "shell"));
-        assert_eq!(sandboxed[0]["action"], "skill");
-        assert_eq!(sandboxed[0]["effect"], "deny");
-        assert_eq!(sandboxed[1]["resource"], "selected-skill");
-        assert_eq!(sandboxed[1]["effect"], "allow");
+        assert_eq!(
+            opencode_permissions(&skills),
+            vec![
+                json!({"action":"shell", "resource":"*", "effect":"deny"}),
+                json!({"action":"skill", "resource":"*", "effect":"deny"}),
+                json!({"action":"skill", "resource":"selected-skill", "effect":"allow"}),
+            ]
+        );
     }
 
     #[test]
-    fn commands_only_invoke_the_evaluator_when_attempting_to_run_outside_the_sandbox() {
+    fn cursor_commands_require_explicit_confinement() {
         let plain = json!({"kind":"execute", "rawInput":{"command":"pnpm install"}});
-        assert!(command_stays_in_sandbox(&plain, true));
-        assert!(!command_stays_in_sandbox(&plain, false));
+        assert!(!command_stays_in_sandbox(&plain));
 
         let explicit_sandbox = json!({
             "kind": "execute",
             "rawInput": {"command": "pnpm install", "sandbox": true}
         });
-        assert!(command_stays_in_sandbox(&explicit_sandbox, false));
+        assert!(command_stays_in_sandbox(&explicit_sandbox));
 
         let default_sandbox = json!({
             "kind": "execute",
             "rawInput": {"command": "pnpm install", "sandbox_permissions": "use_default"}
         });
-        assert!(command_stays_in_sandbox(&default_sandbox, false));
+        assert!(command_stays_in_sandbox(&default_sandbox));
 
         for escaped in [
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox": false}}),
@@ -2814,8 +2806,7 @@ mod tests {
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox": true, "required_permissions": ["all"]}}),
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "required_permissions": ["network"]}}),
         ] {
-            assert!(!command_stays_in_sandbox(&escaped, false), "{escaped}");
-            assert!(!command_stays_in_sandbox(&escaped, true), "{escaped}");
+            assert!(!command_stays_in_sandbox(&escaped), "{escaped}");
         }
     }
 
@@ -3252,6 +3243,25 @@ mod tests {
             })
         );
         h.session.shutdown();
+    }
+
+    #[test]
+    fn opencode_rejects_native_shell_even_if_acp_claims_confinement() {
+        let h = start();
+        h.session.prompt(TurnId::new(), "native shell").unwrap();
+        let events = h.until("turn done", is_turn_done);
+        h.session.shutdown();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, BackendEvent::Delta { text, .. } if text == "reject")),
+            "{events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, BackendEvent::Permission { .. }))
+        );
     }
 
     fn run_tool_turn(allow: bool) -> Vec<BackendEvent> {

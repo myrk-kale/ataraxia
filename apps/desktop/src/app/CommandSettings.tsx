@@ -155,11 +155,14 @@ function CliWhitelistEditor({
       <div className="flex flex-col gap-1.5">
         <h3 className="text-heading font-semibold text-cg-ink">Allowed CLIs</h3>
         <p className="text-small leading-5 text-cg-muted-strong">
-          Each harness stays inside its own offline sandbox with no native escape. Commands that need
-          network access or an approved external CLI run through Ataraxia&apos;s sandbox, which
-          unlocks only the CLIs below (and their local login credentials). Agents can also ask in
-          chat to allow a CLI for a conversation, workspace, or globally. For granular per-operation
-          control, connect an MCP server and configure tool permissions in Skills &amp; MCP.
+          Ataraxia checks this list before running commands in its network-enabled sandbox.
+          Allowing a CLI can also grant access to its saved credentials. Agents can request access
+          for one conversation, a workspace, or all workspaces. For per-tool permissions, configure
+          an MCP server in Skills &amp; MCP.
+        </p>
+        <p className="text-small leading-5 text-cg-muted-strong">
+          OpenCode stays online to reach its provider. Its native shell is disabled, so Ataraxia
+          reviews every shell command. Other agents can also run commands in their own sandboxes.
         </p>
       </div>
 
