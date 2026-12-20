@@ -3680,12 +3680,6 @@ fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
         output: "build ok\nall green",
     });
     w.host.start_session(&w.session).unwrap();
-    crate::adapters::agents::sandbox::policy::grant(
-        w.db.as_ref(),
-        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
-        "gh",
-    )
-    .unwrap();
     let monitor = w
         .engine
         .monitor_add(w.session.id, spec("gh run view 1", false, 60))
@@ -3723,12 +3717,6 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
         output: "",
     });
     w.host.start_session(&w.session).unwrap();
-    crate::adapters::agents::sandbox::policy::grant(
-        w.db.as_ref(),
-        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
-        "gh",
-    )
-    .unwrap();
     assert_eq!(w.engine.pending_work(), None);
     let monitor = w
         .engine
@@ -3748,24 +3736,13 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
 }
 
 #[test]
-fn a_monitor_rejects_disallowed_clis_until_approved() {
+fn a_monitor_runs_any_cli_in_the_workspace_sandbox_without_an_approval() {
     let (w, _) = monitor_world(|_| Script {
         after: Some(Duration::from_millis(10)),
         code: 0,
         output: "ok",
     });
     w.host.start_session(&w.session).unwrap();
-    let err = w
-        .engine
-        .monitor_add(w.session.id, spec("az group list", false, 60))
-        .unwrap_err();
-    assert!(err.message.contains("request_cli_access"), "{err}");
-    crate::adapters::agents::sandbox::policy::grant(
-        w.db.as_ref(),
-        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
-        "az",
-    )
-    .unwrap();
     let monitor = w
         .engine
         .monitor_add(w.session.id, spec("az group list", false, 60))
@@ -3828,6 +3805,7 @@ fn a_condition_that_can_never_match_ends_by_timeout_and_still_wakes_the_chat() {
         .unwrap();
     let message = monitor_message(&w);
     assert!(message.contains("timed out"), "{message}");
+    assert!(message.contains("register a new monitor"), "{message}");
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
@@ -3963,6 +3941,24 @@ fn a_chat_holds_a_few_monitors_and_an_empty_command_is_refused() {
     for monitor in w.engine.monitors(w.session.id) {
         w.engine.monitor_cancel(w.session.id, &monitor.id).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_runs_twenty_minutes_at_most_and_a_longer_wait_is_cut_to_that() {
+    let (w, _) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "",
+    });
+    assert_eq!(super::monitor::MAX_TIMEOUT_SECS, 20 * 60);
+    // The agent registers a new monitor when this one times out and it is still waiting.
+    let long = w
+        .engine
+        .monitor_add(w.session.id, spec("sleep 999", false, 4 * 3600))
+        .unwrap();
+    assert_eq!(long.timeout_secs, super::monitor::MAX_TIMEOUT_SECS);
+    w.engine.monitor_cancel(w.session.id, &long.id).unwrap();
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 

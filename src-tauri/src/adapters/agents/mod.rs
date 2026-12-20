@@ -27,6 +27,7 @@ pub mod rpc;
 pub(crate) mod sandbox;
 pub mod subagent_tail;
 pub mod workspace_files;
+pub(crate) mod workspace_sandbox;
 
 pub use antigravity::AntigravityBackend;
 pub use claude::ClaudeBackend;

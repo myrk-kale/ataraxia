@@ -114,6 +114,8 @@ impl AgentBackend for OpenCodeBackend {
                 denied_read_paths.push(agent_config_dir.to_path_buf());
                 if let Some(app_root) = agent_config_dir.parent() {
                     denied_read_paths.push(app_root.join("mcp-oauth"));
+                    // The workspaces' CLI logins are for `run_outside_sandbox`, after review.
+                    denied_read_paths.push(app_root.join("sandbox-homes"));
                 }
             }
             let xdg_dir = tempfile::Builder::new()
@@ -158,14 +160,10 @@ impl AgentBackend for OpenCodeBackend {
             config["mcp"] = json!({ "servers": mcp_servers });
         }
         env.push(("OPENCODE_CONFIG_CONTENT".into(), config.to_string()));
-        let allowed_clis = if ctx.config.allowed_clis.is_empty() {
-            super::sandbox::policy::DEFAULT_CLIS
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect()
-        } else {
-            ctx.config.allowed_clis.clone()
-        };
+        let allowed_clis: Vec<String> = super::sandbox::policy::DEFAULT_CLIS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
         let profile_keys: Vec<String> = ctx
             .launch
             .iter()
@@ -177,8 +175,8 @@ impl AgentBackend for OpenCodeBackend {
             "OPENCODE_CONFIG_DIR".into(),
             "OPENCODE_PERMISSION".into(),
         ];
-        // Strip ambient credential env vars for unapproved CLIs unless explicitly set by the
-        // launch profile (which may carry the LLM provider's API key).
+        // Strip ambient credential env vars unless explicitly set by the launch profile (which may
+        // carry the LLM provider's API key).
         for (key, _) in std::env::vars_os() {
             if let Some(name) = key.to_str()
                 && super::sandbox::policy::env_var_blocked(name, &allowed_clis)
@@ -219,7 +217,8 @@ impl AgentBackend for OpenCodeBackend {
 }
 
 /// Where OpenCode may write and execute: the chat's folders (none in a read-only chat), its own
-/// data under XDG folders, and only the CLIs (and credentials) in `allowed_clis`.
+/// data under XDG folders, and only the CLIs in `allowed_clis`. Its commands go through
+/// `run_outside_sandbox`.
 fn confinement(
     ctx: &BackendContext,
     env: &[(String, String)],
@@ -280,6 +279,7 @@ fn confinement(
         extra_ro_binds,
         denied_read_paths,
         allowed_clis: allowed_clis.to_vec(),
+        any_cli: false,
         extra_exec: vec![program.to_path_buf()],
         extra_denied_exec: Vec::new(),
         network: true,
@@ -1243,7 +1243,7 @@ impl AcpShared {
     fn mode_for(&self, agent: Option<&str>) -> Result<Option<String>> {
         if !self.read_only {
             if self.agy_managed() {
-                return Ok(Some(self.agy_native_mode()));
+                return Ok(Some(self.agy_mode()));
             }
             return Ok(agent.map(str::to_string));
         }
@@ -1268,15 +1268,16 @@ impl AcpShared {
         self.dialect == Dialect::Antigravity && !self.read_only && self.reviewer.is_some()
     }
 
-    /// Antigravity keeps its own sandbox and native `auto` evaluator for commands and edits,
-    /// falling back to `default` when the account or OS does not offer `auto`.
-    fn agy_native_mode(&self) -> String {
+    /// Antigravity accepts edits and runs commands inside its own sandbox without asking. Not
+    /// `auto`: that mode judges a request to leave the sandbox itself and may run it, while in any
+    /// other mode the request comes here and is refused. `default` when `accept-edits` is missing.
+    fn agy_mode(&self) -> String {
         if self
             .mode_values()
             .iter()
-            .any(|option| option.value == "auto")
+            .any(|option| option.value == "accept-edits")
         {
-            "auto".into()
+            "accept-edits".into()
         } else {
             "default".into()
         }
@@ -1286,7 +1287,7 @@ impl AcpShared {
         if !self.agy_managed() {
             return Ok(());
         }
-        let target = self.agy_native_mode();
+        let target = self.agy_mode();
         let mode = || {
             self.config
                 .lock()
@@ -1818,7 +1819,7 @@ impl AcpShared {
             .and_then(Value::as_str)
             .unwrap_or("tool");
         // This permits only delivery to our MCP handlers (`run_outside_sandbox` / `monitor_add`).
-        // The server side re-checks the live turn, CLI whitelist, Ataraxia sandbox and reviewer.
+        // The server side re-checks the live turn, the workspace sandbox and the reviewer.
         if host_shell_request(self.dialect, &tool_call, self.only_app_servers) {
             drop(state);
             if self.app_api
@@ -1879,6 +1880,18 @@ impl AcpShared {
             {
                 drop(state);
                 self.reject_once(&queued.rpc_id, &queued.options);
+                // ACP's rejection says nothing: the host shows why and tells the agent. An
+                // investigation is refused quietly, as it never writes.
+                if !self.read_only {
+                    let command = queued
+                        .detail
+                        .strip_prefix("Allow running: ")
+                        .unwrap_or(&queued.detail);
+                    (self.emit)(BackendEvent::Refused {
+                        turn_id,
+                        reason: crate::evaluator::sandbox_escape_refusal(command),
+                    });
+                }
                 return;
             }
             if self.auto_review
