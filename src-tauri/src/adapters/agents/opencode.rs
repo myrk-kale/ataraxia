@@ -188,7 +188,11 @@ impl AgentBackend for OpenCodeBackend {
             }
         }
         let (path_guard, clean_path) = super::sandbox::filtered_path(&allowed_clis)?;
-        let extra_ro_binds = vec![path_guard.path().to_path_buf()];
+        let mut extra_ro_binds = vec![path_guard.path().to_path_buf()];
+        if matches!(self.launcher, Launcher::Fixed { .. }) {
+            // A test's fixture script lives in the checkout, under the home the sandbox hides.
+            extra_ro_binds.extend(args.iter().map(PathBuf::from).filter(|path| path.is_file()));
+        }
         env.retain(|(key, _)| key != "PATH");
         env.push(("PATH".into(), clean_path));
         temp_guards.push(path_guard);

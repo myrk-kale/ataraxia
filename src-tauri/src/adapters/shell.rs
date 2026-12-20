@@ -287,7 +287,12 @@ mod tests {
                 std::slice::from_ref(&secret_dir),
             )
             .unwrap();
-        assert_ne!(finish(blocked_write.as_mut()), Some(0));
+        let write_outcome = finish(blocked_write.as_mut());
+        // Seatbelt refuses the write; bwrap lets it land on the sandbox's own tmpfs, which is gone
+        // with the process, so on Linux only the host matters.
+        #[cfg(target_os = "macos")]
+        assert_ne!(write_outcome, Some(0));
+        let _ = write_outcome;
         assert!(!root_path.join("leak.txt").exists());
     }
 }
