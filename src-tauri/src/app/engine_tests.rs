@@ -3828,6 +3828,7 @@ fn a_condition_that_can_never_match_ends_by_timeout_and_still_wakes_the_chat() {
         .unwrap();
     let message = monitor_message(&w);
     assert!(message.contains("timed out"), "{message}");
+    assert!(message.contains("register a new monitor"), "{message}");
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
@@ -3963,6 +3964,24 @@ fn a_chat_holds_a_few_monitors_and_an_empty_command_is_refused() {
     for monitor in w.engine.monitors(w.session.id) {
         w.engine.monitor_cancel(w.session.id, &monitor.id).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_runs_twenty_minutes_at_most_and_a_longer_wait_is_cut_to_that() {
+    let (w, _) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "",
+    });
+    assert_eq!(super::monitor::MAX_TIMEOUT_SECS, 20 * 60);
+    // The agent registers a new monitor when this one times out and it is still waiting.
+    let long = w
+        .engine
+        .monitor_add(w.session.id, spec("sleep 999", false, 4 * 3600))
+        .unwrap();
+    assert_eq!(long.timeout_secs, super::monitor::MAX_TIMEOUT_SECS);
+    w.engine.monitor_cancel(w.session.id, &long.id).unwrap();
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 

@@ -12,6 +12,10 @@ are the section of this file for its version.
 - A refusal (by the evaluator, the sandbox or the developer) no longer reads as a reason to stop: every harness is told to carry on with the rest of the task and to list what was refused at the end of its reply. Claude gets this with each denied tool call instead of a bare "denied".
 - The agent prompt now says that CLIs needing a login or network, and reads or writes outside the workspace, go through `run_outside_sandbox`.
 
+### Changed
+
+- A monitor runs for at most 20 minutes (was 4 hours), and 20 is the default. A longer request is cut to 20. When one times out, the agent is told to register a new monitor if what it waits for is still on its way.
+
 ## [0.50.0] - 2026-12-20
 
 ### Added

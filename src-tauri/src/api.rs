@@ -1148,7 +1148,11 @@ impl ApiService {
                 description: arg_str(args, "description"),
                 until: args.get("until").and_then(Value::as_bool).unwrap_or(false),
                 interval_secs: number("interval_seconds", 15.0)?.round() as i64,
-                timeout_secs: (number("timeout_minutes", 30.0)? * 60.0).round() as i64,
+                timeout_secs: (number(
+                    "timeout_minutes",
+                    (crate::app::monitor::MAX_TIMEOUT_SECS / 60) as f64,
+                )? * 60.0)
+                    .round() as i64,
             },
         )?;
         Ok(json!(monitor))

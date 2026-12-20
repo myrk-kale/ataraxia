@@ -1100,7 +1100,7 @@ impl ApiService {
                             "description": { "type": "string", "description": "Short label shown to the developer." },
                             "until": { "type": "boolean", "description": "True when the command is a check re-run every interval_seconds until exit code 0." },
                             "interval_seconds": { "type": "number", "minimum": 2, "maximum": 3600, "description": "Interval for until=true (default 15)." },
-                            "timeout_minutes": { "type": "number", "minimum": 1, "maximum": 240, "description": "Timeout in minutes (default 30)." }
+                            "timeout_minutes": { "type": "number", "minimum": 1, "maximum": 20, "description": "Timeout in minutes (default and most 20). Still waiting when it times out? Register a new monitor." }
                         }),
                         &["command"],
                         false,
