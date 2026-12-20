@@ -6,6 +6,21 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-20
+
+### Added
+
+- Plan & Execute chat mode beside the message box: the agent explores the codebase and produces a structured plan
+  with an overview, assumptions, explicit non-goals, semantic steps (each scoped to at most 7 non-mechanical files),
+  and visual HTML diagrams rendered in a sandboxed iframe with preview, fullscreen, and source views.
+- Inline plan review before execution: select any text inside the plan card to attach comments (carrying the section
+  context) and ask for revisions, or approve the plan to let the agent execute step by step autonomously.
+- Virtual PRs for every completed step: Ataraxia snapshots each repository around every step so you can inspect
+  per-step file lists, side-by-side diffs, and add inline diff comments right back into the chat, followed by a final
+  integration pass and review summary.
+- End-to-end Playwright test suite covering the desktop shell, chat, spaces, drawers, Settings, the workspace terminal,
+  and the Remote PWA over a local Wrangler signaling relay with virtual WebAuthn PRF. The suite runs in CI on pull requests.
+
 ## [0.50.1] - 2026-12-20
 
 ### Fixed

@@ -169,7 +169,7 @@ test.describe("Desktop spaces, drawers and panels", () => {
     // Terminal panel via Ctrl+`.
     await page.keyboard.press("Control+Backquote");
     const terminal = page.getByRole("region", { name: "Terminal" });
-    await expect(terminal).toBeVisible();
+    await expect(terminal.getByText("Workspace sandbox · archipelago-backend", { exact: true })).toBeVisible();
     await terminal.getByRole("button", { name: "Close terminal" }).click();
     await expect(terminal).toBeHidden();
 

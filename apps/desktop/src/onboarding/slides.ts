@@ -313,6 +313,30 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "manager-delegates" },
   },
   {
+    id: "plan-and-execute",
+    eyebrow: "Plan & Execute",
+    title: "Plan first, review before a line changes",
+    problem: "A large change started straight from a prompt is hard to steer once the agent is ten files in.",
+    points: [
+      "Pick Plan & Execute beside the message box: the agent maps the change into small semantic steps before editing",
+      "Select any part of the plan to leave comments and ask for revisions, or open its HTML diagrams fullscreen",
+      "Approve the plan to let the agent carry out each step on its own",
+    ],
+    visual: { scene: "plan-and-execute" },
+  },
+  {
+    id: "virtual-prs",
+    eyebrow: "Plan & Execute",
+    title: "One Virtual PR for every step",
+    problem: "Reviewing one giant diff at the end hides which change belonged to which part of the plan.",
+    points: [
+      "Ataraxia snapshots each repository around every step and turns each completed step into a Virtual PR",
+      "Open any step to inspect its files side by side and attach comments to specific lines right from the chat",
+      "When all steps finish, an integration pass runs the final checks and hands you the full summary",
+    ],
+    visual: { scene: "virtual-prs" },
+  },
+  {
     id: "yours",
     eyebrow: "Make it yours",
     title: "Quick to move, easy on the eyes",
