@@ -192,23 +192,19 @@ impl Confinement {
         }
 
         // Mask sensitive OS binaries and common distro-installed third-party CLIs under /usr/bin
-        // and /bin unless explicitly allowed.
-        for bin in policy::SENSITIVE_SYSTEM_BINARIES
+        // and /bin unless explicitly allowed. bwrap cannot mount over a symlink whose target is an
+        // absolute path (Ubuntu 26.04 links `/usr/bin/sudo` to `/etc/alternatives/sudo`), so the
+        // mask goes on the file the link finally points to; `/bin` is usually `/usr/bin` too.
+        let masked: BTreeSet<PathBuf> = policy::SENSITIVE_SYSTEM_BINARIES
             .iter()
             .chain(policy::LINUX_DISTRO_CLIS)
-        {
-            if !policy::is_allowed(&self.allowed_clis, bin) {
-                for base in ["/usr/bin", "/bin"] {
-                    let candidate = Path::new(base).join(bin);
-                    if candidate.exists() {
-                        wrapped.extend([
-                            "--ro-bind".into(),
-                            "/dev/null".into(),
-                            path_arg(&candidate)?,
-                        ]);
-                    }
-                }
-            }
+            .filter(|bin| !policy::is_allowed(&self.allowed_clis, bin))
+            .flat_map(|bin| ["/usr/bin", "/bin"].map(|base| Path::new(base).join(bin)))
+            .filter(|candidate| candidate.exists())
+            .map(|candidate| real(&candidate))
+            .collect();
+        for target in masked {
+            wrapped.extend(["--ro-bind".into(), "/dev/null".into(), path_arg(&target)?]);
         }
 
         wrapped.push("--".into());
