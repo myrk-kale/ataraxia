@@ -346,7 +346,9 @@ impl Engine {
                         }
                     } else {
                         if let Err(error) = self.summarize_changes(session_id, turn_id) {
-                            eprintln!("ataraxia: could not list the files the agent changed: {error}");
+                            eprintln!(
+                                "ataraxia: could not list the files the agent changed: {error}"
+                            );
                         }
                         // The judges read the whole change once it is over.
                         if ok {
