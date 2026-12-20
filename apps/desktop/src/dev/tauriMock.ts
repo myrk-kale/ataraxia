@@ -393,9 +393,50 @@ function emit(event: string, payload: unknown) {
 }
 
 let devJobs: Job[] = [];
+let devSessionCounter = sessions.length;
+let devRemoteEnabled = false;
+const devCliPolicy: { defaults: string[]; global: string[]; workspace: Record<string, string[]> } = {
+  defaults: ["git", "cargo", "pnpm", "node"],
+  global: ["gh"],
+  workspace: { ws1: ["pytest"] },
+};
+let devAutocomplete = { enabled: true, languages: ["en"], learn: true, symbols: true, phrases: true };
 
 function handle(cmd: string, args?: Record<string, unknown>): unknown {
   switch (cmd) {
+    case "window_label": return "main";
+    case "command_policy": {
+      const ws = (args?.workspaceId as string | null) ?? null;
+      return { defaults: devCliPolicy.defaults, global: devCliPolicy.global, workspace: ws ? (devCliPolicy.workspace[ws] ?? []) : [] };
+    }
+    case "command_policy_save": {
+      const clis = ((args?.clis as string[]) ?? []).map((item) => item.trim()).filter(Boolean);
+      if (args?.scope === "workspace" && args?.workspaceId) {
+        devCliPolicy.workspace[String(args.workspaceId)] = clis;
+      } else {
+        devCliPolicy.global = clis;
+      }
+      return clis;
+    }
+    case "command_policy_check": {
+      const command = String(args?.command ?? "").trim();
+      const first = command.split(/\s+/)[0] ?? "";
+      const allowed = new Set([...devCliPolicy.defaults, ...((args?.clis as string[]) ?? [])]);
+      return !first ? "Enter a command to check." : allowed.has(first) ? `Allowed. \`${first}\` is in the allowed CLI list.` : `Blocked. \`${first}\` is not in the allowed CLI list.`;
+    }
+    case "autocomplete_settings": return devAutocomplete;
+    case "autocomplete_set_settings": devAutocomplete = { ...devAutocomplete, ...(args?.settings as typeof devAutocomplete) }; return devAutocomplete;
+    case "autocomplete_languages": return [{ code: "en", name: "English" }, { code: "pt", name: "Português" }, { code: "es", name: "Español" }];
+    case "autocomplete_forget": return null;
+    case "remote_enabled": return devRemoteEnabled;
+    case "remote_set_enabled": devRemoteEnabled = Boolean(args?.on); return null;
+    case "agent_resolve_permission": {
+      const sessionId = (args?.sessionId as string) ?? "s1";
+      chat.pendingPermission = null;
+      chat.status = "ready";
+      emit("agent://event", { type: "status", sessionId, status: "ready" });
+      return null;
+    }
     case "automations_list": return devJobs;
     case "automation_save": {
       const draft = args?.draft as JobDraft;
@@ -406,11 +447,14 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     }
     case "automation_delete": devJobs = devJobs.filter((item) => item.id !== args?.id); return null;
     case "automation_stop": devJobs = devJobs.map((item) => item.id === args?.id ? { ...item, enabled: false } : item); return null;
-    case "multitask_roster": return [
-      { sessionId: "s2", crewId: "c1", manager: "s1", role: "worker", reported: false },
-      { sessionId: "s3", crewId: "c1", manager: "s1", role: "worker", reported: false },
-      { sessionId: "s4", crewId: "c1", manager: "s1", role: "worker", reported: true },
-    ];
+    case "multitask_roster":
+      return new URLSearchParams(window.location.search).get("workbench") === "empty"
+        ? []
+        : [
+            { sessionId: "s2", crewId: "c1", manager: "s1", role: "worker", reported: false },
+            { sessionId: "s3", crewId: "c1", manager: "s1", role: "worker", reported: false },
+            { sessionId: "s4", crewId: "c1", manager: "s1", role: "worker", reported: true },
+          ];
     case "agent_write_handoff": return { byModel: true };
     case "core_status": return "ready";
     case "speech_status": return { ready: false, engine: "built-in Whisper", streaming: true, needs_model: true, downloading: false, model: "fast", model_megabytes: 190, model_url: "", models: [{ id: "fast", name: "Fast (small)", megabytes: 190, downloaded: false }, { id: "accurate", name: "Accurate (large-v3-turbo)", megabytes: 574, downloaded: false }], problem: null, command: "", language: "", languages: [{ code: "", name: "Detect it" }, { code: "en", name: "English" }, { code: "pt", name: "Português" }] };
@@ -543,6 +587,7 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "agent_repository_mcp_approval": return null;
     case "agent_trust_repository_mcp": return null;
     case "agent_start_session": return null;
+    case "agent_list_mcp_composer_items": return [];
     case "agent_list_composer_resources": {
       const activeSession = sessions.find((item) => item.id === args?.sessionId) ?? session;
       const capabilities = providers.find((item) => item.kind === activeSession.provider)?.capabilities;
@@ -763,11 +808,33 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
       }
       return view();
     }
+    case "workspace_go_to_branch": {
+      const target = worktrees.find((item) => item.id === args?.worktreeId) ?? worktrees[0]!;
+      target.branch = String(args?.name ?? target.branch ?? "main");
+      return view();
+    }
     case "workspace_bootstrap":
     case "workspace_select_worktree":
-    case "workspace_create_session":
     case "workspace_fork_session":
     case "workspace_open_repository": return view();
+    case "workspace_create_session": {
+      const id = `s${++devSessionCounter}`;
+      const created = {
+        ...session,
+        id,
+        repository_id: (args?.repositoryId as string) ?? snapshot.selected_repository_id ?? "r1",
+        worktree_id: (args?.worktreeId as string) ?? snapshot.selected_worktree_id ?? "w1",
+        provider: (args?.provider as string) ?? "claude",
+        title: "New chat",
+        status: "ready",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        last_opened_at: new Date().toISOString(),
+      };
+      snapshot.sessions.unshift(created);
+      snapshot.selected_session_id = id;
+      return view();
+    }
     case "workspace_delete_session": {
       const index = snapshot.sessions.findIndex((item) => item.id === args?.sessionId);
       if (index >= 0) {
