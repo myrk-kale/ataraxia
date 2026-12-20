@@ -240,6 +240,25 @@ const SENSITIVE_ENV_PREFIXES: &[(&str, &[&str])] = &[
     ("TF_VAR_", &["terraform", "tofu"]),
 ];
 
+/// A token a CLI keeps in the OS keychain, which sandboxed commands never read. When the CLI is
+/// allowed and none of `set_by` is in the environment, the host asks the CLI for its token before
+/// confining the command and passes it in `env`: the command gets that one token, not the keychain.
+pub struct KeychainToken {
+    pub cli: &'static str,
+    pub args: &'static [&'static str],
+    pub env: &'static str,
+    pub set_by: &'static [&'static str],
+}
+
+/// `gh auth login` stores the token in the keychain on macOS and keeps only the account in
+/// `~/.config/gh/hosts.yml`, so a sandboxed `gh` reads the account and fails with HTTP 401.
+pub const KEYCHAIN_TOKENS: &[KeychainToken] = &[KeychainToken {
+    cli: "gh",
+    args: &["auth", "token"],
+    env: "GH_TOKEN",
+    set_by: &["GH_TOKEN", "GITHUB_TOKEN"],
+}];
+
 /// Sensitive paths under the user's home that are never unlocked by any CLI approval (OS keychains
 /// and harness authentication stores).
 pub const ALWAYS_DENIED_SECRETS: &[&str] = &[
