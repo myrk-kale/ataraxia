@@ -1,9 +1,9 @@
-import { MessageSquare, Users } from "lucide-react";
+import { ClipboardList, MessageSquare, Users } from "lucide-react";
 import type { ReactNode } from "react";
 import { QuietSelect, type SelectOption } from "../ui/QuietSelect";
 
 /** How the chat works from the next message on. Chat is the default; a new mode is one more entry here. */
-export type ChatMode = "chat" | "multitask";
+export type ChatMode = "chat" | "multitask" | "plan_execute";
 
 type ModeInfo = { label: string; description: string; icon: ReactNode };
 
@@ -13,6 +13,11 @@ const MODES: Record<ChatMode, ModeInfo> = {
     description: "One agent works on what you ask.",
     icon: <MessageSquare size={12} />,
   },
+  plan_execute: {
+    label: "Plan & Execute",
+    description: "Plans semantic steps you can review and comment on, executes autonomously, and delivers isolated Virtual PRs.",
+    icon: <ClipboardList size={12} />,
+  },
   multitask: {
     label: "Multitask",
     description: "Splits a big change among agents that work in parallel, each in a worktree of its own. They appear beside this chat's subagents.",
@@ -20,7 +25,7 @@ const MODES: Record<ChatMode, ModeInfo> = {
   },
 };
 
-const ORDER: readonly ChatMode[] = ["chat", "multitask"];
+const ORDER: readonly ChatMode[] = ["chat", "plan_execute", "multitask"];
 
 /** Why the choice cannot be made, when it cannot: the whole selector is locked. */
 export type ModeLock = { kind: "worker" };

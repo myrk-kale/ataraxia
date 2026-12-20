@@ -295,6 +295,7 @@ export type InsightEvent =
   | { type: "schedules"; sessionId: SessionId; schedules: Schedule[] }
   | { type: "monitors"; sessionId: SessionId; monitors: Monitor[] }
   | { type: "checklist"; sessionId: SessionId; items: ChecklistItem[] }
+  | { type: "planExecute"; sessionId: SessionId }
   | { type: "memories" }
   | { type: "workbench"; workspaceId: WorkspaceId }
   | { type: "sessions"; workspaceId: WorkspaceId }

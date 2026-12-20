@@ -71,6 +71,21 @@ import { Hero } from "./Hero";
 import { useWritingHandoff, writeHandoffNow } from "../lib/handoff";
 import { useChangeSummaries } from "../lib/useChangeSummaries";
 import { useChecks } from "../lib/useChecks";
+import {
+  formatApprovalPrompt,
+  formatComposerReferencesPrompt,
+  formatPlanCommentsPrompt,
+  loadPlanComments,
+  planExecuteApprove,
+  planExecuteEnd,
+  planExecuteStart,
+  savePlanComments,
+  usePlanExecute,
+  type ComposerReference,
+  type ComposerReferenceDraft,
+  type PlanComment,
+  type PlanRun,
+} from "../lib/planExecute";
 import { Loader } from "./Loader";
 import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
@@ -98,6 +113,11 @@ import { loadClosedSubagents, saveClosedSubagents } from "./closedSubagents";
 import { announceSettled, markDraftChat } from "./draftChats";
 import { PermissionPrompt } from "./PermissionPrompt";
 import { ChangesCard } from "./ChangesCard";
+import { PlanCard } from "./PlanCard";
+import { PlanComposerBar } from "./PlanComposerBar";
+import { PlanExecuteBar } from "./PlanExecuteBar";
+import { PlanProgressCard } from "./PlanProgressCard";
+import { VirtualPrsCard } from "./VirtualPrsCard";
 import { VirtualTranscript } from "./VirtualTranscript";
 import { takesBack, withTakenBack } from "./takeBack";
 import { isUpwardKey, stickAfterScroll } from "./stick";
@@ -273,6 +293,38 @@ export function ChatPanel({
     },
   });
   const [switchingMode, setSwitchingMode] = useState(false);
+  const [planCommentsState, setPlanCommentsState] = useState(() => ({
+    id: sessionId,
+    items: loadPlanComments(sessionId),
+  }));
+  const planComments =
+    planCommentsState.id === sessionId ? planCommentsState.items : loadPlanComments(sessionId);
+  const setPlanComments = useCallback(
+    (updater: PlanComment[] | ((current: PlanComment[]) => PlanComment[])) => {
+      setPlanCommentsState((prev) => {
+        const current = prev.id === sessionId ? prev.items : loadPlanComments(sessionId);
+        const next = typeof updater === "function" ? updater(current) : updater;
+        savePlanComments(sessionId, next);
+        return { id: sessionId, items: next };
+      });
+    },
+    [sessionId],
+  );
+  const [composerRefsState, setComposerRefsState] = useState<{
+    id: string;
+    items: ComposerReference[];
+  }>({ id: sessionId, items: [] });
+  const composerRefs = composerRefsState.id === sessionId ? composerRefsState.items : [];
+  const setComposerRefs = useCallback(
+    (updater: ComposerReference[] | ((current: ComposerReference[]) => ComposerReference[])) => {
+      setComposerRefsState((prev) => {
+        const current = prev.id === sessionId ? prev.items : [];
+        const next = typeof updater === "function" ? updater(current) : updater;
+        return { id: sessionId, items: next };
+      });
+    },
+    [sessionId],
+  );
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -608,13 +660,32 @@ export function ChatPanel({
     window.setTimeout(() => release(waiting.id), 1000);
   }
 
-  /** `now` skips the line: while the agent works, the message stops it and goes next. */
-  /** Chat is the default mode; Multitask makes this chat the manager of a run, and going back asks the run to end. */
+  /** Chat is the default mode; Plan & Execute and Multitask activate their respective chat flows. */
   async function changeMode(next: ChatMode) {
     setAttachNotice(null);
+    if (next === "plan_execute") {
+      if (multitask.state) {
+        setAttachNotice("End the active Multitask run before switching to Plan & Execute.");
+        return;
+      }
+      setSwitchingMode(true);
+      try {
+        await planExecuteStart(sessionId);
+        planExecute.reload();
+      } catch (err) {
+        setAttachNotice(errorText(err));
+      } finally {
+        setSwitchingMode(false);
+      }
+      return;
+    }
     if (next === "multitask") {
       setSwitchingMode(true);
       try {
+        if (planExecute.active) {
+          await planExecuteEnd(sessionId);
+          planExecute.reload();
+        }
         multitask.set(await multitaskStart(sessionId));
       } catch (err) {
         setAttachNotice(errorText(err));
@@ -623,7 +694,117 @@ export function ChatPanel({
       }
       return;
     }
+    if (planExecute.active) {
+      setSwitchingMode(true);
+      try {
+        await planExecuteEnd(sessionId);
+        planExecute.reload();
+      } catch (err) {
+        setAttachNotice(errorText(err));
+      } finally {
+        setSwitchingMode(false);
+      }
+      return;
+    }
     await endRun.ask();
+  }
+
+  async function sendStructuredText(promptText: string) {
+    const trimmed = promptText.trim();
+    if (!trimmed) return;
+    setAttachNotice(null);
+    stickRef.current = true;
+    announceSettled(sessionId);
+    const direct = !busy;
+    const pendingId = direct ? `pending:${crypto.randomUUID()}` : null;
+    const before = state.status;
+    if (pendingId) {
+      dispatch({ type: "optimistic", id: pendingId, text: trimmed, images: [] });
+    }
+    try {
+      if (pendingId) {
+        await agentPrompt(sessionId, trimmed, []);
+      } else {
+        await inFlight.current.catch(() => undefined);
+        setQueue(await agentEnqueue(sessionId, trimmed, []));
+      }
+    } catch (err) {
+      if (pendingId) {
+        dispatch({ type: "rollback", id: pendingId, status: before });
+      }
+      dispatch({ type: "failed", message: errorText(err) });
+    }
+  }
+
+  function addPlanComment(comment: Omit<PlanComment, "id" | "createdAt">) {
+    setPlanComments((current) => [
+      ...current,
+      {
+        ...comment,
+        id: crypto.randomUUID(),
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+  }
+
+  function removePlanComment(id: string) {
+    setPlanComments((current) => current.filter((item) => item.id !== id));
+  }
+
+  function clearPlanComments() {
+    setPlanComments([]);
+  }
+
+  function addComposerReference(ref: ComposerReferenceDraft) {
+    setComposerRefs((current) => {
+      const duplicate = current.some((existing) => {
+        if (existing.kind !== ref.kind || existing.stepId !== ref.stepId || existing.runId !== ref.runId) {
+          return false;
+        }
+        if (existing.kind === "pr" && ref.kind === "pr") return true;
+        if (existing.kind === "file" && ref.kind === "file") return existing.path === ref.path;
+        if (existing.kind === "snippet" && ref.kind === "snippet") {
+          return existing.path === ref.path && existing.excerpt === ref.excerpt;
+        }
+        return false;
+      });
+      if (duplicate) return current;
+      return [...current, { ...ref, id: crypto.randomUUID() }];
+    });
+  }
+
+  function removeComposerReference(id: string) {
+    setComposerRefs((current) => current.filter((item) => item.id !== id));
+  }
+
+  async function handleResolvePlanComments() {
+    const activeRun = planExecute.active;
+    const targetComments = activeRun
+      ? planComments.filter((item) => item.runId === activeRun.id)
+      : planComments;
+    if (targetComments.length === 0) return;
+    const planTitle = activeRun?.plan?.title ?? "Plan";
+    const version = activeRun?.plan?.version ?? targetComments[0].version;
+    const extraNote = draftRef.current;
+    const formatted = formatPlanCommentsPrompt(planTitle, version, targetComments, extraNote);
+    setPlanComments((current) =>
+      activeRun ? current.filter((item) => item.runId !== activeRun.id) : [],
+    );
+    setDraft("");
+    await sendStructuredText(formatted);
+  }
+
+  async function handleApprovePlan(run: PlanRun) {
+    if (!run.plan) return;
+    setAttachNotice(null);
+    try {
+      await planExecuteApprove(sessionId, run.id);
+      planExecute.reload();
+      setPlanComments((current) => current.filter((item) => item.runId !== run.id));
+      await sendStructuredText(formatApprovalPrompt(run.plan.title, run.steps.length));
+    } catch (err) {
+      setAttachNotice(errorText(err));
+    }
   }
 
   async function send(now = false) {
@@ -766,12 +947,16 @@ export function ChatPanel({
       }
       return;
     }
+    const sendingRefs = activeSubagent ? [] : composerRefs;
     if (
-      (!text && sending.length === 0) ||
+      (!text && sending.length === 0 && sendingRefs.length === 0) ||
       (activeBtwSubagent && activeSubagent?.status === "running") ||
       (busy && !queues && !activeBtwSubagent)
     ) {
       return;
+    }
+    if (sendingRefs.length > 0) {
+      text = formatComposerReferencesPrompt(sendingRefs, text);
     }
     const resolveSkill = commandName && commandName !== "compact" && !commandName.startsWith("mcp__");
     const resolveGlobs = /@(?:"[^"]*[*?][^"]*"|[^\s]*[*?][^\s]*)/.test(text);
@@ -797,6 +982,7 @@ export function ChatPanel({
     }
     setDraft("");
     setAttachments([]);
+    setComposerRefs([]);
     setAttachNotice(null);
     stickRef.current = true;
     // The first message makes a chat made with + a chat for good.
@@ -1112,6 +1298,14 @@ export function ChatPanel({
 
   const decisionReview = useDecisions(!bare && state.loaded ? sessionId : null);
   const changeSummaries = useChangeSummaries(!bare && state.loaded ? sessionId : null);
+  const planExecute = usePlanExecute(!bare && state.loaded ? sessionId : null);
+  const activePlanComments = useMemo(
+    () =>
+      planExecute.active
+        ? planComments.filter((item) => item.runId === planExecute.active?.id)
+        : [],
+    [planComments, planExecute.active],
+  );
   const checks = useChecks(!bare && state.loaded ? sessionId : null);
   // The checks sit in the empty side of the chat when the window leaves room for them beside the
   // transcript (780px) and the turn rail; otherwise they are a button in the header.
@@ -1123,8 +1317,9 @@ export function ChatPanel({
       decisionReview.decisions,
       decisionActivity,
       changeSummaries,
+      planExecute.runs,
     ),
-    [state.items, state.restoredCount, decisionReview.decisions, decisionActivity, changeSummaries],
+    [state.items, state.restoredCount, decisionReview.decisions, decisionActivity, changeSummaries, planExecute.runs],
   );
   const subagentRows = useMemo(
     () => (activeSubagent ? toRows(activeSubagent.items, -1) : []),
@@ -1327,6 +1522,24 @@ export function ChatPanel({
                 rows={rows}
                 onFork={onNewSession ? forkFromReply : undefined}
                 renderChanges={(row) => <ChangesCard latest={row.latest} sessionId={sessionId} summary={row.changes} />}
+                renderPlan={(row) => (
+                  <PlanCard
+                    busy={busy}
+                    comments={planComments}
+                    run={row.planRun}
+                    onAddComment={addPlanComment}
+                    onExecute={(run) => void handleApprovePlan(run)}
+                    onRemoveComment={removePlanComment}
+                  />
+                )}
+                renderPlanProgress={(row) => <PlanProgressCard run={row.progressRun} />}
+                renderVirtualPrs={(row) => (
+                  <VirtualPrsCard
+                    run={row.virtualPrsRun}
+                    sessionId={sessionId}
+                    onAddReference={addComposerReference}
+                  />
+                )}
                 renderDecisions={(row) => (
                   <DecisionsCard
                     review={decisionReview}
@@ -1508,6 +1721,11 @@ export function ChatPanel({
         {activeSubagent ? null : (
           <>
             <MultitaskBar state={multitask.state} ending={endRun} onOpenManager={onOpenChat} />
+            <PlanExecuteBar
+              ending={switchingMode}
+              run={planExecute.active}
+              onEnd={() => void changeMode("chat")}
+            />
             <WaitingMonitors
               monitors={monitors}
               onCancel={(id) => {
@@ -1546,6 +1764,16 @@ export function ChatPanel({
             silence={dictation.silence}
             state={dictation.state}
           />
+          {activeSubagent ? null : (
+            <PlanComposerBar
+              comments={activePlanComments}
+              disabled={!state.loaded}
+              references={composerRefs}
+              onClearComments={clearPlanComments}
+              onRemoveReference={removeComposerReference}
+              onResolveComments={() => void handleResolvePlanComments()}
+            />
+          )}
           <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />
           <div className="relative">
           {completion ? <div ref={completionRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-body [overflow-wrap:anywhere]"><span className="invisible">{draft}</span><span className="text-cg-muted">{completion}</span></div> : null}
@@ -1566,9 +1794,15 @@ export function ChatPanel({
                   : "This provider cannot message a subagent"
                 : queues
                   ? "Queue a message for when the agent finishes…"
-                  : multitask.state?.role === "manager"
-                    ? "Say what you want done: it is split among agents that work in parallel…"
-                    : `Ask ${MAIN_AGENT} to change something…`
+                  : composerRefs.length > 0
+                    ? "Ask about the referenced Virtual PRs or request follow-up changes…"
+                    : planExecute.active?.phase === "idle" || planExecute.active?.phase === "planning"
+                      ? "Describe what you want to plan and build…"
+                      : planExecute.active?.phase === "refining"
+                        ? "Refine the plan, or select text in the plan to queue comments…"
+                        : multitask.state?.role === "manager"
+                          ? "Say what you want done: it is split among agents that work in parallel…"
+                          : `Ask ${MAIN_AGENT} to change something…`
             }
             rows={2}
             value={draft}
@@ -1637,15 +1871,15 @@ export function ChatPanel({
               <ModeSelect
                 busy={switchingMode || endRun.asking || !state.loaded}
                 lock={multitask.state?.role === "worker" ? { kind: "worker" } : undefined}
-                mode={multitask.state ? "multitask" : "chat"}
+                mode={multitask.state ? "multitask" : planExecute.active ? "plan_execute" : "chat"}
                 onChange={(mode) => void changeMode(mode)}
               />
               {/* Nothing to send, nothing to offer: the two buttons come with the first word. */}
-              {queues && (draft.trim() !== "" || attachments.length > 0) ? (
+              {queues && (draft.trim() !== "" || attachments.length > 0 || composerRefs.length > 0) ? (
                 <>
                   <button
                     className="flex h-[29px] items-center gap-1.5 rounded-cg-md border border-cg-line-strong px-2.5 text-small text-cg-muted-strong hover:bg-cg-line hover:text-cg-ink disabled:cursor-not-allowed disabled:opacity-60"
-                    disabled={draft.trim() === "" && attachments.length === 0}
+                    disabled={draft.trim() === "" && attachments.length === 0 && composerRefs.length === 0}
                     title="Stop the agent and send this message next (Ctrl/⌘ Enter)"
                     type="button"
                     onClick={() => void send(true)}
@@ -1655,7 +1889,7 @@ export function ChatPanel({
                   </button>
                   <button
                     className="flex h-[29px] items-center gap-1.5 rounded-cg-md border border-cg-line-strong px-2.5 text-small text-cg-muted-strong hover:bg-cg-line hover:text-cg-ink disabled:cursor-not-allowed disabled:opacity-60"
-                    disabled={draft.trim() === "" && attachments.length === 0}
+                    disabled={draft.trim() === "" && attachments.length === 0 && composerRefs.length === 0}
                     title="Add to the queue (Enter)"
                     type="submit"
                   >

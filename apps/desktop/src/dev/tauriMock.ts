@@ -927,6 +927,25 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     ];
     case "monitor_list": return [];
     case "monitor_cancel": return null;
+    case "plan_execute_list": return [];
+    case "plan_execute_start": {
+      const sessionId = (args?.sessionId as string) ?? "s1";
+      return {
+        id: "pe-mock-1",
+        sessionId,
+        phase: "idle",
+        plan: null,
+        steps: [],
+        planTurnId: null,
+        reviewTurnId: null,
+        integrationSummary: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+    }
+    case "plan_execute_end": return null;
+    case "plan_execute_approve": return null;
+    case "plan_execute_diff": return "";
     case "agent_queue_remove": {
       const sessionId = (args?.sessionId as string) ?? "s1";
       const queue = stateOf(sessionId);
