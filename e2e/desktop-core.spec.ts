@@ -170,6 +170,7 @@ test.describe("Desktop core shell, navigation and workspace flows", () => {
     // Dedicated companion pet window renders cleanly on `?pet`.
     await page.goto("/?pet");
     await expect(page.locator(".pet-window")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Press to pet it/ })).toBeVisible();
 
     expect(errors).toEqual([]);
   });

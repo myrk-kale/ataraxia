@@ -894,6 +894,10 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
       }
       return null;
     }
+    case "plugin:window|scale_factor": return 1;
+    case "plugin:window|available_monitors": return [];
+    case "plugin:window|primary_monitor": return null;
+    case "plugin:window|cursor_position": return { x: 0, y: 0 };
     case "agent_prompt": {
       // A prompt starts the conversation: the user's message appears, as the real host reports it.
       const sessionId = (args?.sessionId as string) ?? "s1";
@@ -1059,7 +1063,12 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
 
 let callbackId = 0;
 const w = window as unknown as Record<string, unknown>;
+const windowLabel = new URLSearchParams(window.location.search).has("pet") ? "pet" : "main";
 w.__TAURI_INTERNALS__ = {
+  metadata: {
+    currentWindow: { label: windowLabel },
+    currentWebview: { label: windowLabel },
+  },
   invoke: (cmd: string, args?: Record<string, unknown>) => Promise.resolve(handle(cmd, args)),
   transformCallback: (callback: (event: unknown) => void) => {
     callbacks.set(++callbackId, callback);
