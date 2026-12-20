@@ -719,7 +719,13 @@ mod tests {
     #[test]
     fn detects_disallowed_clis_in_shell_commands() {
         let base: Vec<String> = DEFAULT_CLIS.iter().map(|s| (*s).to_string()).collect();
-        let workspace = [PathBuf::from("/work/repo")];
+        // An absolute path needs a drive on Windows.
+        let root = if cfg!(windows) {
+            "C:/work/repo"
+        } else {
+            "/work/repo"
+        };
+        let workspace = [PathBuf::from(root)];
         assert_eq!(
             first_disallowed_cli("git status && cargo test", &base, &workspace),
             None
@@ -733,7 +739,7 @@ mod tests {
             None
         );
         assert_eq!(
-            first_disallowed_cli("/work/repo/scripts/check.sh", &base, &workspace),
+            first_disallowed_cli(&format!("{root}/scripts/check.sh"), &base, &workspace),
             None
         );
         assert_eq!(
