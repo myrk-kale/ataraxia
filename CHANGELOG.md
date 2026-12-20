@@ -9,6 +9,8 @@ are the section of this file for its version.
 ### Fixed
 
 - Codex chats failed to start with "askForApproval.granular requires experimentalApi capability". Ataraxia now declares the `experimentalApi` capability when it connects to the Codex app-server.
+- A refusal (by the evaluator, the sandbox or the developer) no longer reads as a reason to stop: every harness is told to carry on with the rest of the task and to list what was refused at the end of its reply. Claude gets this with each denied tool call instead of a bare "denied".
+- The agent prompt now says that CLIs needing a login or network, and reads or writes outside the workspace, go through `run_outside_sandbox`.
 
 ## [0.50.0] - 2026-12-20
 

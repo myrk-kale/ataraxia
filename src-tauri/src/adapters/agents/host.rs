@@ -1391,7 +1391,7 @@ impl AgentHost {
         }
         if is_chat && !read_only && !is_command && guide_index.is_some() {
             sent.push_str(
-                "[CLI protocol] Check `list_allowed_clis` and call `request_cli_access` for missing CLIs. Use `run_outside_sandbox` for every OpenCode shell command or instead of native escalation.\n\n",
+                "[CLI protocol] CLIs that need network or a login, and reads or writes outside the workspace, run through the `run_outside_sandbox` MCP tool (also every OpenCode shell command), never a native escalation. Check `list_allowed_clis` and call `request_cli_access` for missing CLIs. A refusal does not end your turn: carry on and report it at the end.\n\n",
             );
         }
         sent.push_str(expanded.as_deref().unwrap_or(text));
