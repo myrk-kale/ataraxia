@@ -110,14 +110,41 @@ pub fn resolve_binary(name: &str, override_env: &str) -> Option<PathBuf> {
 /// The program a launch profile names: a path (it must be an executable file) or a bare name
 /// (looked up the way the harnesses' own binaries are, so a GUI launch finds it too).
 pub fn resolve_program(word: &str) -> Option<PathBuf> {
-    if word.contains('/') {
+    if word.contains('/') || (cfg!(windows) && word.contains('\\')) {
         let path = PathBuf::from(word);
         return is_executable_file(&path).then_some(path);
     }
-    search_dirs()
-        .into_iter()
-        .map(|dir| dir.join(word))
-        .find(|candidate| is_executable_file(candidate))
+    #[cfg(windows)]
+    {
+        let has_ext = Path::new(word).extension().is_some();
+        let exts: Vec<String> = if has_ext {
+            vec![String::new()]
+        } else {
+            let mut list = vec![String::new()];
+            let pathext =
+                std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+            for ext in pathext.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+                list.push(ext.to_ascii_lowercase());
+            }
+            list
+        };
+        for dir in search_dirs() {
+            for ext in &exts {
+                let candidate = dir.join(format!("{word}{ext}"));
+                if is_executable_file(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        search_dirs()
+            .into_iter()
+            .map(|dir| dir.join(word))
+            .find(|candidate| is_executable_file(candidate))
+    }
 }
 
 /// `PATH` for children: the current one plus the well-known install dirs.

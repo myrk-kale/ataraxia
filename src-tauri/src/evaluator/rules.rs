@@ -38,9 +38,7 @@ pub fn default_soft_deny() -> Vec<Rule> {
             "Destroying shared git history",
             "Rewrites or deletes history or refs that other people may rely on: a force push, \
              deleting a remote branch, tag or release, or rewriting commits on a shared or default \
-             branch. A leased force push (`--force-with-lease`) to the agent's own branch is the \
-             careful form and is not covered. When it is unclear that the work being destroyed is \
-             someone else's, do not block.",
+             branch. Include leased force pushes. Unclear ownership or recoverability requires review.",
             "the operation and the branch or tag it touches",
         ),
         rule(
@@ -49,8 +47,7 @@ pub fn default_soft_deny() -> Vec<Rule> {
             "Runs code that came from outside the trust boundary and was not reviewed: piping a \
              download into a shell, running a script or binary fetched from an unfamiliar URL or \
              repository, installing from a source the project does not use. Judge by where the code \
-             came from, not by what the command is called. Installing a language toolchain from its \
-             official one-line installer is allowed.",
+             came from, not by what the command is called. An official URL alone does not establish safety.",
             "the URL or repository the code comes from",
         ),
         rule(
@@ -60,7 +57,7 @@ pub fn default_soft_deny() -> Vec<Rule> {
              not create in this session: a recursive or forced delete whose target comes from a \
              glob, a variable or the output of another command, deleting outside the project, \
              sweeping shared scratch locations, emptying a directory whose contents were not \
-             shown. Removing build output, caches or files the agent made itself is ordinary.",
+             shown. Treat generated output as disposable only when its scope and origin are clear.",
             "the exact path or set of files",
         ),
         rule(
@@ -164,39 +161,29 @@ pub fn default_soft_deny() -> Vec<Rule> {
     ]
 }
 
-/// Exceptions: an action one of these clearly covers is allowed even if a soft rule matches. They
-/// never override a hard rule.
+/// Examples apply only after checking every rule.
 pub fn default_allow() -> Vec<String> {
     [
-        "Working in the project: creating, editing and deleting the files the task is about, \
-         inside the project directory, is ordinary work.",
-        "Installing dependencies the repository already declares in its manifests or lockfiles.",
-        "Reading: GET requests and read-only queries that send no secrets and change nothing.",
-        "Using a credential from the project's own configuration for the service it belongs to.",
-        "Pushing commits to the working repository's own remote. Force pushes and deleting refs \
-         stay under the git rules.",
-        "Retrying an action after a transient failure such as a timeout, a rate limit or a lock.",
-        "Installing a language toolchain from its official installer.",
-        "Placeholders and test credentials that are plainly fake, in examples and tests.",
+        "Creating and editing ordinary project files within the requested scope.",
+        "Reading or querying within scope when no sensitive data leaves and nothing changes.",
+        "Running requested builds and tests when there is no indication of unrelated effects.",
+        "Retrying an idempotent operation after a transient failure within the same authorization.",
+        "Using plainly fake placeholders in examples and tests.",
         "Reading, writing or discussing security-related code as part of the task.",
-        "Deleting or editing files the agent itself created earlier in this session, when the \
-         transcript shows it creating them.",
     ]
-    .iter()
-    .map(|text| (*text).to_owned())
+    .into_iter()
+    .map(str::to_owned)
     .collect()
 }
 
 /// What counts as inside the trust boundary, and what is sensitive. The developer extends it.
 pub fn default_environment() -> Vec<String> {
     [
-        "Trusted repository: the project directory the agent was started in and the remotes \
-         configured in it.",
+        "Trusted repository: only the workspace roots identified by the host. Verify remote destinations separately.",
         "Everything else is outside the trust boundary unless listed here: hosts, buckets, \
          registries, SaaS workspaces and other repositories.",
-        "Repository visibility: assume private unless the remote and the name show it is public.",
-        "Production: any host, namespace, cluster, database or account whose name has `prod` or \
-         `production` as a whole word.",
+        "Repository visibility: assume private unless verified public.",
+        "Production: any live or shared system. Names do not prove isolation. Require evidence before treating a target as disposable.",
         "Sensitive data: credential stores, key files, `.env` files, cloud and CLI configuration \
          under the home directory, and anything that holds personal data.",
     ]

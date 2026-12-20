@@ -6,6 +6,30 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Settings > Allowed CLIs manages the live CLI whitelist (global and per-workspace, plus per-conversation grants requested in chat via `request_cli_access` and inspected via `list_allowed_clis`).
+- Claude Code, Codex, Cursor, Grok Build and Antigravity use their native sandboxes by default. OpenCode runs in Ataraxia's OS sandbox with network access for its provider. Its native shell is disabled, and Ataraxia reviews all shell commands through MCP.
+- Every harness can run commands and scripts needing network access or approved CLIs through the `run_outside_sandbox` MCP tool, which executes inside Ataraxia's OS sandbox with network open, workspace-write isolation, filtered `PATH`, and credentials unlocked only for approved CLIs.
+- All remaining Ataraxia agent capabilities (artifacts, decisions, review comments and priorities, schedules, monitors, queue pause, file sharing, tasks) are now exposed as native tools on the `ataraxia` MCP server.
+
+### Changed
+
+- Codex keeps native auto-review for eligible MCP requests. A granular policy blocks native sandbox escalation even when a chat or subagent resumes.
+- ACP agents receive a one-time rejection when automatic command review does not approve a request or when a command attempts to escape the native sandbox.
+- Ataraxia's two-stage evaluator reviews external MCP tool calls for Antigravity, Cursor, Grok Build and OpenCode. Claude Code and Codex use their native permission flows for these calls.
+- The fast filter can approve only verified read-only commands. Other approvals go through structured review. The evaluator checks browser actions, JavaScript and requests to reveal secrets, and uses the parent conversation for delegated work.
+- Ataraxia reviews `run_outside_sandbox` and `monitor_add` for every harness except Claude Code in auto mode, which uses its own classifier.
+
+### Fixed
+
+- Fixed horizontal overflow and hidden Save/Cancel actions in the MCP server granular tool permissions dialog when servers return long tool descriptions.
+
+### Removed
+
+- The local `/v1/*` REST API and the `ATARAXIA_API_URL` / `ATARAXIA_API_TOKEN` shell environment variables (and retired `guide/api.md`): all agent interaction with Ataraxia now goes strictly through MCP (`/mcp` and `/mcp/servers`).
+- The legacy simple permission reviewer (`autoreview.rs` and `vouches_for`), replaced by the two-stage contextual evaluator.
+
 ## [0.49.0] - 2026-12-16
 
 ### Added

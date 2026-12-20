@@ -116,6 +116,23 @@ describe("the rule of an MCP server's tools", () => {
     expect(latest.names).toEqual(["drop_table"]);
   });
 
+  it("keeps long tool descriptions clamped and inside the dialog bounds", async () => {
+    invoke.mockResolvedValue([
+      {
+        name: "notion-fetch",
+        description:
+          "Long unbroken token block://12345678-90ab-4def-8234-567890abcdef/abcd?space_id=fedcba98-7654-4321-8fed-cba987654321&name=very-long-value",
+      },
+    ]);
+    await act(async () => root.render(<Harness start={{ mode: "allow", names: [] }} />));
+    const fieldset = host.querySelector("fieldset");
+    expect(fieldset?.className).toContain("min-w-0");
+    const description = host.querySelector("ul[aria-label='Tools'] li span.line-clamp-2");
+    expect(description).not.toBeNull();
+    expect(description?.className.split(/\s+/)).not.toContain("block");
+    expect(description?.className).toContain("[overflow-wrap:anywhere]");
+  });
+
   it("reloads the list from the server when asked", async () => {
     invoke.mockResolvedValue(TOOLS);
     await act(async () => root.render(<Harness start={{ mode: "allow", names: ["search"] }} />));

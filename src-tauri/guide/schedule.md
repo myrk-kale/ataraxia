@@ -5,12 +5,11 @@ another machine, a retry in a few minutes. Instead of polling in a loop or askin
 come back, schedule a message to yourself. Ataraxia keeps it and, when the time comes, sends it to
 this chat as a new message that starts with `[Scheduled task <id>]`. You then do what it says.
 
-This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity). Do not use your own scheduling tools
+This is the same for every agent (Claude, Codex, OpenCode, Cursor, Antigravity), through the
+`ataraxia` MCP server tools (`schedule_*` and `monitor_*`). Do not use your own scheduling tools
 (cron, wakeups, `/loop`): they are turned off, and what they would create is lost when the agent
 restarts. Ataraxia's schedule survives a restart of the app, a change of agent and a crash. The
 developer sees what is scheduled in the chat, under the message box, and can cancel it there.
-
-Read `api.md` first for the environment variables and how to call the API.
 
 ## Waiting on a command or a condition: monitors
 
@@ -30,16 +29,13 @@ when it ends, **whatever the reason**, it sends this chat a message that starts 
 Each message carries the end of the output (the last 40 lines). It is the same for every agent and
 the ending is kept until this chat is running again, so a restart does not lose it.
 
-```bash
-curl -sS -X POST "$ATARAXIA_API_URL/v1/monitors" \
-  -H "Authorization: Bearer $ATARAXIA_API_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d @- <<'JSON'
+Call `monitor_add` on the `ataraxia` MCP server:
+
+```json
 {"command": "gh run watch 123 --exit-status", "description": "release run 123", "timeout_minutes": 45}
-JSON
 ```
 
-Fields:
+Arguments:
 
 - `command` (required): run with the shell in this chat's folder, outside your turn. The monitor ends
   when it ends. (A watcher is fine *here*: it holds nothing of yours.)
@@ -51,10 +47,10 @@ Fields:
   still wakes you. `pgrep -f "pytest -q"` as a check matches its own command line, so it is true at
   once and tells you nothing: wait on a process id, or on a line in an output file, instead.
 
-At most 5 at once per chat. `GET /v1/monitors` lists them, `DELETE /v1/monitors/<id or its first 8
-characters>` cancels one (you are sent the message of its ending too). When the message says it
-timed out or was lost, check by hand whether what you waited for happened before you register
-another.
+At most 5 at once per chat. `monitor_list` lists them, `monitor_cancel` (with `monitor_id`, the id
+or its first 8 characters) cancels one (you are sent the message of its ending too). When the
+message says it timed out or was lost, check by hand whether what you waited for happened before
+you register another.
 
 ### Not in the terminal
 
@@ -69,18 +65,15 @@ refuses them, but the rule is the same.
 Your harness's own background tasks and watches are not a replacement: they only wake you in the
 harness that has them, and only while its process lives. Use the monitor.
 
-## Create one
+## Create a schedule (`schedule_add`)
 
-```bash
-curl -sS -X POST "$ATARAXIA_API_URL/v1/schedules" \
-  -H "Authorization: Bearer $ATARAXIA_API_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d @- <<'JSON'
+Call `schedule_add` on the `ataraxia` MCP server:
+
+```json
 {"prompt": "Check whether the release run 123 has finished, and report.", "in_minutes": 10}
-JSON
 ```
 
-Fields:
+Arguments:
 
 - `prompt` (required): what you will be told when it is time. Write it as a note to yourself with
   everything you will need, because you will not remember this conversation as it is now: what to
@@ -106,10 +99,7 @@ The answer is the schedule, with its `id`.
 
 ## List and cancel
 
-```bash
-curl -sS "$ATARAXIA_API_URL/v1/schedules" -H "Authorization: Bearer $ATARAXIA_API_TOKEN"
-curl -sS -X DELETE "$ATARAXIA_API_URL/v1/schedules/<id or its first 8 characters>" \
-  -H "Authorization: Bearer $ATARAXIA_API_TOKEN"
-```
+- `schedule_list` lists this chat's pending schedules.
+- `schedule_cancel` cancels one by `schedule_id` (the full id or its first 8 characters).
 
 Cancel a schedule as soon as what it waits for is no longer needed.

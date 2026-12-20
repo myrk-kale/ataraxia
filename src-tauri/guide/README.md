@@ -7,18 +7,17 @@ chat, the developer has two places that you can fill, and that this guide explai
   priority from 0 to 100. The ranking is computed locally from the syntax tree and git.
 - Decisions are choices in the code that deserve the developer's verdict, each kept as a thread.
 
-You act on both through a small HTTP API that Ataraxia serves on localhost. You call it from
-bash with curl, as `api.md` explains. There are no tools to look for and no other way in. The one
-exception is memory, which has its own tools (below).
+You act on both — and on schedules, monitors, tasks, files and memory — through the tools of the
+`ataraxia` MCP server that Ataraxia attaches to every chat. There is no separate REST API and no
+`curl` needed.
 
 ## When to read this
 
 Only after the developer says yes to your closing question, or asks you for decisions,
 review comments or a priority change. Do not read it before, and do not read all of it: read this
-page, then only the topic you need, and always `api.md` before the first call. The exception is
-`schedule.md`, `tasks.md`, `svg.md` and `files.md`: read them when you need to come back to
-something later, the developer names a task, you are about to draw an SVG, or you have a file to
-hand over, even if nobody asked for decisions.
+page, then only the topic you need. The exception is `schedule.md`, `tasks.md`, `svg.md` and
+`files.md`: read them when you need to come back to something later, the developer names a task,
+you are about to draw an SVG, or you have a file to hand over, even if nobody asked for decisions.
 
 ## Topics
 
@@ -54,8 +53,6 @@ hand over, even if nobody asked for decisions.
   it before you make a worktree, without waiting for a yes to anything.
 - `queue.md`: how to hold the developer's message queue when something you were asked to do is left
   undone. The preamble already says when; read it for the details.
-- `api.md`: the environment variables, the authentication, every endpoint with its fields, the
-  errors, and a runnable bash script for each kind of artifact.
 
 ## Rules that always apply
 
@@ -69,5 +66,6 @@ hand over, even if nobody asked for decisions.
 4. When they say yes, do what they chose and nothing more, then say in a sentence what you
    created and where it is (the chat's Decisions card, the review queue).
 5. Everything you write must be true of the code as it is: refer to files and lines that exist.
-6. If `ATARAXIA_API_URL` or `ATARAXIA_API_TOKEN` is not set in your shell, tell the developer and
-   stop (see `api.md`). Do not write to the app's database or try another route.
+6. If the `ataraxia` MCP tools are unavailable (for example, the agent was started outside
+   Ataraxia), tell the developer in one sentence and stop. Do not write to the app's database or
+   try another route.

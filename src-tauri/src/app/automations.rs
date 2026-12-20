@@ -334,7 +334,9 @@ impl Engine {
                     return Err(invalid("The queue was held while the agent was starting. Inspect its chat before resuming."));
                 }
                 engine.turn_started(session.id);
-                engine.runtime.prompt(&session.id, &prompt)
+                // Only the desktop saves job instructions. Agent-created schedules and
+                // monitor notices use the untrusted queue path instead.
+                engine.runtime.prompt_with_images(&session.id, &prompt, Vec::new())
             });
             match start {
                 Ok(turn) => {

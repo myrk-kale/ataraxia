@@ -30,12 +30,11 @@ const FILES: &[(&str, &str)] = &[
     ("memory.md", include_str!("../../../guide/memory.md")),
     ("multitask.md", include_str!("../../../guide/multitask.md")),
     ("worktrees.md", include_str!("../../../guide/worktrees.md")),
-    ("api.md", include_str!("../../../guide/api.md")),
 ];
 
 /// Pages an earlier version shipped and this one does not. They are removed at start, so an agent
 /// that lists the folder does not read how a tool that is gone used to work.
-const RETIRED: &[&str] = &["workbench.md"];
+const RETIRED: &[&str] = &["workbench.md", "api.md"];
 
 /// Writes the guide into `dir` (replacing an older copy) and returns the page to start from.
 pub fn install(dir: &Path) -> Result<PathBuf> {
@@ -74,7 +73,8 @@ pub fn restore(index: &Path) {
 pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     let text = base_preamble(index);
     let mut extra = format!(
-        "- Evaluator refused a command or MCP call? {}\n",
+        "- Use `run_outside_sandbox` for all OpenCode commands, otherwise for network or extra CLIs. Check `list_allowed_clis` before `request_cli_access`.\n\
+         - Evaluator refused a command or MCP call? {}\n",
         crate::evaluator::REFUSAL_GUIDANCE
     );
     if let Some(shim) = parhel {
@@ -113,17 +113,17 @@ fn base_preamble(index: &Path) -> String {
          - When you finish reviewing code, or writing or changing code, end your reply with one short question, in the developer's language, asking whether they want you to generate decisions, review comments or priorities. Do not ask after an exchange that neither reviewed nor changed code.\n\
          - Write a TLDR last. After reviewing or changing code, the last thing in your reply, right before that question, is a TLDR of two to four short lines in the developer's language: what changed, why, and what to check first to validate it. Skip it after an exchange that neither reviewed nor changed code.\n\
          - Stay inside this workspace's folders. Do not read, list or search outside them (home, Documents, Desktop, Downloads, other projects): macOS asks the developer for permission each time. Exceptions: files Ataraxia names by path, temporary folders, paths the developer gives you.\n\
-         - Only once the developer says yes, or asks for any of them, read {} (it says what each is and how to call the API), then do what they chose. Do not read it before.\n\
+         - Only once the developer says yes, or asks for any of them, read {} (it says what each is and which `ataraxia` MCP tools to call), then do what they chose. Do not read it before.\n\
          - A diagram you are asked for is a Mermaid diagram (a mermaid code block in your reply), unless another kind is named; do not ask which.\n\
          - For Mermaid flowcharts, use the animated renderer's compatible subset: `flowchart TD` or `flowchart LR`, simple node IDs and quoted plain-text labels, and `-->` links with optional `|label|`. Avoid HTML, backticks, escaped newlines, styling, subgraphs and special link syntax; keep labels short and diagrams under 60 nodes and 100 edges. Do not replace an explicitly requested non-flowchart diagram type. Rendering also depends on device support.\n\
          - When explaining structure, relations or three or more things compared, or when asked for an SVG or mind map, add an SVG in a ```svg code block (the chat shows an image). Before your first in a chat, read {} (how, and when not).\n\
-         - To come back to something later (a deploy still running, a retry in minutes), do not use cron, wakeup or /loop tools: they are off. To wait on a CI run or a build, register a monitor (`POST /v1/monitors`); terminal watchers and polling loops are refused. {} says how.\n\
-         - The developer queues messages while you work; they are sent when your turn ends. If something you were asked to do is left undone (a blocker, a failure you could not fix, a question only they can answer), hold their queue before you end your turn, so the next message does not run on top of it: `curl -sS -X POST \"$ATARAXIA_API_URL/v1/queue/pause\" -H \"Authorization: Bearer $ATARAXIA_API_TOKEN\" -H 'Content-Type: application/json' -d '{{\"reason\": \"what is pending\"}}'`. Then say what is pending. Do not pause when the work is done. {} has details.\n\
-         - A file for the developer to see or download: share it on Ataraxia's file server; {} says how.\n\
+         - To come back to something later (a deploy still running, a retry in minutes), do not use cron, wakeup or /loop tools: they are off. Use `schedule_add` or, to wait on a CI run or a build, register a monitor with `monitor_add` (terminal watchers and polling loops are refused). {} says how.\n\
+         - The developer queues messages while you work; they are sent when your turn ends. If something you were asked to do is left undone (a blocker, a failure you could not fix, a question only they can answer), hold their queue before you end your turn with the `queue_pause` MCP tool (`reason`: what is pending), so the next message does not run on top of it. Then say what is pending. Do not pause when the work is done. {} has details.\n\
+         - A file for the developer to see or download: share it with the `file_share` MCP tool; {} says how.\n\
          - For web pages (reading, acting, their HTTP calls, debugging) use the browser_* tools, never a browser of your own; read {} first.\n\
-         - Without native questions, use Ataraxia's `ask_user` MCP tool or `POST /v1/questions`. See {} for curl with $ATARAXIA_API_URL and $ATARAXIA_API_TOKEN.\n\
+         - Without native questions, use Ataraxia's `ask_user` MCP tool.\n\
          - {}\n\
-         - The developer keeps numbered tasks in Ataraxia. When they name one (\"#12\", \"task 12\"), fetch it with `curl -sS \"$ATARAXIA_API_URL/v1/tasks/12\" -H \"Authorization: Bearer $ATARAXIA_API_TOKEN\"` and work from its title and notes; {} has details. Do not guess a task from its number.\n\
+         - The developer keeps numbered tasks in Ataraxia. When they name one (\"#12\", \"task 12\"), fetch it with the `task_get` MCP tool (e.g. `number: 12`) and work from its title and notes; {} has details. Do not guess a task from its number.\n\
          The developer's message follows.\n\n",
         index.display(),
         index.with_file_name("svg.md").display(),
@@ -131,7 +131,6 @@ fn base_preamble(index: &Path) -> String {
         index.with_file_name("queue.md").display(),
         index.with_file_name("files.md").display(),
         index.with_file_name("browser.md").display(),
-        index.with_file_name("api.md").display(),
         crate::api::CODE_GRAPH_INSTRUCTIONS,
         index.with_file_name("tasks.md").display()
     )
@@ -221,9 +220,9 @@ mod tests {
         assert!(prompt.contains("Stay inside this workspace's folders"));
         assert!(prompt.contains("paths the developer gives you"));
         assert!(prompt.contains("one short question"));
-        assert!(prompt.contains("ATARAXIA_API_URL"));
+        assert!(!prompt.contains("ATARAXIA_API_URL"));
         // Every agent is told, in the prompt itself, when and how to hold the developer's queue.
-        assert!(prompt.contains("/v1/queue/pause"));
+        assert!(prompt.contains("queue_pause"));
         assert!(prompt.contains("hold their queue"));
         assert!(prompt.contains("Do not pause when the work is done"));
         assert!(prompt.contains("Mermaid diagram") && !prompt.contains("Flow"));
@@ -233,7 +232,7 @@ mod tests {
         assert!(prompt.contains("Avoid HTML"));
         // The TLDR comes last, ahead of the closing question, and tasks can be fetched by number.
         assert!(prompt.contains("Write a TLDR last"));
-        assert!(prompt.contains("/v1/tasks/12"));
+        assert!(prompt.contains("task_get"));
         assert!(prompt.contains("Do not replace an explicitly requested non-flowchart"));
         // The pages the index names all exist.
         let readme = std::fs::read_to_string(&index).expect("index");

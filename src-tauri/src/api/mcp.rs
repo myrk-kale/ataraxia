@@ -1,8 +1,10 @@
-//! The memory tools and the chat tools, as an MCP server over HTTP (`POST /mcp`, JSON-RPC, stateless).
+//! The Ataraxia MCP servers over HTTP (`POST /mcp` and `POST /mcp/servers`, JSON-RPC, stateless).
 //!
-//! It is the same local API with the same per-chat token, so an agent reaches it through the
-//! `ataraxia` MCP server that Ataraxia adds to every chat. The tools are real tools the model
-//! sees and calls, instead of a `curl` command it would have to be told about and have approved.
+//! Every interaction between an agent and Ataraxia goes through MCP using the chat's bearer token:
+//! `ataraxia` (`/mcp`) exposes the app's own tools (code graph, memory, chats, decisions, review
+//! comments and priorities, tasks, schedules, monitors, message queue, file sharing, questions,
+//! workbench, subagents, browser), and `ataraxia-mcp` (`/mcp/servers`) reaches the developer's own
+//! MCP servers.
 
 use serde_json::{Map, Value, json};
 
@@ -741,11 +743,11 @@ impl ApiService {
             "call_tool" => self.mcp_call(args, Some(call_id)),
             "list_resources" => self.mcp_resources(args),
             "read_resource" => self
-                .review_agent_action("GET /v1/mcp/resource", args)
+                .review_agent_action("mcp__ataraxia-mcp__read_resource", args)
                 .and_then(|()| self.mcp_read_resource(args)),
             "list_prompts" => self.mcp_prompts(args),
             "get_prompt" => self
-                .review_agent_action("POST /v1/mcp/prompt", args)
+                .review_agent_action("mcp__ataraxia-mcp__get_prompt", args)
                 .and_then(|()| self.mcp_prompt(args)),
             other => Err(bad(format!("there is no tool {other}"))),
         };
@@ -809,6 +811,41 @@ impl ApiService {
             };
         }
         let mut listed = Vec::new();
+        if self.host_shell_available() {
+            let mut shell = tool(
+                "run_outside_sandbox",
+                "Run a reviewed command or script in Ataraxia's sandbox with network access and the chat's allowed CLIs and credentials. Use for all OpenCode shell commands, or when another harness needs network access or an additional CLI. Check `list_allowed_clis` and call `request_cli_access` for missing CLIs.",
+                json!({
+                    "command": { "type": "string", "description": "Shell command or script invocation to execute." },
+                    "directory": { "type": "string", "description": "Absolute working directory inside the workspace or temp." }
+                }),
+                &["command", "directory"],
+                false,
+            );
+            shell["inputSchema"]["additionalProperties"] = json!(false);
+            shell["annotations"]["openWorldHint"] = json!(true);
+            shell["annotations"]["destructiveHint"] = json!(true);
+            listed.push(shell);
+            listed.push(tool(
+                "request_cli_access",
+                "Ask the developer to add a CLI (such as `az`, `aws`, `gh`, `kubectl`, `docker`, `curl`, `ssh`) to the allowed list for this conversation, workspace, or globally. Call this before trying to run a CLI that is not in `list_allowed_clis`.",
+                json!({
+                    "cli": { "type": "string", "description": "Executable name (e.g. `az`, `gh`, `kubectl`)." },
+                    "reason": { "type": "string", "description": "Brief explanation of why this CLI is needed." }
+                }),
+                &["cli", "reason"],
+                false,
+            ));
+        }
+        if self.runtime.is_some() {
+            listed.push(tool(
+                "list_allowed_clis",
+                "List the CLIs currently allowed in Ataraxia's sandbox for this chat (defaults, global, workspace, and conversation scopes).",
+                json!({}),
+                &[],
+                true,
+            ));
+        }
         if self.code_graph.is_some() {
             listed.push(code_graph_tool());
         }
@@ -861,7 +898,244 @@ impl ApiService {
         if let (true, Some(browser)) = (self.allow_write, &self.browser) {
             listed.extend(browser.tools());
         }
+        listed.extend(self.app_tools());
         listed
+    }
+
+    fn app_tools(&self) -> Vec<Value> {
+        let mut out = vec![
+            tool(
+                "artifact_list",
+                "List the artifacts (decisions run, review priority) of this chat.",
+                json!({
+                    "kind": { "type": "string", "enum": ["decision", "review_priority"], "description": "Filter by artifact kind." }
+                }),
+                &[],
+                true,
+            ),
+            tool(
+                "artifact_get",
+                "Read one artifact with its content and provenance.",
+                json!({
+                    "artifact_id": { "type": "string", "description": "The artifact's UUID." }
+                }),
+                &["artifact_id"],
+                true,
+            ),
+            tool(
+                "decision_list",
+                "List the engineering decisions of this chat.",
+                json!({}),
+                &[],
+                true,
+            ),
+            tool(
+                "decision_get",
+                "Read a decision with its discussion.",
+                json!({
+                    "decision_id": { "type": "string", "description": "The decision's UUID." }
+                }),
+                &["decision_id"],
+                true,
+            ),
+            tool(
+                "task_list",
+                "List the developer's own tasks, newest first, each with its number, title, notes and status (draft, ready or done).",
+                json!({
+                    "status": { "type": "string", "enum": ["draft", "ready", "done"], "description": "Filter by task status." }
+                }),
+                &[],
+                true,
+            ),
+            tool(
+                "task_get",
+                "Read one of the developer's tasks by its number (e.g. 12 for \"#12\"): title, notes and status.",
+                json!({
+                    "number": { "type": "integer", "minimum": 1, "description": "The task number (the 12 of \"#12\")." }
+                }),
+                &["number"],
+                true,
+            ),
+        ];
+        if self.allow_write {
+            out.extend([
+                tool(
+                    "decision_record",
+                    "Record an engineering decision; the developer approves or rejects it from the chat's Decisions card, and you get one message with the verdicts once all are reviewed. Call once per decision, only when the developer asks.",
+                    json!({
+                        "title": { "type": "string", "description": "The choice, in a short phrase." },
+                        "summary": { "type": "string", "description": "What was chosen, in one or two sentences." },
+                        "type": {
+                            "type": "string",
+                            "enum": ["api-contract", "data-integrity", "behavior", "security", "dependencies", "performance", "code-organization", "ux", "other"]
+                        },
+                        "context": { "type": "string", "description": "What led to the choice." },
+                        "rationale": { "type": "string", "description": "Why this over the alternatives." },
+                        "files": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "path": { "type": "string" },
+                                    "start_line": { "type": "integer", "minimum": 1 },
+                                    "end_line": { "type": "integer", "minimum": 1 }
+                                },
+                                "required": ["path"]
+                            }
+                        },
+                        "checkpoint_id": { "type": "string", "description": "Defaults to the newest checkpoint of this chat." }
+                    }),
+                    &["title", "summary"],
+                    false,
+                ),
+                tool(
+                    "decision_message",
+                    "Add a message to a decision's discussion.",
+                    json!({
+                        "decision_id": { "type": "string", "description": "The decision's UUID." },
+                        "text": { "type": "string" }
+                    }),
+                    &["decision_id", "text"],
+                    false,
+                ),
+                tool(
+                    "decision_link_commit",
+                    "Link a commit to a decision, with a note on what it did to the decision.",
+                    json!({
+                        "decision_id": { "type": "string", "description": "The decision's UUID." },
+                        "commit": { "type": "string", "description": "Commit id, short id, branch or tag." },
+                        "note": { "type": "string", "description": "How the commit affects the decision." }
+                    }),
+                    &["decision_id", "commit"],
+                    false,
+                ),
+                tool(
+                    "review_comment",
+                    "Leave a review comment on a component (function, method, type) of the review queue, or on a line of a file. Use only when the developer asks; the comment is marked as yours.",
+                    json!({
+                        "text": { "type": "string" },
+                        "path": { "type": "string", "description": "File path, as the review queue lists it." },
+                        "unit": { "type": "string", "description": "Component name, as the queue lists it; omit to comment on a line." },
+                        "line": { "type": "integer", "minimum": 1, "description": "Line number when there is no unit." },
+                        "checkpoint_id": { "type": "string", "description": "Defaults to the newest checkpoint of this chat." }
+                    }),
+                    &["text"],
+                    false,
+                ),
+                tool(
+                    "review_priority",
+                    "Change where a component sits in the review queue (0 to 100; 45+ High, 20+ Medium), or restore the computed priority with reset=true. Use only when the developer asks; always give a reason.",
+                    json!({
+                        "path": { "type": "string" },
+                        "unit": { "type": "string" },
+                        "score": { "type": "number", "minimum": 0, "maximum": 100, "description": "Required unless reset is true." },
+                        "reason": { "type": "string", "description": "Shown to the developer next to the score." },
+                        "reset": { "type": "boolean", "description": "True restores the computed priority." },
+                        "checkpoint_id": { "type": "string", "description": "Defaults to the newest checkpoint of this chat." }
+                    }),
+                    &["path", "unit"],
+                    false,
+                ),
+            ]);
+        }
+        if self.scheduler.is_some() {
+            out.extend([
+                tool(
+                    "schedule_list",
+                    "List what this chat has scheduled to be sent to you later, soonest first.",
+                    json!({}),
+                    &[],
+                    true,
+                ),
+                tool(
+                    "monitor_list",
+                    "List what this chat is waiting on through monitors that are still running.",
+                    json!({}),
+                    &[],
+                    true,
+                ),
+            ]);
+            if self.allow_write {
+                out.extend([
+                    tool(
+                        "schedule_add",
+                        "Be sent a message later in this chat (to check a release, retry, or follow up). Survives restarts and works the same for every agent. Do not use your harness's own scheduling tools.",
+                        json!({
+                            "prompt": { "type": "string", "description": "What you will be told when it is time." },
+                            "in_minutes": { "type": "number", "minimum": 1, "maximum": 10080, "description": "Wait this many minutes (1 to 10080). Give in_minutes or at, not both." },
+                            "at": { "type": "string", "description": "RFC 3339 timestamp. Give in_minutes or at, not both." },
+                            "every_minutes": { "type": "number", "minimum": 1, "maximum": 10080, "description": "Repeat interval in minutes; expires after 7 days." }
+                        }),
+                        &["prompt"],
+                        false,
+                    ),
+                    tool(
+                        "schedule_cancel",
+                        "Cancel a schedule of this chat by its id or prefix.",
+                        json!({
+                            "schedule_id": { "type": "string" }
+                        }),
+                        &["schedule_id"],
+                        false,
+                    ),
+                    tool(
+                        "monitor_add",
+                        "Wait on a CI run, build or deploy outside your turn. Ataraxia runs the command in this chat's folder and sends you a message with status and output when it ends, whatever the reason. Use this instead of terminal watchers or polling loops. Up to 5 at once.",
+                        json!({
+                            "command": { "type": "string", "description": "Shell command to run in this chat's folder." },
+                            "description": { "type": "string", "description": "Short label shown to the developer." },
+                            "until": { "type": "boolean", "description": "True when the command is a check re-run every interval_seconds until exit code 0." },
+                            "interval_seconds": { "type": "number", "minimum": 2, "maximum": 3600, "description": "Interval for until=true (default 15)." },
+                            "timeout_minutes": { "type": "number", "minimum": 1, "maximum": 240, "description": "Timeout in minutes (default 30)." }
+                        }),
+                        &["command"],
+                        false,
+                    ),
+                    tool(
+                        "monitor_cancel",
+                        "Cancel a running monitor of this chat by its id or prefix.",
+                        json!({
+                            "monitor_id": { "type": "string" }
+                        }),
+                        &["monitor_id"],
+                        false,
+                    ),
+                    tool(
+                        "queue_pause",
+                        "Hold the developer's message queue when your turn ends because something you were asked to do is left undone (a blocker, failure or question). Do not call when the work is done.",
+                        json!({
+                            "reason": { "type": "string", "description": "One short sentence of what is pending." }
+                        }),
+                        &[],
+                        false,
+                    ),
+                ]);
+            }
+        }
+        if self.allow_write && self.files.is_some() {
+            out.extend([
+                tool(
+                    "file_share",
+                    "Offer a file from this chat's folders on Ataraxia's local file server so the chat can show it and the developer can download it. Never shares secrets or .git. Returns url, download_url, name, mime, size and a markdown ```object block.",
+                    json!({
+                        "path": { "type": "string", "description": "Absolute path or relative to the chat's working directory." },
+                        "name": { "type": "string", "description": "Filename offered for display and download." }
+                    }),
+                    &["path"],
+                    false,
+                ),
+                tool(
+                    "file_unshare",
+                    "Stop offering a file that was shared.",
+                    json!({
+                        "share_id": { "type": "string" }
+                    }),
+                    &["share_id"],
+                    false,
+                ),
+            ]);
+        }
+        out
     }
 
     fn instructions(&self) -> String {
@@ -915,13 +1189,6 @@ impl ApiService {
         if self.gateway {
             return self.call_gateway_tool(name, &args, &call_key(id));
         }
-        if let Err(error) = self.review_agent_action(name, &args) {
-            self.audit(&format!("MCP {name}"), false, &Err(error.clone()));
-            return json!({
-                "content": [{ "type": "text", "text": error.message }],
-                "isError": true
-            });
-        }
         if crate::app::browser_tools::is_browser_tool(name) {
             return self.call_browser_tool(name, &args);
         }
@@ -938,12 +1205,17 @@ impl ApiService {
             let outcome = self.ask_user(&args);
             self.audit("MCP ask_user", true, &outcome);
             return match outcome {
-                Ok(value) => json!({ "content": [{ "type": "text", "text": value.to_string() }] }),
+                Ok(value) => {
+                    json!({ "content": [{ "type": "text", "text": value.to_string() }], "isError": false })
+                }
                 Err(error) => json!({
                     "content": [{ "type": "text", "text": error.message }],
                     "isError": true
                 }),
             };
+        }
+        if is_app_tool(name) {
+            return self.call_app_tool(name, &args);
         }
         let write = tools()
             .iter()
@@ -958,6 +1230,38 @@ impl ApiService {
                 }
                 json!({ "content": [{ "type": "text", "text": value.to_string() }], "isError": false })
             }
+            Err(error) => json!({
+                "content": [{ "type": "text", "text": error.message }],
+                "isError": true
+            }),
+        }
+    }
+
+    /// An Ataraxia app tool (decisions, artifacts, review queue, tasks, schedules, monitors,
+    /// message queue, file sharing).
+    fn call_app_tool(&self, name: &str, args: &Value) -> Value {
+        let write = !matches!(
+            name,
+            "list_allowed_clis"
+                | "artifact_list"
+                | "artifact_get"
+                | "decision_list"
+                | "decision_get"
+                | "schedule_list"
+                | "monitor_list"
+                | "task_list"
+                | "task_get"
+        );
+        let outcome = self.run_app_tool(name, args, write);
+        if outcome.is_ok() {
+            self.announce_tool(name, args);
+        }
+        self.audit(&format!("MCP {name}"), write, &outcome);
+        match outcome {
+            Ok(value) => json!({
+                "content": [{ "type": "text", "text": value.to_string() }],
+                "isError": false
+            }),
             Err(error) => json!({
                 "content": [{ "type": "text", "text": error.message }],
                 "isError": true
@@ -1043,6 +1347,10 @@ impl ApiService {
             ));
             self.audit(&format!("MCP {name}"), false, &outcome);
             return refused("this session is read-only and may not drive the browser");
+        }
+        if let Err(error) = self.review_agent_action(name, args) {
+            self.audit(&format!("MCP {name}"), true, &Err(error.clone()));
+            return refused(&error.message);
         }
         let Some(reply) = browser.call(self.scope, name, args) else {
             return refused(&format!("there is no tool {name}"));
@@ -1348,6 +1656,86 @@ impl ApiService {
             },
         })
     }
+}
+
+fn is_app_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "run_outside_sandbox"
+            | "list_allowed_clis"
+            | "request_cli_access"
+            | "artifact_list"
+            | "artifact_get"
+            | "decision_list"
+            | "decision_get"
+            | "decision_record"
+            | "decision_message"
+            | "decision_link_commit"
+            | "review_comment"
+            | "review_priority"
+            | "schedule_list"
+            | "schedule_add"
+            | "schedule_cancel"
+            | "monitor_list"
+            | "monitor_add"
+            | "monitor_cancel"
+            | "queue_pause"
+            | "file_share"
+            | "file_unshare"
+            | "task_list"
+            | "task_get"
+    )
+}
+
+/// All internal `ataraxia` MCP tool names that Claude Code may call without prompting.
+/// Intentionally excludes `run_outside_sandbox` and `monitor_add` so Claude's own auto-mode
+/// classifier reviews every shell command before it reaches Ataraxia's sandbox.
+pub(crate) fn auto_allowed_ataraxia_tools() -> Vec<String> {
+    let mut names: Vec<String> = tools()
+        .into_iter()
+        .chain(chat_tools())
+        .chain(workbench_tools())
+        .chain(subagent_tools())
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect();
+    names.extend(
+        [
+            "code_graph",
+            "ask_user",
+            "list_allowed_clis",
+            "request_cli_access",
+            "artifact_list",
+            "artifact_get",
+            "decision_list",
+            "decision_get",
+            "decision_record",
+            "decision_message",
+            "decision_link_commit",
+            "review_comment",
+            "review_priority",
+            "schedule_list",
+            "schedule_add",
+            "schedule_cancel",
+            "monitor_list",
+            "monitor_cancel",
+            "queue_pause",
+            "file_share",
+            "file_unshare",
+            "task_list",
+            "task_get",
+            "browser_tabs",
+            "browser_snapshot",
+            "browser_act",
+            "browser_screenshot",
+            "browser_eval",
+            "browser_console",
+            "browser_network",
+            "browser_inspect",
+        ]
+        .into_iter()
+        .map(str::to_owned),
+    );
+    names
 }
 
 fn context_kind_arg(args: &Value) -> ApiResult<ContextKind> {

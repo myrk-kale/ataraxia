@@ -422,6 +422,7 @@ mod tests {
 
     fn message(role: ChatRole, text: &str) -> ChatItem {
         ChatItem::Message(ChatMessage {
+            developer_authored: false,
             id: uuid::Uuid::new_v4().to_string(),
             role,
             text: text.into(),
