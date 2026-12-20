@@ -82,10 +82,16 @@ impl Confinement {
             .filter(|p| p.exists())
             .cloned()
             .collect();
+        // The system directory is readable by every process already, and Workpen walks each read
+        // root to deny what lies under it, which fails on System32's own protected folders.
+        let system_root = std::env::var_os("SystemRoot").map(|root| real(&PathBuf::from(root)));
         for bin in &resolved.binaries {
             if let Some(parent) = bin.parent()
                 && parent.is_dir()
                 && parent != home
+                && !system_root
+                    .as_ref()
+                    .is_some_and(|root| real(parent).starts_with(root))
             {
                 read_roots.insert(parent.to_path_buf());
             }
