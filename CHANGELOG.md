@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-20
+
 ### Fixed
 
 - Codex chats failed to start with "askForApproval.granular requires experimentalApi capability". Ataraxia now declares the `experimentalApi` capability when it connects to the Codex app-server.
