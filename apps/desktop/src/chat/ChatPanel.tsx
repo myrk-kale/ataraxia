@@ -70,6 +70,7 @@ import { useBackground } from "./background";
 import { Hero } from "./Hero";
 import { useWritingHandoff, writeHandoffNow } from "../lib/handoff";
 import { useChangeSummaries } from "../lib/useChangeSummaries";
+import { useChecks } from "../lib/useChecks";
 import { Loader } from "./Loader";
 import { seedPicture } from "./MessageImages";
 import { togglePet } from "../pet/store";
@@ -114,9 +115,13 @@ import { SpeechModelDialog } from "./SpeechModelDialog";
 import { appendDictation } from "./wav";
 import { expandGlobMentions, expandSkillMention } from "./pickerChoices";
 import { Dialog } from "../ui/Overlay";
+import { ChecksButton, ChecksHud } from "./ChecksHud";
+import { useWidth } from "./useWidth";
 
 const STICK_THRESHOLD_PX = 80;
 const MAX_COMPOSER_PX = 160;
+/** The transcript (780px) and, on each side, the checks panel (212px) with its margins and the turn rail. */
+const CHECKS_ASIDE_MIN_WIDTH = 780 + 2 * 270;
 
 const TRUNK_BRANCHES = new Set(["main", "master", "trunk", "develop"]);
 
@@ -1104,6 +1109,10 @@ export function ChatPanel({
 
   const decisionReview = useDecisions(!bare && state.loaded ? sessionId : null);
   const changeSummaries = useChangeSummaries(!bare && state.loaded ? sessionId : null);
+  const checks = useChecks(!bare && state.loaded ? sessionId : null);
+  // The checks sit in the empty side of the chat when the window leaves room for them beside the
+  // transcript (780px) and the turn rail; otherwise they are a button in the header.
+  const checksAside = useWidth(scrollRef) >= CHECKS_ASIDE_MIN_WIDTH;
   const decisionActivity = decisionReview.generation.kind === "working" || decisionReview.state.kind === "failed";
   const rows = useMemo(
     () => withDecisionRows(
@@ -1183,6 +1192,7 @@ export function ChatPanel({
             <>
               <UsageMeter label={providerLabel} profileId={session.profile} provider={session.provider} />
               <ContextMeter usage={state.contextUsage} />
+              {checks && !checksAside ? <ChecksButton status={checks} /> : null}
             </>,
             meterSlot,
           )
@@ -1193,6 +1203,11 @@ export function ChatPanel({
         </div>
       ) : null}
       <div className="relative min-h-0 flex-1">
+        {checks && checksAside ? (
+          <div className="absolute top-5 right-10 z-10">
+            <ChecksHud status={checks} />
+          </div>
+        ) : null}
         <div
           ref={scrollRef}
           className="relative h-full overflow-y-auto"
