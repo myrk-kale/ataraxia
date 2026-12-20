@@ -97,7 +97,11 @@ jobs:
       - name: Check
         run: cargo check --locked
 
+      # The test binary of the lib exits 0xc0000139 (entry point not found) without the
+      # Common-Controls v6 manifest the app embeds, so the manifest is linked into the tests only.
       - name: Test Ataraxia sandbox and host shell (Windows)
+        env:
+          RUSTFLAGS: -C link-arg=/MANIFEST:EMBED -C link-arg=/MANIFESTINPUT:${{ github.workspace }}\.github\windows-test.manifest
         run: >-
           cargo test --locked --lib --
           adapters::agents::sandbox:: adapters::agents::host_shell:: --test-threads=1

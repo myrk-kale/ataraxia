@@ -107,7 +107,10 @@ impl Confinement {
         // `filtered_path` shim directory) after `--tmpfs /tmp`.
         let mut mounts: Vec<(PathBuf, &str)> = Vec::new();
         for path in self.folders.iter().chain(&self.own) {
-            let root = path.canonicalize().map_err(failure)?;
+            // A workspace folder that is gone from disk has nothing to mount.
+            let Ok(root) = path.canonicalize() else {
+                continue;
+            };
             if root == Path::new("/tmp") {
                 continue;
             }
