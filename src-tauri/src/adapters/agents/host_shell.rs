@@ -1,54 +1,20 @@
-//! Runs one command or script inside Ataraxia's OS sandbox (network open, workspace-write, live
-//! CLI whitelist, and credentials restricted to allowed CLIs).
+//! Runs one command or script in the workspace sandbox (network open, workspace-write, any CLI,
+//! and the workspace's own CLI logins) once Ataraxia's reviewer allows it.
 
-use super::sandbox::{Confinement, filtered_path, policy, real};
+use super::sandbox::real;
+use super::workspace_sandbox;
 use crate::domain::ids::SessionId;
 use crate::domain::{Error, ErrorCode, Result};
 use crate::evaluator::action::Action;
-use crate::ports::{PermissionReviewer, ReviewOutcome};
+use crate::ports::{PermissionReviewer, ReviewOutcome, WorkspaceSandbox};
 use command_group::CommandGroup;
 use serde_json::{Value, json};
-use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const TIMEOUT_SECS: u64 = 120;
-
-const BASE_ENV_KEYS: &[&str] = &[
-    "HOME",
-    "USERPROFILE",
-    "SystemRoot",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "TEMP",
-    "TMP",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "USER",
-    "SHELL",
-    "TERM",
-];
-
-const BENIGN_ENV_KEYS: &[&str] = &[
-    "CARGO_HOME",
-    "RUSTUP_HOME",
-    "GOPATH",
-    "GOMODCACHE",
-    "NVM_DIR",
-    "PNPM_HOME",
-    "BUN_INSTALL",
-    "DENO_DIR",
-    "VOLTA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_STATE_HOME",
-    "NO_COLOR",
-    "CI",
-];
 
 fn failure(message: impl std::fmt::Display) -> Error {
     Error::new(ErrorCode::Agent, format!("Sandbox command: {message}"))
@@ -71,65 +37,17 @@ pub(crate) fn shell_program(command: &str) -> Result<(PathBuf, Vec<String>)> {
     ))
 }
 
-/// Builds the sanitized environment map for Ataraxia's sandboxed shell (`run_outside_sandbox` and
-/// `monitor_add`): base OS vars, benign runtime vars, and vars belonging to approved CLIs.
-pub(crate) fn sanitized_env(
-    clean_path: &str,
-    allowed_clis: &[String],
-) -> Vec<(OsString, OsString)> {
-    let mut vars = vec![(OsString::from("PATH"), OsString::from(clean_path))];
-    for key in BASE_ENV_KEYS {
-        if let Some(value) = std::env::var_os(key) {
-            vars.push((OsString::from(key), value));
-        }
-    }
-    for (key, value) in std::env::vars_os() {
-        let Some(name) = key.to_str() else {
-            continue;
-        };
-        if name == "PATH"
-            || BASE_ENV_KEYS.contains(&name)
-            || name.starts_with("ATARAXIA_")
-            || policy::env_var_blocked(name, allowed_clis)
-        {
-            continue;
-        }
-        if BENIGN_ENV_KEYS.contains(&name) || policy::env_var_for_allowed_cli(name, allowed_clis) {
-            vars.push((key, value));
-        }
-    }
-    vars
-}
-
-/// Returns the Ataraxia internal paths that must stay unreadable from sandboxed shell commands
-/// without ever accidentally hiding one of the chat's own workspace folders.
-pub(crate) fn protected_config_paths(
-    config_dir: Option<&Path>,
-    folders: &[PathBuf],
-) -> Vec<PathBuf> {
-    let Some(root) = config_dir else {
-        return Vec::new();
-    };
-    let root = real(root);
-    let mut denied = vec![root.join("agent-config"), root.join("mcp-oauth")];
-    if !folders.iter().any(|folder| real(folder).starts_with(&root)) {
-        denied.push(root);
-    }
-    denied
-}
-
 fn directory_allowed(cwd: &Path, folders: &[PathBuf]) -> bool {
     let tmp = real(&std::env::temp_dir());
     cwd.starts_with(&tmp) || folders.iter().any(|folder| cwd.starts_with(real(folder)))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Runs `command` in `directory` inside `sandbox`; `home` is the developer's own, whose
+/// credentials stay hidden.
 pub(super) fn run(
     session: SessionId,
-    folders: &[PathBuf],
+    sandbox: &WorkspaceSandbox,
     home: &Path,
-    allowed_clis: &[String],
-    denied_read_paths: &[PathBuf],
     reviewer: Option<&dyn PermissionReviewer>,
     command: &str,
     directory: &Path,
@@ -139,18 +57,13 @@ pub(super) fn run(
     if trimmed.is_empty() {
         return Err(failure("command must not be empty"));
     }
-    if let Some(cli) = policy::first_disallowed_cli(trimmed, allowed_clis, folders) {
-        return Err(failure(format!(
-            "CLI `{cli}` is not in the allowed list for this chat. Call `request_cli_access` with cli=\"{cli}\" and a brief reason so the developer can allow it (conversation, workspace, or global)."
-        )));
-    }
     if !directory.is_absolute() || !directory.is_dir() {
         return Err(failure(
             "an absolute existing working directory is required",
         ));
     }
     let cwd = directory.canonicalize().map_err(failure)?;
-    if !directory_allowed(&cwd, folders) {
+    if !directory_allowed(&cwd, &sandbox.folders) {
         return Err(failure(
             "working directory must be inside one of the chat's workspace folders or temp",
         ));
@@ -162,7 +75,6 @@ pub(super) fn run(
             json!({
                 "command": trimmed,
                 "directory": cwd,
-                "allowed_clis": allowed_clis,
             }),
         );
         match reviewer.review_action(session, &action, Some(&cwd)) {
@@ -177,34 +89,8 @@ pub(super) fn run(
     }
 
     let (shell_bin, shell_args) = shell_program(trimmed)?;
-    let (path_guard, clean_path) = filtered_path(allowed_clis)?;
-    let env_vars = sanitized_env(&clean_path, allowed_clis);
-
-    let mut confinement_folders = folders.to_vec();
-    let tmp = real(&std::env::temp_dir());
-    if cwd.starts_with(&tmp)
-        && cwd != tmp
-        && !confinement_folders.iter().any(|folder| real(folder) == cwd)
-    {
-        confinement_folders.push(cwd.clone());
-    }
-    let confinement = Confinement {
-        folders: confinement_folders,
-        own: Vec::new(),
-        home: home.to_path_buf(),
-        read_only: Vec::new(),
-        extra_ro_binds: vec![path_guard.path().to_path_buf()],
-        denied_read_paths: denied_read_paths.to_vec(),
-        allowed_clis: allowed_clis.to_vec(),
-        extra_exec: Vec::new(),
-        extra_denied_exec: Vec::new(),
-        network: true,
-        #[cfg(windows)]
-        profile_env: env_vars
-            .iter()
-            .filter_map(|(k, _)| k.to_str().map(str::to_owned))
-            .collect(),
-    };
+    let env_vars = workspace_sandbox::environment(sandbox);
+    let confinement = workspace_sandbox::confinement(sandbox, home, &cwd, &env_vars);
     let (wrapped_program, wrapped_args) = confinement.wrap(shell_bin, shell_args)?;
 
     let mut cmd = Command::new(&wrapped_program);
@@ -240,7 +126,6 @@ pub(super) fn run(
             }
         }
     };
-    drop(path_guard);
     let output = |rx: std::sync::mpsc::Receiver<String>| {
         rx.recv_timeout(Duration::from_secs(1))
             .unwrap_or_else(|_| "[output pipe still open]".into())
@@ -253,9 +138,10 @@ pub(super) fn run(
         "stderr": stderr_text,
     });
     if !status.success() {
-        payload["hint"] = json!(
-            "If this command failed because a CLI or its credentials are restricted, check `list_allowed_clis` and call `request_cli_access`."
-        );
+        payload["hint"] = json!(workspace_sandbox::failure_hint(
+            trimmed,
+            &format!("{stdout_text}\n{stderr_text}")
+        ));
     }
     Ok(payload)
 }
@@ -324,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn enforces_cli_whitelist_reviewer_and_sandbox_boundaries() {
+    fn any_cli_runs_after_review_inside_the_workspace_sandbox() {
         let root = tempfile::Builder::new()
             .prefix("host-shell-test")
             .tempdir_in(outside_temp())
@@ -333,8 +219,10 @@ mod tests {
         let project = root_path.join("project");
         let home = root_path.join("home");
         let app_config = root_path.join("app-config");
+        let sandbox_home = app_config.join("sandbox-homes/w1");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(home.join(".azure")).unwrap();
+        std::fs::create_dir_all(&sandbox_home).unwrap();
         std::fs::write(home.join(".azure/token"), "secret-az").unwrap();
         std::fs::create_dir_all(app_config.join("agent-config")).unwrap();
         std::fs::write(
@@ -342,115 +230,78 @@ mod tests {
             r#"{"token":"bearer-secret"}"#,
         )
         .unwrap();
-
-        let allowed: Vec<String> = policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect();
-        let denied_read = protected_config_paths(Some(&app_config), std::slice::from_ref(&project));
+        let sandbox = WorkspaceSandbox {
+            folders: vec![project.clone()],
+            home: sandbox_home.clone(),
+            denied_read: workspace_sandbox::protected_paths(
+                Some(&app_config),
+                std::slice::from_ref(&project),
+                &sandbox_home,
+            ),
+        };
         let mut reviewer = Reviewer(
             ReviewOutcome::Ask("missing verdict".into()),
             AtomicUsize::new(0),
         );
         let session = SessionId::new();
+        let sh = |reviewer: Option<&dyn PermissionReviewer>, command: &str, current: bool| {
+            run(
+                session,
+                &sandbox,
+                &home,
+                reviewer,
+                command,
+                &project,
+                || current,
+            )
+        };
 
-        // Disallowed CLI is rejected before the reviewer even runs, pointing to request_cli_access.
-        let err = run(
-            session,
-            std::slice::from_ref(&project),
-            &home,
-            &allowed,
-            &denied_read,
-            Some(&reviewer),
-            "az group list",
-            &project,
-            || true,
-        )
-        .unwrap_err();
-        assert!(err.message.contains("request_cli_access"), "{err}");
-        assert_eq!(reviewer.1.load(Ordering::Relaxed), 0);
-
-        // Reviewer Ask/Block still stops allowed commands.
+        // No list of CLIs stands before the reviewer: its Ask or Block is what stops a command.
         for verdict in [
             ReviewOutcome::Ask("no verdict".into()),
             ReviewOutcome::Block("denied".into()),
         ] {
             reviewer.0 = verdict;
-            assert!(
-                run(
-                    session,
-                    std::slice::from_ref(&project),
-                    &home,
-                    &allowed,
-                    &denied_read,
-                    Some(&reviewer),
-                    "pwd && echo ok",
-                    &project,
-                    || true,
-                )
-                .is_err()
-            );
+            let err = sh(Some(&reviewer), "az group list", true).unwrap_err();
+            assert!(!err.message.contains("allowed"), "{err}");
         }
+        assert_eq!(reviewer.1.load(Ordering::Relaxed), 2);
 
-        // Reviewer Allow + compound command runs inside Ataraxia's OS sandbox.
         reviewer.0 = ReviewOutcome::Allow;
-        assert!(
-            run(
-                session,
-                std::slice::from_ref(&project),
-                &home,
-                &allowed,
-                &denied_read,
-                Some(&reviewer),
-                "echo ok",
-                &project,
-                || false,
-            )
-            .is_err()
-        );
+        assert!(sh(Some(&reviewer), "echo ok", false).is_err());
 
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
-            let result = run(
-                session,
-                std::slice::from_ref(&project),
-                &home,
-                &allowed,
-                &denied_read,
-                Some(&reviewer),
-                "echo hello > out.txt && cat out.txt",
-                &project,
-                || true,
-            )
-            .unwrap();
+            let result = sh(Some(&reviewer), "echo hello > out.txt && cat out.txt", true).unwrap();
             assert_eq!(result["exitCode"], 0, "{result}");
             assert_eq!(result["stdout"].as_str().unwrap().trim(), "hello");
             assert_eq!(reviewer.1.load(Ordering::Relaxed), 4);
 
-            // Sandbox blocks reading unapproved ~/.azure credentials, reading Ataraxia's MCP
-            // config bearer tokens, and writing outside workspace.
-            let escape = run(
-                session,
-                std::slice::from_ref(&project),
-                &home,
-                &allowed,
-                &denied_read,
+            // The sandbox's home is `HOME`, and what a login writes there stays.
+            let login = sh(
                 None,
-                &format!("cat {}/.azure/token", home.display()),
-                &project,
-                || true,
+                "echo token > \"$HOME/login\" && cat \"$HOME/login\"",
+                true,
             )
             .unwrap();
-            assert_ne!(escape["exitCode"], 0, "should not read .azure: {escape}");
-            assert!(escape.get("hint").is_some());
+            assert_eq!(login["exitCode"], 0, "{login}");
+            assert_eq!(
+                std::fs::read_to_string(sandbox_home.join("login"))
+                    .unwrap()
+                    .trim(),
+                "token"
+            );
 
-            let mcp_leak = run(
-                session,
-                std::slice::from_ref(&project),
-                &home,
-                &allowed,
-                &denied_read,
+            // The developer's own credentials, Ataraxia's MCP tokens and what lies outside the
+            // workspace stay out of reach.
+            let escape = sh(None, &format!("cat {}/.azure/token", home.display()), true).unwrap();
+            assert_ne!(escape["exitCode"], 0, "should not read .azure: {escape}");
+            assert!(escape["hint"].as_str().unwrap().contains("terminal"));
+
+            let mcp_leak = sh(
                 None,
                 &format!("cat {}/agent-config/session.mcp.json", app_config.display()),
-                &project,
-                || true,
+                true,
             )
             .unwrap();
             assert_ne!(
@@ -458,16 +309,10 @@ mod tests {
                 "should not read Ataraxia MCP config tokens: {mcp_leak}"
             );
 
-            let outside_write = run(
-                session,
-                std::slice::from_ref(&project),
-                &home,
-                &allowed,
-                &denied_read,
+            let outside_write = sh(
                 None,
                 &format!("echo leak > {}/leak.txt", root_path.display()),
-                &project,
-                || true,
+                true,
             )
             .unwrap();
             assert_ne!(outside_write["exitCode"], 0);

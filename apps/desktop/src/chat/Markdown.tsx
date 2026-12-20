@@ -3,6 +3,7 @@ import { isValidElement, memo, useMemo, useRef, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CopyButton } from "./CopyButton";
+import { HtmlDiagramBlock } from "./HtmlDiagramBlock";
 import { codeText, languageOf, tableCopy } from "./markdownCopy";
 import { Mermaid } from "./Mermaid";
 import { ObjectBlock } from "./ObjectBlock";
@@ -28,18 +29,22 @@ function CopyableTable({ children }: { children: ReactNode }) {
   );
 }
 
-/** A fenced block: `mermaid` becomes a diagram, `svg` a drawing and `object` a file of the local file server; any other gets a button that copies its code. */
-function CodeBlock({ children }: { children: ReactNode }) {
+/** A fenced block: `mermaid` becomes a diagram, `svg` a drawing, `object` a file of the local file server, and `html` (when enabled) a sandboxed diagram. */
+function CodeBlock({ children, allowHtmlDiagrams = false }: { children: ReactNode; allowHtmlDiagrams?: boolean }) {
   const code = isValidElement<{ className?: string; children?: unknown }>(children) ? children.props : null;
   const text = codeText(code?.children);
-  if (code && languageOf(code.className) === "mermaid") {
+  const language = code ? languageOf(code.className) : null;
+  if (language === "mermaid") {
     return <Mermaid source={text} />;
   }
-  if (code && languageOf(code.className) === "svg") {
+  if (language === "svg") {
     return <SvgBlock source={text} />;
   }
-  if (code && languageOf(code.className) === "object") {
+  if (language === "object") {
     return <ObjectBlock source={text} />;
+  }
+  if (allowHtmlDiagrams && language === "html") {
+    return <HtmlDiagramBlock source={text} />;
   }
   return (
     <div className="group/copy relative my-2">
@@ -140,6 +145,11 @@ const components: Components = {
   ),
 };
 
+const htmlDiagramComponents: Components = {
+  ...components,
+  pre: ({ children }) => <CodeBlock allowHtmlDiagrams>{children}</CodeBlock>,
+};
+
 /**
  * Links are kept as written: what is not a web link only ever opens a file of the chat, or nothing.
  * Anything that is fetched (an image's source) still goes through the usual filter.
@@ -147,14 +157,24 @@ const components: Components = {
 const keepUrl = (url: string, key: string) => (key === "href" ? url : defaultUrlTransform(url));
 
 /** Parsing is the costly part, so a message is parsed again only when its text or the files it can name change. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({
+  text,
+  allowHtmlDiagrams = false,
+}: {
+  text: string;
+  allowHtmlDiagrams?: boolean;
+}) {
   const links = useFileLinks();
   const plugins = useMemo(
     () => (links ? [remarkGfm, remarkFileLinks(links.index)] : [remarkGfm]),
     [links],
   );
   return (
-    <ReactMarkdown components={components} remarkPlugins={plugins} urlTransform={keepUrl}>
+    <ReactMarkdown
+      components={allowHtmlDiagrams ? htmlDiagramComponents : components}
+      remarkPlugins={plugins}
+      urlTransform={keepUrl}
+    >
       {text}
     </ReactMarkdown>
   );

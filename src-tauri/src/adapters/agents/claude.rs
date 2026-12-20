@@ -1326,9 +1326,13 @@ impl ClaudeShared {
         let response = if allow {
             json!({ "behavior": "allow", "updatedInput": input, "toolUseID": tool_use_id })
         } else {
+            // No `interrupt`: the turn goes on with the refusal as the tool's result.
             json!({
                 "behavior": "deny",
-                "message": "The user denied permission for this tool call.",
+                "message": format!(
+                    "Permission denied for this tool call. {}",
+                    crate::evaluator::REFUSAL_GUIDANCE
+                ),
                 "toolUseID": tool_use_id
             })
         };
@@ -2043,7 +2047,7 @@ mod tests {
 
         let allowed_idx = args.iter().position(|a| a == "--allowedTools").unwrap();
         assert!(args[allowed_idx + 1].contains("mcp__ataraxia__memory_search"));
-        assert!(args[allowed_idx + 1].contains("mcp__ataraxia__list_allowed_clis"));
+        assert!(!args[allowed_idx + 1].contains("list_allowed_clis"));
         assert!(!args[allowed_idx + 1].contains("run_outside_sandbox"));
 
         // Only the scheduling tools that cannot come back are denied; skills stay available.
@@ -2692,7 +2696,8 @@ mod tests {
         let seen = run_tool_turn(false);
         assert!(seen.iter().any(|event| matches!(
             event,
-            BackendEvent::ToolResult { ok: false, output, .. } if output.contains("denied")
+            BackendEvent::ToolResult { ok: false, output, .. }
+                if output.contains("denied") && output.contains("Do not end your turn")
         )));
     }
 

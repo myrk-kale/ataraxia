@@ -147,6 +147,9 @@ export async function startDemo(): Promise<void> {
         case "chat.queuePause":
         case "chat.queueSendNow":
           return { items: [], paused: false, reason: null };
+        case "chat.permission":
+          emit("agent", { type: "status", sessionId: p.sessionId, status: "ready" });
+          return null;
         case "chat.prompt":
           setTimeout(() => {
             for (const [index, word] of "Working on it, one moment.".split(" ").entries()) {

@@ -1,4 +1,6 @@
-//! portable-pty backed host: one session per worktree.
+//! portable-pty backed host: one session per worktree, whose shell runs in the workspace sandbox
+//! (the same as the agents' `run_outside_sandbox`), so a CLI the developer logs in to here keeps
+//! its login for that workspace.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -14,9 +16,12 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::domain::ids::{PtySessionId, WorktreeId};
+use crate::adapters::agents::workspace_sandbox;
+use crate::domain::ids::{PtySessionId, WorkspaceId, WorktreeId};
 use crate::domain::{Error, ErrorCode, Result};
-use crate::ports::{PtyEnsureResponse, PtyHost, PtySpawnRequest};
+use crate::ports::{PtyEnsureResponse, PtyHost, PtySpawnRequest, WorkspaceSandbox};
+
+type TerminalKey = (WorkspaceId, WorktreeId);
 
 const REPLAY_CAPACITY: usize = 64 * 1024;
 
@@ -48,8 +53,8 @@ struct LiveSession {
 }
 
 struct Inner {
-    sessions: HashMap<WorktreeId, LiveSession>,
-    by_session: HashMap<PtySessionId, WorktreeId>,
+    sessions: HashMap<TerminalKey, LiveSession>,
+    by_session: HashMap<PtySessionId, TerminalKey>,
 }
 
 pub struct NativePtyHost {
@@ -88,6 +93,7 @@ impl NativePtyHost {
         cwd: &PathBuf,
         cols: u16,
         rows: u16,
+        sandbox: &WorkspaceSandbox,
     ) -> Result<(
         Box<dyn MasterPty + Send>,
         Box<dyn Write + Send>,
@@ -105,9 +111,7 @@ impl NativePtyHost {
             })
             .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
 
-        let mut cmd = default_shell_command();
-        #[cfg(unix)]
-        cmd.env("PATH", crate::adapters::agents::process::enriched_path());
+        let mut cmd = sandboxed_shell(cwd, sandbox)?;
         cmd.cwd(cwd);
 
         let child = pair
@@ -141,9 +145,10 @@ impl PtyHost for NativePtyHost {
             ));
         }
 
+        let key: TerminalKey = (req.workspace_id, req.worktree_id);
         {
             let inner = self.inner.lock();
-            if let Some(existing) = inner.sessions.get(&req.worktree_id) {
+            if let Some(existing) = inner.sessions.get(&key) {
                 return Ok(PtyEnsureResponse {
                     session_id: existing.session_id,
                     created: false,
@@ -154,7 +159,7 @@ impl PtyHost for NativePtyHost {
 
         let session_id = PtySessionId::new();
         let (master, writer, killer, mut child, mut reader) =
-            Self::spawn_shell(&req.cwd, req.cols, req.rows)?;
+            Self::spawn_shell(&req.cwd, req.cols, req.rows, &req.sandbox)?;
         let stop = Arc::new(AtomicBool::new(false));
 
         let inner = Arc::clone(&self.inner);
@@ -170,7 +175,7 @@ impl PtyHost for NativePtyHost {
                         let chunk = &buf[..n];
                         {
                             let mut guard = inner.lock();
-                            if let Some(session) = guard.sessions.get_mut(&worktree_id) {
+                            if let Some(session) = guard.sessions.get_mut(&key) {
                                 NativePtyHost::push_replay(&mut session.replay, chunk);
                             }
                         }
@@ -236,8 +241,8 @@ impl PtyHost for NativePtyHost {
         };
 
         let mut inner = self.inner.lock();
-        inner.by_session.insert(session_id, req.worktree_id);
-        inner.sessions.insert(req.worktree_id, live);
+        inner.by_session.insert(session_id, key);
+        inner.sessions.insert(key, live);
 
         Ok(PtyEnsureResponse {
             session_id,
@@ -248,13 +253,13 @@ impl PtyHost for NativePtyHost {
 
     fn write(&self, id: &PtySessionId, bytes: &[u8]) -> Result<()> {
         let mut inner = self.inner.lock();
-        let worktree_id = *inner
+        let key = *inner
             .by_session
             .get(id)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
         let session = inner
             .sessions
-            .get_mut(&worktree_id)
+            .get_mut(&key)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
         let mut writer = session.writer.lock();
         writer
@@ -265,13 +270,13 @@ impl PtyHost for NativePtyHost {
 
     fn resize(&self, id: &PtySessionId, cols: u16, rows: u16) -> Result<()> {
         let inner = self.inner.lock();
-        let worktree_id = *inner
+        let key = *inner
             .by_session
             .get(id)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
         let session = inner
             .sessions
-            .get(&worktree_id)
+            .get(&key)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
         session
             .master
@@ -287,11 +292,11 @@ impl PtyHost for NativePtyHost {
     fn kill(&self, id: &PtySessionId) -> Result<()> {
         let mut session = {
             let mut inner = self.inner.lock();
-            let worktree_id = inner
+            let key = inner
                 .by_session
                 .remove(id)
                 .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
-            match inner.sessions.remove(&worktree_id) {
+            match inner.sessions.remove(&key) {
                 Some(session) => session,
                 None => return Ok(()),
             }
@@ -309,22 +314,38 @@ impl PtyHost for NativePtyHost {
     }
 }
 
-fn default_shell_command() -> CommandBuilder {
+/// The developer's shell.
+fn default_shell() -> PathBuf {
     #[cfg(windows)]
     {
-        return CommandBuilder::new_default_prog();
+        std::env::var_os("ComSpec")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
     }
     #[cfg(not(windows))]
     {
-        if let Ok(shell) = std::env::var("SHELL") {
-            if !shell.trim().is_empty() {
-                let mut cmd = CommandBuilder::new(shell);
-                cmd.env("TERM", "xterm-256color");
-                return cmd;
-            }
-        }
-        let mut cmd = CommandBuilder::new("zsh");
-        cmd.env("TERM", "xterm-256color");
-        cmd
+        std::env::var_os("SHELL")
+            .map(PathBuf::from)
+            .filter(|shell| shell.is_absolute())
+            .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
     }
+}
+
+/// The developer's shell in the workspace sandbox, with the sandbox's environment: its home, where
+/// the logins made here stay, and no credential of the developer's own.
+fn sandboxed_shell(cwd: &PathBuf, sandbox: &WorkspaceSandbox) -> Result<CommandBuilder> {
+    let mut env = workspace_sandbox::environment(sandbox);
+    env.retain(|(key, _)| key != "TERM");
+    env.push(("TERM".into(), "xterm-256color".into()));
+    env.push(("COLORTERM".into(), "truecolor".into()));
+    let home = workspace_sandbox::real_home().unwrap_or_default();
+    let confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env);
+    let (program, args) = confinement.wrap(default_shell(), Vec::new())?;
+    let mut cmd = CommandBuilder::new(program);
+    cmd.args(args);
+    cmd.env_clear();
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
+    Ok(cmd)
 }

@@ -3,6 +3,8 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const workerPort = process.env.REMOTE_WORKER_PORT ?? "8787";
+
 // `pnpm dev` serves the page and sends the signaling server's paths to `pnpm dev:worker`.
 export default defineConfig({
   resolve: {
@@ -19,8 +21,8 @@ export default defineConfig({
     // `wrangler dev` keeps its state in here and rewrites it as rooms are used: not a reason to reload.
     watch: { ignored: ["**/.wrangler/**", "**/dist/**"] },
     proxy: {
-      "/signal": { target: "ws://127.0.0.1:8787", ws: true, changeOrigin: true },
-      "/turn": "http://127.0.0.1:8787",
+      "/signal": { target: `ws://127.0.0.1:${workerPort}`, ws: true, changeOrigin: true },
+      "/turn": `http://127.0.0.1:${workerPort}`,
     },
   },
   build: { outDir: "dist", emptyOutDir: true, sourcemap: false },

@@ -101,6 +101,18 @@ fn approvals_reviewer() -> Option<String> {
     }
 }
 
+/// The granular approval policy is an experimental field of the app-server protocol.
+fn initialize_params() -> Value {
+    json!({
+        "clientInfo": {
+            "name": "ataraxia",
+            "title": "Ataraxia",
+            "version": env!("CARGO_PKG_VERSION")
+        },
+        "capabilities": { "experimentalApi": true }
+    })
+}
+
 /// Keep sandbox escalation out of the reviewer's authority, even on resumed threads.
 fn thread_approval_params(reviewer: Option<&str>) -> Value {
     let mut params = json!({
@@ -265,17 +277,7 @@ impl CodexBackend {
 
         let mut resumed = false;
         let handshake = (|| -> Result<()> {
-            client.request(
-                "initialize",
-                json!({
-                    "clientInfo": {
-                        "name": "ataraxia",
-                        "title": "Ataraxia",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
-                }),
-                Some(HANDSHAKE_TIMEOUT),
-            )?;
+            client.request("initialize", initialize_params(), Some(HANDSHAKE_TIMEOUT))?;
             client.notify_bare("initialized")?;
             if !ctx.config.skill_roots.is_empty() {
                 let roots: Vec<String> = ctx
@@ -1177,9 +1179,18 @@ impl CodexShared {
         let reason = params.get("reason").and_then(Value::as_str);
         let (tool_name, subject, announce_input) = if method == COMMAND_APPROVAL {
             // Native sandbox escape is disabled: decline so Codex uses Ataraxia's
-            // `run_outside_sandbox` MCP tool instead of running unconfined on the host.
+            // `run_outside_sandbox` MCP tool instead of running unconfined on the host. Codex's
+            // `decline` says nothing, so the host shows why and tells the agent.
             drop(state);
             self.answer(&rpc_id, "decline");
+            let command = params
+                .get("command")
+                .and_then(Value::as_str)
+                .unwrap_or("a command");
+            (self.emit)(BackendEvent::Refused {
+                turn_id,
+                reason: crate::evaluator::sandbox_escape_refusal(command),
+            });
             return;
         } else {
             (
@@ -2366,6 +2377,13 @@ mod tests {
         assert!(inherited.get("approvalsReviewer").is_none());
         assert!(inherited.get("model").is_none());
         assert_eq!(inherited["approvalPolicy"], params["approvalPolicy"]);
+    }
+
+    #[test]
+    fn the_handshake_opts_into_the_experimental_api_the_granular_policy_needs() {
+        let params = initialize_params();
+        assert_eq!(params["capabilities"]["experimentalApi"], json!(true));
+        assert_eq!(params["clientInfo"]["name"], "ataraxia");
     }
 
     #[test]

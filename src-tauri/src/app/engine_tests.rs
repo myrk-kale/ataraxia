@@ -3680,12 +3680,6 @@ fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
         output: "build ok\nall green",
     });
     w.host.start_session(&w.session).unwrap();
-    crate::adapters::agents::sandbox::policy::grant(
-        w.db.as_ref(),
-        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
-        "gh",
-    )
-    .unwrap();
     let monitor = w
         .engine
         .monitor_add(w.session.id, spec("gh run view 1", false, 60))
@@ -3723,12 +3717,6 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
         output: "",
     });
     w.host.start_session(&w.session).unwrap();
-    crate::adapters::agents::sandbox::policy::grant(
-        w.db.as_ref(),
-        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
-        "gh",
-    )
-    .unwrap();
     assert_eq!(w.engine.pending_work(), None);
     let monitor = w
         .engine
@@ -3748,24 +3736,13 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
 }
 
 #[test]
-fn a_monitor_rejects_disallowed_clis_until_approved() {
+fn a_monitor_runs_any_cli_in_the_workspace_sandbox_without_an_approval() {
     let (w, _) = monitor_world(|_| Script {
         after: Some(Duration::from_millis(10)),
         code: 0,
         output: "ok",
     });
     w.host.start_session(&w.session).unwrap();
-    let err = w
-        .engine
-        .monitor_add(w.session.id, spec("az group list", false, 60))
-        .unwrap_err();
-    assert!(err.message.contains("request_cli_access"), "{err}");
-    crate::adapters::agents::sandbox::policy::grant(
-        w.db.as_ref(),
-        crate::adapters::agents::sandbox::policy::CliScope::Session(w.session.id),
-        "az",
-    )
-    .unwrap();
     let monitor = w
         .engine
         .monitor_add(w.session.id, spec("az group list", false, 60))
@@ -3828,6 +3805,7 @@ fn a_condition_that_can_never_match_ends_by_timeout_and_still_wakes_the_chat() {
         .unwrap();
     let message = monitor_message(&w);
     assert!(message.contains("timed out"), "{message}");
+    assert!(message.contains("register a new monitor"), "{message}");
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
@@ -3963,6 +3941,24 @@ fn a_chat_holds_a_few_monitors_and_an_empty_command_is_refused() {
     for monitor in w.engine.monitors(w.session.id) {
         w.engine.monitor_cancel(w.session.id, &monitor.id).unwrap();
     }
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_monitor_runs_twenty_minutes_at_most_and_a_longer_wait_is_cut_to_that() {
+    let (w, _) = monitor_world(|_| Script {
+        after: None,
+        code: 0,
+        output: "",
+    });
+    assert_eq!(super::monitor::MAX_TIMEOUT_SECS, 20 * 60);
+    // The agent registers a new monitor when this one times out and it is still waiting.
+    let long = w
+        .engine
+        .monitor_add(w.session.id, spec("sleep 999", false, 4 * 3600))
+        .unwrap();
+    assert_eq!(long.timeout_secs, super::monitor::MAX_TIMEOUT_SECS);
+    w.engine.monitor_cancel(w.session.id, &long.id).unwrap();
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
@@ -5064,4 +5060,167 @@ fn deleting_a_chat_deletes_its_checklist() {
     assert_eq!(w.engine.checklist(w.session.id).len(), 1);
     w.db.delete_session(w.session.id).unwrap();
     assert!(w.engine.checklist(w.session.id).is_empty());
+}
+
+#[test]
+fn plan_execute_lifecycle_isolates_virtual_pr_diffs_and_suppresses_changes() {
+    let w = world();
+    let run = w.engine.plan_execute_start(w.session.id).unwrap();
+    assert_eq!(run.phase, crate::domain::PlanPhase::Idle);
+
+    // First prompt preface briefs the agent on planning rules, once per phase.
+    let plan_preface = w.engine.plan_execute_preface(w.session.id);
+    assert!(
+        plan_preface
+            .as_deref()
+            .is_some_and(|p| p.contains("Phase: Plan"))
+    );
+    assert!(w.engine.plan_execute_preface(w.session.id).is_none());
+
+    // Agent writes a two-step plan.
+    let written = w
+        .engine
+        .plan_execute_write_plan(
+            w.session.id,
+            &serde_json::json!({
+                "title": "Add greeting module",
+                "overview": "Introduces greeting helpers and wiring.",
+                "functional_behaviors": ["Formats greetings by name"],
+                "non_functional_behaviors": ["Zero allocations on empty input"],
+                "attention_points": ["Keep existing public signature"],
+                "steps": [
+                    {
+                        "id": "s1",
+                        "title": "Add greeter file",
+                        "objective": "Create greeter.txt",
+                        "files_planned": ["greeter.txt"],
+                        "behavior_before": "No greeter file exists.",
+                        "behavior_after": "greeter.txt exports hello."
+                    },
+                    {
+                        "id": "s2",
+                        "title": "Add wiring file",
+                        "objective": "Create wiring.txt",
+                        "files_planned": ["wiring.txt"],
+                        "depends_on": ["s1"]
+                    }
+                ]
+            }),
+        )
+        .unwrap();
+    assert_eq!(written.phase, crate::domain::PlanPhase::Refining);
+    assert_eq!(written.plan.as_ref().unwrap().version, 1);
+
+    // Developer approves plan -> Executing, and changes cards are suppressed during execution.
+    let approved = w
+        .engine
+        .plan_execute_approve(w.session.id, Some(&written.id))
+        .unwrap();
+    assert_eq!(approved.phase, crate::domain::PlanPhase::Executing);
+    assert!(w.engine.plan_execute_suppresses_changes(w.session.id, "t1"));
+
+    // Step 1 edits greeter.txt and records its isolated Virtual PR snapshot.
+    w.engine
+        .plan_execute_step_start(
+            w.session.id,
+            &serde_json::json!({ "step_id": "s1", "subagent": "codex" }),
+        )
+        .unwrap();
+    std::fs::write(w.repo.join("greeter.txt"), "hello world\n").unwrap();
+    let after_s1 = w
+        .engine
+        .plan_execute_step_complete(
+            w.session.id,
+            &serde_json::json!({ "step_id": "s1", "summary": "Created greeter.txt" }),
+        )
+        .unwrap();
+    assert_eq!(
+        after_s1.steps[0].status,
+        crate::domain::PlanStepStatus::Done
+    );
+    assert_eq!(after_s1.steps[0].repositories.len(), 1);
+    let s1_repo = &after_s1.steps[0].repositories[0];
+    assert_eq!(s1_repo.files.len(), 1);
+    assert_eq!(s1_repo.files[0].path, "greeter.txt");
+
+    // Step 2 edits wiring.txt AND touches an unrelated file, filtering via `files` for parallel isolation.
+    w.engine
+        .plan_execute_step_start(w.session.id, &serde_json::json!({ "step_id": "s2" }))
+        .unwrap();
+    std::fs::write(w.repo.join("wiring.txt"), "wire greeter\n").unwrap();
+    std::fs::write(w.repo.join("other.txt"), "parallel edit\n").unwrap();
+    let after_s2 = w
+        .engine
+        .plan_execute_step_complete(
+            w.session.id,
+            &serde_json::json!({
+                "step_id": "s2",
+                "summary": "Created wiring.txt",
+                "files": ["wiring.txt"]
+            }),
+        )
+        .unwrap();
+    let s2_repo = &after_s2.steps[1].repositories[0];
+    assert_eq!(s2_repo.files.len(), 1);
+    assert_eq!(s2_repo.files[0].path, "wiring.txt");
+
+    // Reading isolated diffs works for recorded files and rejects unrecorded ones.
+    let diff1 = w
+        .engine
+        .plan_execute_diff(
+            w.session.id,
+            &after_s2.id,
+            "s1",
+            s1_repo.worktree_id,
+            &s1_repo.base_rev,
+            &s1_repo.head_rev,
+            "greeter.txt",
+        )
+        .unwrap();
+    assert!(diff1.contains("+hello world"));
+    assert!(
+        w.engine
+            .plan_execute_diff(
+                w.session.id,
+                &after_s2.id,
+                "s2",
+                s2_repo.worktree_id,
+                &s2_repo.base_rev,
+                &s2_repo.head_rev,
+                "other.txt",
+            )
+            .is_err()
+    );
+
+    // Integrate -> Finish -> Reviewing -> End, and delete_session removes stored runs.
+    let integrating = w
+        .engine
+        .plan_execute_integrate(w.session.id, &serde_json::json!({ "summary": "Merging" }))
+        .unwrap();
+    assert_eq!(integrating.phase, crate::domain::PlanPhase::Integrating);
+    let finished = w
+        .engine
+        .plan_execute_finish(
+            w.session.id,
+            &serde_json::json!({ "summary": "All tests pass" }),
+        )
+        .unwrap();
+    assert_eq!(finished.phase, crate::domain::PlanPhase::Reviewing);
+    assert_eq!(
+        finished.integration_summary.as_deref(),
+        Some("All tests pass")
+    );
+
+    let ended = w.engine.plan_execute_end(w.session.id).unwrap().unwrap();
+    assert_eq!(ended.phase, crate::domain::PlanPhase::Ended);
+    assert!(
+        w.engine
+            .plan_execute_active(w.session.id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(w.engine.plan_execute_runs(w.session.id).unwrap().len(), 1);
+
+    w.db.delete_session(w.session.id).unwrap();
+    assert!(w.engine.plan_execute_runs(w.session.id).unwrap().is_empty());
 }

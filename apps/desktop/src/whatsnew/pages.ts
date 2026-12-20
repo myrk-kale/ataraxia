@@ -33,6 +33,18 @@ export const PAGES: readonly Slide[] = [
     visual: { scene: "virtual-prs" },
   },
   {
+    id: "workspace-sandbox",
+    eyebrow: "New in 0.50.1",
+    title: "One sandbox and terminal per workspace",
+    problem: "Managing an allowed-CLI list was extra friction, and keychain tokens never reached sandboxed CLIs.",
+    points: [
+      "Every workspace now has its own sandbox home shared by run_outside_sandbox, monitors and the Workspace terminal",
+      "Log in to any CLI once in the Workspace terminal (gh auth login, supabase login…) and that workspace's agents use it",
+      "The allowed-CLI list is gone; Ataraxia's reviewer still checks every command, and your personal logins stay hidden",
+    ],
+    visual: { scene: "workspace-sandbox" },
+  },
+  {
     id: "command-sandbox",
     eyebrow: "New in 0.50",
     title: "Commands run in a sandbox",

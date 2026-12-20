@@ -10,6 +10,7 @@ mod lsp;
 mod memory;
 pub mod menu;
 pub mod pet;
+mod plan_execute;
 pub mod remote;
 mod resources;
 mod rules;
@@ -42,6 +43,7 @@ pub use harness_updates::*;
 pub use insights::*;
 pub use lsp::*;
 pub use memory::*;
+pub use plan_execute::*;
 pub use resources::*;
 pub use rules::*;
 pub use speech::*;
@@ -368,21 +370,45 @@ pub fn workspace_delete_session(
     })
 }
 
+/// Opens the terminal of a checkout, or finds it open. It is the workspace's: its shell runs in the
+/// workspace sandbox, where the developer logs in to the CLIs the agents' commands then use.
 #[tauri::command]
 pub fn terminal_ensure(
     state: tauri::State<'_, AppState>,
     worktree_id: WorktreeId,
+    workspace_id: WorkspaceId,
     cwd: String,
     cols: u16,
     rows: u16,
 ) -> std::result::Result<PtyEnsureResponse, String> {
+    use crate::ports::AgentRuntime as _;
+    let cwd = std::path::PathBuf::from(cwd);
+    let sandbox = crate::adapters::agents::workspace_sandbox::for_workspace(
+        state.store.as_ref(),
+        state.agents.config_dir().as_deref(),
+        workspace_id,
+    )
+    .map_err(map_error)?;
+    let real = crate::adapters::agents::sandbox::real;
+    if !sandbox
+        .folders
+        .iter()
+        .any(|folder| real(&cwd).starts_with(real(folder)))
+    {
+        return Err(map_error(Error::new(
+            crate::domain::ErrorCode::Invalid,
+            "that folder is not in this workspace",
+        )));
+    }
     state
         .pty_host()
         .ensure_session(PtySpawnRequest {
+            workspace_id,
             worktree_id,
-            cwd: cwd.into(),
+            cwd,
             cols,
             rows,
+            sandbox,
         })
         .map_err(map_error)
 }
