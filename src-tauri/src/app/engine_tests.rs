@@ -5074,7 +5074,11 @@ fn plan_execute_lifecycle_isolates_virtual_pr_diffs_and_suppresses_changes() {
 
     // First prompt preface briefs the agent on planning rules, once per phase.
     let plan_preface = w.engine.plan_execute_preface(w.session.id);
-    assert!(plan_preface.as_deref().is_some_and(|p| p.contains("Phase: Plan")));
+    assert!(
+        plan_preface
+            .as_deref()
+            .is_some_and(|p| p.contains("Phase: Plan"))
+    );
     assert!(w.engine.plan_execute_preface(w.session.id).is_none());
 
     // Agent writes a two-step plan.
@@ -5134,7 +5138,10 @@ fn plan_execute_lifecycle_isolates_virtual_pr_diffs_and_suppresses_changes() {
             &serde_json::json!({ "step_id": "s1", "summary": "Created greeter.txt" }),
         )
         .unwrap();
-    assert_eq!(after_s1.steps[0].status, crate::domain::PlanStepStatus::Done);
+    assert_eq!(
+        after_s1.steps[0].status,
+        crate::domain::PlanStepStatus::Done
+    );
     assert_eq!(after_s1.steps[0].repositories.len(), 1);
     let s1_repo = &after_s1.steps[0].repositories[0];
     assert_eq!(s1_repo.files.len(), 1);
@@ -5197,14 +5204,25 @@ fn plan_execute_lifecycle_isolates_virtual_pr_diffs_and_suppresses_changes() {
     assert_eq!(integrating.phase, crate::domain::PlanPhase::Integrating);
     let finished = w
         .engine
-        .plan_execute_finish(w.session.id, &serde_json::json!({ "summary": "All tests pass" }))
+        .plan_execute_finish(
+            w.session.id,
+            &serde_json::json!({ "summary": "All tests pass" }),
+        )
         .unwrap();
     assert_eq!(finished.phase, crate::domain::PlanPhase::Reviewing);
-    assert_eq!(finished.integration_summary.as_deref(), Some("All tests pass"));
+    assert_eq!(
+        finished.integration_summary.as_deref(),
+        Some("All tests pass")
+    );
 
     let ended = w.engine.plan_execute_end(w.session.id).unwrap().unwrap();
     assert_eq!(ended.phase, crate::domain::PlanPhase::Ended);
-    assert!(w.engine.plan_execute_active(w.session.id).unwrap().is_none());
+    assert!(
+        w.engine
+            .plan_execute_active(w.session.id)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(w.engine.plan_execute_runs(w.session.id).unwrap().len(), 1);
 
     w.db.delete_session(w.session.id).unwrap();

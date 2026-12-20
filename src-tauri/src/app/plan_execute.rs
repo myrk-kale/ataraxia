@@ -106,9 +106,7 @@ fn clean_string_list(args: &Value, field: &str, max_items: usize) -> Result<Vec<
         .as_array()
         .ok_or_else(|| invalid(format!("`{field}` must be a list of strings")))?;
     if list.len() > max_items {
-        return Err(invalid(format!(
-            "`{field}` has at most {max_items} items"
-        )));
+        return Err(invalid(format!("`{field}` has at most {max_items} items")));
     }
     let mut out = Vec::with_capacity(list.len());
     for entry in list {
@@ -232,9 +230,9 @@ fn parse_plan_and_steps(
         {
             None => Vec::new(),
             Some(value) => {
-                let arr = value
-                    .as_array()
-                    .ok_or_else(|| invalid(format!("step `{id}` `files_planned` must be a list")))?;
+                let arr = value.as_array().ok_or_else(|| {
+                    invalid(format!("step `{id}` `files_planned` must be a list"))
+                })?;
                 let mut seen = HashSet::new();
                 let mut files = Vec::with_capacity(arr.len());
                 for item in arr {
@@ -307,7 +305,10 @@ fn validate_dependencies(steps: &[PlanStep]) -> Result<()> {
     for step in steps {
         for dep in &step.depends_on {
             if dep == &step.id {
-                return Err(invalid(format!("step `{}` cannot depend on itself", step.id)));
+                return Err(invalid(format!(
+                    "step `{}` cannot depend on itself",
+                    step.id
+                )));
             }
             if !known.contains(dep.as_str()) {
                 return Err(invalid(format!(
@@ -506,14 +507,17 @@ impl Engine {
             .filter(|id| !id.is_empty())
             .ok_or_else(|| invalid("`step_id` is required"))?;
         let subagent = clean_optional_block(args, "subagent", 64)?;
-        let bases = self.snapshot_session_repos(session_id, &format!("plan-step-base/{step_id}"))?;
+        let bases =
+            self.snapshot_session_repos(session_id, &format!("plan-step-base/{step_id}"))?;
 
         let updated = {
             let _lock = self.plan_execute.write.lock();
             let mut runs = read_runs(self.db.as_ref(), session_id)?;
             let run = find_active_run_mut(&mut runs, None)?;
             if run.plan.is_none() || run.steps.is_empty() {
-                return Err(invalid("write a plan with `plan_write` before starting steps"));
+                return Err(invalid(
+                    "write a plan with `plan_write` before starting steps",
+                ));
             }
             if matches!(run.phase, PlanPhase::Refining | PlanPhase::Planning) {
                 // Developer validated the plan via chat reply.
@@ -571,9 +575,7 @@ impl Engine {
                     )
                 })
                 .ok_or_else(|| {
-                    invalid(format!(
-                        "`status` `{raw}` must be done, failed or skipped"
-                    ))
+                    invalid(format!("`status` `{raw}` must be done, failed or skipped"))
                 })?,
         };
         let explicit_files: Option<HashSet<String>> = match args.get("files") {
@@ -592,103 +594,103 @@ impl Engine {
             }
         };
 
-        let heads = self.snapshot_session_repos(session_id, &format!("plan-step-head/{step_id}"))?;
+        let heads =
+            self.snapshot_session_repos(session_id, &format!("plan-step-head/{step_id}"))?;
         let session = self.session(session_id)?;
         let targets = self.session_targets(&session)?;
 
-        let updated = {
-            let _lock = self.plan_execute.write.lock();
-            let mut runs = read_runs(self.db.as_ref(), session_id)?;
-            let run = find_active_run_mut(&mut runs, None)?;
-            if run.plan.is_none() {
-                return Err(invalid("no active plan exists for this chat"));
-            }
-            if matches!(run.phase, PlanPhase::Refining | PlanPhase::Planning) {
-                run.phase = PlanPhase::Executing;
-            }
+        let updated =
+            {
+                let _lock = self.plan_execute.write.lock();
+                let mut runs = read_runs(self.db.as_ref(), session_id)?;
+                let run = find_active_run_mut(&mut runs, None)?;
+                if run.plan.is_none() {
+                    return Err(invalid("no active plan exists for this chat"));
+                }
+                if matches!(run.phase, PlanPhase::Refining | PlanPhase::Planning) {
+                    run.phase = PlanPhase::Executing;
+                }
 
-            // Pick the best base snapshot for each repo: this step's recorded start snapshot,
-            // else the most recent completed step's head, else the run's execution start snapshot.
-            let step_index = run
-                .steps
-                .iter()
-                .position(|step| step.id == step_id)
-                .ok_or_else(|| invalid(format!("unknown step `{step_id}`")))?;
-            let step_bases = run.steps[step_index].step_bases.clone();
-            let prev_heads: BTreeMap<String, String> = run
-                .steps
-                .iter()
-                .filter(|other| other.id != step_id && !other.repositories.is_empty())
-                .flat_map(|other| {
-                    other
-                        .repositories
+                // Pick the best base snapshot for each repo: this step's recorded start snapshot,
+                // else the most recent completed step's head, else the run's execution start snapshot.
+                let step_index = run
+                    .steps
+                    .iter()
+                    .position(|step| step.id == step_id)
+                    .ok_or_else(|| invalid(format!("unknown step `{step_id}`")))?;
+                let step_bases = run.steps[step_index].step_bases.clone();
+                let prev_heads: BTreeMap<String, String> =
+                    run.steps
                         .iter()
-                        .map(|repo| (repo.repository_id.0.to_string(), repo.head_rev.clone()))
-                })
-                .collect();
+                        .filter(|other| other.id != step_id && !other.repositories.is_empty())
+                        .flat_map(|other| {
+                            other.repositories.iter().map(|repo| {
+                                (repo.repository_id.0.to_string(), repo.head_rev.clone())
+                            })
+                        })
+                        .collect();
 
-            let mut repositories = Vec::new();
-            for target in &targets {
-                let repo_key = target.repository_id.0.to_string();
-                let Some(head_rev) = heads.get(&repo_key) else {
-                    continue;
-                };
-                let Some(base_rev) = step_bases
-                    .get(&repo_key)
-                    .or_else(|| prev_heads.get(&repo_key))
-                    .or_else(|| run.run_bases.get(&repo_key))
-                else {
-                    continue;
-                };
-                if base_rev == head_rev {
-                    continue;
+                let mut repositories = Vec::new();
+                for target in &targets {
+                    let repo_key = target.repository_id.0.to_string();
+                    let Some(head_rev) = heads.get(&repo_key) else {
+                        continue;
+                    };
+                    let Some(base_rev) = step_bases
+                        .get(&repo_key)
+                        .or_else(|| prev_heads.get(&repo_key))
+                        .or_else(|| run.run_bases.get(&repo_key))
+                    else {
+                        continue;
+                    };
+                    if base_rev == head_rev {
+                        continue;
+                    }
+                    let changed: Vec<ChangedFile> =
+                        self.git
+                            .changed_files(&target.path, base_rev, head_rev)?
+                            .into_iter()
+                            .filter(|file| match &explicit_files {
+                                Some(allowed) => {
+                                    allowed.contains(&normalize_path(&file.path))
+                                        || file.old_path.as_deref().is_some_and(|old| {
+                                            allowed.contains(&normalize_path(old))
+                                        })
+                                }
+                                None => true,
+                            })
+                            .collect();
+                    if changed.is_empty() {
+                        continue;
+                    }
+                    let name = self
+                        .db
+                        .get_repository(target.repository_id)?
+                        .map(|repo| repo.name)
+                        .unwrap_or_default();
+                    repositories.push(ChangeRepo {
+                        repository_id: target.repository_id,
+                        worktree_id: target.worktree_id,
+                        name,
+                        base_rev: base_rev.clone(),
+                        head_rev: head_rev.clone(),
+                        files: changed,
+                    });
                 }
-                let changed: Vec<ChangedFile> = self
-                    .git
-                    .changed_files(&target.path, base_rev, head_rev)?
-                    .into_iter()
-                    .filter(|file| match &explicit_files {
-                        Some(allowed) => {
-                            allowed.contains(&normalize_path(&file.path))
-                                || file
-                                    .old_path
-                                    .as_deref()
-                                    .is_some_and(|old| allowed.contains(&normalize_path(old)))
-                        }
-                        None => true,
-                    })
-                    .collect();
-                if changed.is_empty() {
-                    continue;
-                }
-                let name = self
-                    .db
-                    .get_repository(target.repository_id)?
-                    .map(|repo| repo.name)
-                    .unwrap_or_default();
-                repositories.push(ChangeRepo {
-                    repository_id: target.repository_id,
-                    worktree_id: target.worktree_id,
-                    name,
-                    base_rev: base_rev.clone(),
-                    head_rev: head_rev.clone(),
-                    files: changed,
-                });
-            }
 
-            let now = now_rfc3339()?;
-            let step = &mut run.steps[step_index];
-            step.status = status;
-            if summary.is_some() {
-                step.summary = summary;
-            }
-            step.finished_at = Some(now.clone());
-            step.repositories = repositories;
-            run.updated_at = now;
-            let snapshot = run.clone();
-            write_runs(self.db.as_ref(), session_id, &mut runs)?;
-            snapshot
-        };
+                let now = now_rfc3339()?;
+                let step = &mut run.steps[step_index];
+                step.status = status;
+                if summary.is_some() {
+                    step.summary = summary;
+                }
+                step.finished_at = Some(now.clone());
+                step.repositories = repositories;
+                run.updated_at = now;
+                let snapshot = run.clone();
+                write_runs(self.db.as_ref(), session_id, &mut runs)?;
+                snapshot
+            };
         self.sink
             .emit_insight(InsightEvent::PlanExecute { session_id });
         Ok(updated)
@@ -783,7 +785,9 @@ impl Engine {
             .db
             .get_worktree(worktree_id)?
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?;
-        let mut diff = self.git.diff_file(&worktree.path, base_rev, head_rev, path)?;
+        let mut diff = self
+            .git
+            .diff_file(&worktree.path, base_rev, head_rev, path)?;
         if diff.len() > MAX_DIFF_BYTES {
             let mut cut = MAX_DIFF_BYTES;
             while !diff.is_char_boundary(cut) {
@@ -926,9 +930,7 @@ fn find_active_run_mut<'a>(
         runs.iter_mut()
             .rev()
             .find(|run| run.phase.is_active())
-            .ok_or_else(|| {
-                invalid("this chat is not in an active Plan & Execute run")
-            })
+            .ok_or_else(|| invalid("this chat is not in an active Plan & Execute run"))
     }
 }
 
@@ -1019,7 +1021,10 @@ mod tests {
             0,
             &[],
         );
-        assert!(rejected.is_err(), "more than 7 non-mechanical files must be rejected");
+        assert!(
+            rejected.is_err(),
+            "more than 7 non-mechanical files must be rejected"
+        );
 
         let allowed = parse_plan_and_steps(
             &json!({
