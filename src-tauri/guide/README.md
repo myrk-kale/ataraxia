@@ -57,6 +57,11 @@ you are about to draw an SVG, or you have a file to hand over, even if nobody as
   Ataraxia reports what they found, without waiting for a yes to anything.
 - `queue.md`: how to hold the developer's message queue when something you were asked to do is left
   undone. The preamble already says when; read it for the details.
+- `checklist.md`: the checklist Ataraxia keeps for this chat, with `checklist_write` and
+  `checklist_read`: what to record (what the developer asked and the steps you will take), the
+  statuses, and the `[Checklist]` reminder you get when a turn ends with items still open. Read it
+  the first time the developer asks for something that takes more than one step, without waiting
+  for a yes to anything.
 
 ## Rules that always apply
 

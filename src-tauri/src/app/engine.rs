@@ -62,6 +62,8 @@ pub struct Engine {
     pub(crate) subagents: super::subagents::State,
     /// What the checks of `.agents/` keep between turns (see [`super::checks`]).
     pub(crate) checks: super::checks::State,
+    /// What the reminders about the chats' checklists remember (see [`super::checklist`]).
+    pub(crate) checklist: super::checklist::State,
     task_timeout: Duration,
 }
 
@@ -111,6 +113,7 @@ impl Engine {
             workbench: Default::default(),
             subagents: Default::default(),
             checks: Default::default(),
+            checklist: Default::default(),
             task_timeout: TASK_TIMEOUT,
         })
     }
@@ -343,7 +346,8 @@ impl Engine {
                     }
                 }
                 // On a multitask run, what came for this agent while it worked reaches it now.
-                self.workbench_turn_finished(session_id, ok);
+                self.workbench_turn_finished(session_id, turn_id, ok);
+                self.checklist_turn_finished(session_id, ok);
                 if ok {
                     self.title_chat(&session);
                 }

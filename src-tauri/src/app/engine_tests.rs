@@ -4882,3 +4882,186 @@ fn a_subagent_that_waits_for_the_developers_permission_says_so_and_can_be_stoppe
     });
     let _ = std::fs::remove_dir_all(&w.repo);
 }
+
+// ---------------------------------------------------------------- the checklist
+
+fn open_items(w: &World, items: serde_json::Value) {
+    crate::app::checklist::write(w.db.as_ref(), w.session.id, &items).unwrap();
+}
+
+/// The messages of the chat the app sent the agent without showing them.
+fn hidden_reminders(w: &World) -> Vec<String> {
+    w.host
+        .snapshot(&w.session.id)
+        .map(|snapshot| snapshot.items)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|item| match item {
+            ChatItem::Message(message) if message.role == ChatRole::Notice => Some(message.text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Stops the turn the fake agent is parked in.
+fn stop_turn(w: &World) {
+    w.host.cancel(&w.session.id, None).unwrap();
+    wait_for("the chat to go idle", || {
+        (!w.engine.is_working(w.session.id)).then_some(())
+    });
+}
+
+/// The chat as it was stored: the developer asked, and the agent answered with `text`.
+fn answered(w: &World, text: &str) {
+    let turn = Some(TurnId::new());
+    let message = |role, text: &str| {
+        ChatItem::Message(crate::domain::ChatMessage {
+            developer_authored: role == ChatRole::User,
+            id: uuid::Uuid::new_v4().to_string(),
+            role,
+            text: text.into(),
+            turn_id: turn,
+            images: Vec::new(),
+        })
+    };
+    w.db.replace_chat_items(
+        w.session.id,
+        &[
+            message(ChatRole::User, "do it"),
+            message(ChatRole::Assistant, text),
+        ],
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_agent_that_ends_its_turn_with_open_items_is_reminded_without_the_developer_seeing_it() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    // The developer spoke, and the agent answered.
+    w.engine.turn_started(w.session.id);
+    w.host.prompt(&w.session.id, "do the three things").unwrap();
+    stop_turn(&w);
+    w.engine.checklist_developer_spoke(w.session.id);
+    open_items(
+        &w,
+        serde_json::json!([
+            { "text": "first thing", "origin": "developer", "status": "in_progress" },
+            { "text": "second thing" },
+            { "text": "third thing", "status": "done" }
+        ]),
+    );
+
+    w.engine.checklist_turn_finished(w.session.id, true);
+    let reminders = hidden_reminders(&w);
+    assert_eq!(reminders.len(), 1, "{reminders:?}");
+    assert!(reminders[0].starts_with("[Checklist]"));
+    assert!(reminders[0].contains("c1 (in_progress): first thing"));
+    assert!(reminders[0].contains("c2 (pending): second thing"));
+    assert!(
+        !reminders[0].contains("third thing"),
+        "a done item is not open"
+    );
+
+    // It went to the agent and not to the queue view or the developer's side of the chat.
+    assert!(w.engine.queue(w.session.id).items.is_empty());
+    let shown_as_user = w
+        .host
+        .snapshot(&w.session.id)
+        .unwrap()
+        .items
+        .iter()
+        .any(|item| matches!(item, ChatItem::Message(m) if m.role == ChatRole::User && m.text.starts_with("[Checklist]")));
+    assert!(!shown_as_user);
+}
+
+#[test]
+fn nothing_is_sent_when_nothing_is_open_or_the_agent_asked_something() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+
+    w.engine.checklist_turn_finished(w.session.id, true);
+    open_items(
+        &w,
+        serde_json::json!([
+            { "text": "waits for the developer", "status": "blocked" },
+            { "text": "finished", "status": "done" },
+            { "text": "not needed", "status": "dropped" }
+        ]),
+    );
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert!(hidden_reminders(&w).is_empty(), "no item is open");
+
+    open_items(&w, serde_json::json!([{ "text": "do it" }]));
+    w.engine.checklist_developer_spoke(w.session.id);
+    answered(&w, "Which of the two do you prefer?");
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert!(
+        hidden_reminders(&w).is_empty(),
+        "an agent that asked is waiting for the developer"
+    );
+
+    answered(&w, "I will use the first.");
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert_eq!(hidden_reminders(&w).len(), 1);
+}
+
+#[test]
+fn a_turn_that_failed_on_its_own_does_not_silence_the_next_reminder() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    open_items(&w, serde_json::json!([{ "text": "do it" }]));
+
+    // A usage limit ends the turn badly; the continuation after it is reminded as usual.
+    w.engine.checklist_turn_finished(w.session.id, false);
+    assert!(hidden_reminders(&w).is_empty());
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert_eq!(hidden_reminders(&w).len(), 1);
+}
+
+#[test]
+fn a_turn_the_developer_stopped_is_not_followed_by_a_reminder_until_they_write_again() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    open_items(&w, serde_json::json!([{ "text": "do it" }]));
+
+    w.engine.checklist_stopped(w.session.id);
+    w.engine.checklist_turn_finished(w.session.id, false);
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert!(hidden_reminders(&w).is_empty());
+
+    w.engine.checklist_developer_spoke(w.session.id);
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert_eq!(hidden_reminders(&w).len(), 1);
+}
+
+#[test]
+fn a_chat_that_is_working_or_has_something_queued_is_not_reminded() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    open_items(&w, serde_json::json!([{ "text": "do it" }]));
+
+    w.engine.turn_started(w.session.id);
+    w.host.prompt(&w.session.id, "go").unwrap();
+    assert!(w.engine.is_working(w.session.id));
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert!(hidden_reminders(&w).is_empty(), "it is working");
+
+    // Something queued behind the running turn goes first.
+    w.engine
+        .enqueue(w.session.id, "and then this", Vec::new())
+        .unwrap();
+    stop_turn(&w);
+    w.engine.checklist_developer_spoke(w.session.id);
+    w.engine.checklist_turn_finished(w.session.id, true);
+    assert!(hidden_reminders(&w).is_empty());
+}
+
+#[test]
+fn deleting_a_chat_deletes_its_checklist() {
+    let w = world();
+    open_items(&w, serde_json::json!([{ "text": "do it" }]));
+    assert_eq!(w.engine.checklist(w.session.id).len(), 1);
+    w.db.delete_session(w.session.id).unwrap();
+    assert!(w.engine.checklist(w.session.id).is_empty());
+}

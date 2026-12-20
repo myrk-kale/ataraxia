@@ -105,4 +105,14 @@ describe("queue copies", () => {
     });
     expect(later.queue.items.map((item) => item.id)).toEqual(["q2"]);
   });
+
+  it("skips the messages the app sent the agent without telling the developer", () => {
+    const state = event(loaded(), { type: "delta", turnId: "t1", role: "notice", text: "[Checklist] items are open" });
+    expect(state.items).toHaveLength(1);
+    const shown = reducer(initialState, {
+      type: "loaded",
+      view: { ...view, items: [...view.items, { kind: "message", id: "n", role: "notice", text: "[Checklist]", turnId: "t1" } as never] },
+    });
+    expect(shown.items).toHaveLength(1);
+  });
 });

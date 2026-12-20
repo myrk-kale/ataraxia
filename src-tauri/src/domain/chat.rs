@@ -43,6 +43,9 @@ pub enum ChatRole {
     Assistant,
     Reasoning,
     System,
+    /// A message the app sent the agent that the developer is not shown (see
+    /// `AgentRuntime::prompt_hidden`).
+    Notice,
 }
 
 impl ChatRole {
@@ -52,6 +55,7 @@ impl ChatRole {
             Self::Assistant => "assistant",
             Self::Reasoning => "reasoning",
             Self::System => "system",
+            Self::Notice => "notice",
         }
     }
 }

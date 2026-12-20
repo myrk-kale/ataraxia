@@ -109,6 +109,9 @@ function appendDelta(items: Item[], role: string, turnId: string, text: string, 
   ];
 }
 
+/** Messages the app sent the agent that the developer is not shown (the checklist reminder). */
+const isNotice = (item: Item) => item.kind === "message" && (item.role as string) === "notice";
+
 export function reducer(state: ChatState, action: Action): ChatState {
   switch (action.type) {
     case "loaded":
@@ -117,7 +120,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
         loaded: true,
         chat: action.view.chat,
         title: action.view.chat.title,
-        items: action.view.items,
+        items: action.view.items.filter((item) => !isNotice(item)),
         hiddenEarlier: action.view.hiddenEarlier,
         status: action.view.status,
         pending: action.view.pendingPermission,
@@ -169,6 +172,9 @@ export function reducer(state: ChatState, action: Action): ChatState {
         case "delta": {
           const role = str(event.role);
           const text = str(event.text);
+          if (role === "notice") {
+            return state;
+          }
           if (role === "user") {
             // The computer's own report of a message the phone sent replaces the one shown at once.
             const shown = state.items.find(

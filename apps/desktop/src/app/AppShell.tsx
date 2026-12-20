@@ -1018,12 +1018,14 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
         </StateMessage>
       );
     }
+    // A run's manager and workers each keep the agent they were made with: the crew's briefs and branches assume it.
+    const inMultitask = selectedSession ? roster.some((entry) => entry.sessionId === selectedSession.id || entry.manager === selectedSession.id) : false;
     const providerSelector = (
       <QuietSelect
         aria-label="Provider"
         sound
         className="max-w-[130px] text-small text-cg-muted-strong"
-        disabled={busy || choices.length === 0}
+        disabled={busy || choices.length === 0 || inMultitask}
         options={choices.map((item) => ({
           value: item.kind,
           label: `${item.display_name}${item.available ? "" : " (unavailable)"}`,
@@ -1031,7 +1033,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
           hint: item.detail ?? undefined,
         }))}
         placeholder="No agent found"
-        title={selectedSession ? "Provider for this chat" : "Provider for new chats"}
+        title={inMultitask ? "The agent can't change during Multitask" : selectedSession ? "Provider for this chat" : "Provider for new chats"}
         value={shownProvider ?? ""}
         onChange={(value) => {
           void onProviderSwitch(value as ProviderKind);

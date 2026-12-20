@@ -537,6 +537,36 @@ html[data-window-idle] .ascii-drift {
   animation: crew-sheet-in 180ms ease-out;
 }
 
+/*
+ * A row that scrolls sideways the way apps do: no scrollbar, and a soft fade on the side that has more.
+ * The component sets --fade-l / --fade-r to 0 or a length; registered as lengths they ease in and out.
+ */
+@property --fade-l {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --fade-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+.cg-strip {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  transition: --fade-l 160ms ease-out, --fade-r 160ms ease-out;
+}
+.cg-strip::-webkit-scrollbar {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cg-strip {
+    transition: none;
+  }
+}
+
 /* An agent at work: an arc of its ring goes round. One that waits for the developer breathes. */
 @keyframes crew-orbit {
   to {

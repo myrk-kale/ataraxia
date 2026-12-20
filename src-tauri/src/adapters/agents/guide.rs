@@ -17,6 +17,7 @@ const FILES: &[(&str, &str)] = &[
     ("schedule.md", include_str!("../../../guide/schedule.md")),
     ("tasks.md", include_str!("../../../guide/tasks.md")),
     ("queue.md", include_str!("../../../guide/queue.md")),
+    ("checklist.md", include_str!("../../../guide/checklist.md")),
     ("files.md", include_str!("../../../guide/files.md")),
     ("browser.md", include_str!("../../../guide/browser.md")),
     (

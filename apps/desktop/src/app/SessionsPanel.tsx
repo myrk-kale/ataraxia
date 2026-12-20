@@ -89,6 +89,31 @@ export function groupByWorkspace(
   return groups.sort((a, b) => Number(b.current) - Number(a.current));
 }
 
+/**
+ * The chats the list shows. A multitask run is one row, its manager: the workers are not chats the
+ * developer opens from here (the crew bar in the manager is where they are), and hidden helper chats
+ * (BTW, discussions) never are. `workerWaiting` is true on the manager of a worker that waits for approval.
+ */
+export function visibleRows(
+  sessions: readonly ChatSession[],
+  roster: readonly RosterEntry[],
+  statuses?: ReadonlyMap<SessionId, SessionStatus>,
+): { session: ChatSession; workerWaiting: boolean }[] {
+  const workers = new Set(roster.filter((entry) => entry.role === "worker").map((entry) => entry.sessionId));
+  const waiting = new Set(
+    roster
+      .filter((entry) => entry.role === "worker")
+      .filter((entry) => {
+        const worker = sessions.find((item) => item.id === entry.sessionId);
+        return (statuses?.get(entry.sessionId) ?? worker?.status) === "waiting-permission";
+      })
+      .map((entry) => entry.manager),
+  );
+  return sessions
+    .filter((session) => (session.kind ?? "chat") === "chat" && !workers.has(session.id))
+    .map((session) => ({ session, workerWaiting: waiting.has(session.id) }));
+}
+
 export function SessionsPanel({
   sessions,
   statuses,
@@ -191,21 +216,19 @@ export function SessionsPanel({
               {group.sessions.length === 0 ? (
                 <p className="px-3 py-2 text-small text-cg-muted">No chats in this workspace yet.</p>
               ) : null}
-              {group.sessions
-                .filter((session) => !roster.some((entry) => entry.sessionId === session.id && entry.role === "worker" && group.sessions.some((manager) => manager.id === entry.manager)))
-                .flatMap((session) => [session, ...group.sessions.filter((worker) => roster.some((entry) => entry.sessionId === worker.id && entry.role === "worker" && entry.manager === session.id))])
-                .map((session) => {
+              {visibleRows(group.sessions, roster, statuses).map(({ session, workerWaiting }) => {
                   const member = roster.find((entry) => entry.sessionId === session.id);
                   const status = statuses?.get(session.id) ?? session.status;
                   const selected = session.id === selectedId;
                   const asking = confirming === session.id;
-                  const state = rowState(status, Boolean(member?.role === "worker" && member.reported));
+                  // A worker is not listed; when one of them waits for the developer, its manager's row says so.
+                  const state = workerWaiting ? "approval" : rowState(status, false);
                   // "Working" and "needs approval" say it is happening now; a time would only contradict that.
                   const when = state === "working" || state === "approval" ? "" : ageOf(session.updated_at);
                   return (
                     <div
                       key={session.id}
-                      className={`group ${member?.role === "worker" ? "ml-5 border-l border-cg-line" : ""} flex items-start gap-1 rounded-cg-md hover:bg-cg-tint focus-within:bg-cg-tint ${
+                      className={`group flex items-start gap-1 rounded-cg-md hover:bg-cg-tint focus-within:bg-cg-tint ${
                         selected ? "bg-cg-tint" : ""
                       }`}
                     >
@@ -234,8 +257,8 @@ export function SessionsPanel({
                                 ? "Its messages and decisions are deleted. The code is not touched."
                                 : [
                                     PROVIDER_LABELS[session.provider],
-                                    member?.role === "worker" ? "worker" : member?.role === "manager" ? "manager" : null,
-                                    state ? ROW_WORDS[state] : null,
+                                    member?.role === "manager" ? "manager" : null,
+                                    workerWaiting ? "a worker needs approval" : state ? ROW_WORDS[state] : null,
                                     group.current ? placeLabel(worktrees.find((item) => item.id === session.worktree_id), repositoryNames) : null,
                                   ]
                                     .filter(Boolean)

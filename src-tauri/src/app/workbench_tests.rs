@@ -26,7 +26,8 @@ use crate::domain::{
     Repository, Role, SessionKind, SessionStatus, Workspace, Worktree,
 };
 use crate::ports::{
-    AgentRuntime, Database, EventSink, InsightSink, Store, WorktreeMade, WorktreeRequest, Worktrees,
+    AgentRuntime, Database, EventSink, InsightSink, InsightStore, Store, WorktreeMade,
+    WorktreeRequest, Worktrees,
 };
 
 #[derive(Default)]
@@ -803,12 +804,12 @@ fn an_agent_that_is_working_is_not_woken_it_is_told_when_its_turn_ends() {
 
     // Its turn ends: now it hears of the question, once.
     settle(&desk, &alice);
-    desk.engine.workbench_turn_finished(alice.id, true);
+    desk.engine.workbench_turn_finished(alice.id, "turn", true);
     let told = said_to(&desk, &alice);
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[1].starts_with("[Workbench] On the workbench, from Bob: something for you."));
     settle(&desk, &alice);
-    desk.engine.workbench_turn_finished(alice.id, true);
+    desk.engine.workbench_turn_finished(alice.id, "turn", true);
     assert!(
         said_to(&desk, &alice).len() <= 3,
         "the same news is not told twice: {:?}",
@@ -840,7 +841,7 @@ fn a_worker_that_ended_its_turn_without_a_word_is_asked_once_to_say_where_it_sta
     let alice = chat(&desk, "Alice");
 
     settle(&desk, &alice);
-    desk.engine.workbench_turn_finished(alice.id, true);
+    desk.engine.workbench_turn_finished(alice.id, "turn", true);
     let told = said_to(&desk, &alice);
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[1].starts_with("[Workbench] Your turn ended and you have posted nothing"));
@@ -848,7 +849,7 @@ fn a_worker_that_ended_its_turn_without_a_word_is_asked_once_to_say_where_it_sta
 
     // Once: a second silent turn is left alone.
     settle(&desk, &alice);
-    desk.engine.workbench_turn_finished(alice.id, true);
+    desk.engine.workbench_turn_finished(alice.id, "turn", true);
     assert_eq!(said_to(&desk, &alice).len(), 2);
 
     // A worker that did say something is not asked, nor one whose turn was cancelled.
@@ -861,15 +862,16 @@ fn a_worker_that_ended_its_turn_without_a_word_is_asked_once_to_say_where_it_sta
     )
     .unwrap();
     settle(&desk, &bob);
-    desk.engine.workbench_turn_finished(bob.id, true);
+    desk.engine.workbench_turn_finished(bob.id, "turn", true);
     assert_eq!(said_to(&desk, &bob).len(), 1);
     spawn(&desk, "Carol", "task c").unwrap();
     let carol = chat(&desk, "Carol");
     settle(&desk, &carol);
-    desk.engine.workbench_turn_finished(carol.id, false);
+    desk.engine.workbench_turn_finished(carol.id, "turn", false);
     assert_eq!(said_to(&desk, &carol).len(), 1);
     // The manager is never nudged.
-    desk.engine.workbench_turn_finished(desk.lead.id, true);
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
     assert!(said_to(&desk, &desk.lead).is_empty());
 }
 
@@ -1315,15 +1317,15 @@ fn ending_a_run_without_cleaning_removes_nothing() {
 }
 
 #[test]
-fn a_worker_in_the_middle_of_a_turn_is_never_removed_and_finishing_waits_for_it() {
+fn a_worker_in_the_middle_of_a_turn_is_never_removed_and_cleaning_up_waits_for_it() {
     let desk = desk();
     started(&desk);
     spawn(&desk, "cache", "do it").unwrap();
     let cache = chat(&desk, "cache");
     let cache_dir = dir_of(&desk, &cache);
 
-    // The manager is told to wait: nothing was ended.
-    let error = desk.engine.workbench_finish_by(desk.lead.id).unwrap_err();
+    // The manager is told to wait: nothing was cleared.
+    let error = desk.engine.workbench_cleanup_by(desk.lead.id).unwrap_err();
     assert!(
         error.message.contains("\"cache\" is still working"),
         "{error}"
@@ -1339,7 +1341,7 @@ fn a_worker_in_the_middle_of_a_turn_is_never_removed_and_finishing_waits_for_it(
 }
 
 #[test]
-fn a_worker_that_made_nothing_is_merged_by_definition_and_the_manager_can_finish_once_it_is_idle() {
+fn a_worker_that_made_nothing_is_merged_by_definition_and_the_manager_cleans_up_once_it_is_idle() {
     let desk = desk();
     started(&desk);
     spawn(&desk, "cache", "do it").unwrap();
@@ -1347,15 +1349,23 @@ fn a_worker_that_made_nothing_is_merged_by_definition_and_the_manager_can_finish
     settle(&desk, &cache);
     let cache_dir = dir_of(&desk, &cache);
 
-    let told = desk.engine.workbench_finish_by(desk.lead.id).unwrap();
-    assert_eq!(told["ended"], true);
+    let told = desk.engine.workbench_cleanup_by(desk.lead.id).unwrap();
+    assert_eq!(told["run_open"], true);
     assert_eq!(told["removed"], json!(["cache"]));
     assert_eq!(told["kept"], json!([]));
     assert!(!cache_dir.exists());
     assert!(!titles(&desk).contains(&"cache".to_string()));
-    // Finishing twice is the manager's mistake, and it is told so.
-    let error = desk.engine.workbench_finish_by(desk.lead.id).unwrap_err();
-    assert!(error.message.contains("Multitask mode"), "{error}");
+    // Only the developer ends the run: it is still open, with nobody on it, and the manager can
+    // make new workers for the next request.
+    let state = desk.engine.multitask_state(desk.lead.id).unwrap().unwrap();
+    assert_eq!(state.workers, 0);
+    spawn(&desk, "docs", "write the docs").unwrap();
+    assert!(titles(&desk).contains(&"docs".to_string()));
+    // Cleaning up with nothing to clear is harmless.
+    settle(&desk, &chat(&desk, "docs"));
+    desk.engine.workbench_cleanup_by(desk.lead.id).unwrap();
+    let again = desk.engine.workbench_cleanup_by(desk.lead.id).unwrap();
+    assert_eq!(again["removed"], json!([]));
 }
 
 #[test]
@@ -1395,7 +1405,7 @@ fn only_the_manager_can_end_the_run_and_a_worker_cannot() {
         error.message.contains("only the chat that started the run"),
         "{error}"
     );
-    let error = desk.engine.workbench_finish_by(cache.id).unwrap_err();
+    let error = desk.engine.workbench_cleanup_by(cache.id).unwrap_err();
     assert!(
         error.message.contains("only the chat that started the run"),
         "{error}"
@@ -1453,4 +1463,292 @@ fn the_roster_lists_who_is_on_a_run_that_goes_on_and_nobody_once_it_ended() {
             .unwrap()
             .is_empty()
     );
+}
+
+// ---------------------------------------------------------------- the manager and its workers
+
+/// The messages the manager was sent that start with the app's own marker.
+fn workbench_notes(desk: &Desk) -> Vec<String> {
+    said_to(desk, &desk.lead)
+        .into_iter()
+        .filter(|text| text.starts_with("[Workbench]"))
+        .collect()
+}
+
+fn wait_until_idle(desk: &Desk, who: &ChatSession) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while desk.engine.is_working(who.id) {
+        assert!(Instant::now() < until, "{} never went idle", who.title);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn cancelling_the_manager_stops_every_worker_and_leaves_the_run_open() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    spawn(&desk, "docs", "do it").unwrap();
+    let (cache, docs) = (chat(&desk, "cache"), chat(&desk, "docs"));
+    assert!(desk.engine.is_working(cache.id) && desk.engine.is_working(docs.id));
+    // Something is waiting behind each turn, and one worker waits for a usage limit.
+    desk.engine
+        .enqueue(cache.id, "then this", Vec::new())
+        .unwrap();
+    desk.engine
+        .enqueue(docs.id, "and this", Vec::new())
+        .unwrap();
+    desk.engine
+        .rate_waits
+        .lock()
+        .insert(docs.id, ("turn".into(), i64::MAX, false));
+
+    desk.engine.multitask_cancel_workers(desk.lead.id);
+    wait_until_idle(&desk, &cache);
+    wait_until_idle(&desk, &docs);
+    assert!(desk.engine.queue(cache.id).items.is_empty());
+    assert!(desk.engine.queue(docs.id).items.is_empty());
+    assert!(!desk.engine.rate_waits.lock().contains_key(&docs.id));
+    // Nothing was ended or removed.
+    let state = desk.engine.multitask_state(desk.lead.id).unwrap().unwrap();
+    assert_eq!(state.workers, 2);
+}
+
+#[test]
+fn cancelling_a_worker_through_the_manager_call_touches_nobody() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    spawn(&desk, "docs", "do it").unwrap();
+    let (cache, docs) = (chat(&desk, "cache"), chat(&desk, "docs"));
+    // A worker is not the manager: asking for it does nothing, and a chat on no run neither.
+    desk.engine.multitask_cancel_workers(cache.id);
+    assert!(desk.engine.is_working(cache.id) && desk.engine.is_working(docs.id));
+    let stranger = ChatSession {
+        id: SessionId::new(),
+        title: "Elsewhere".into(),
+        ..desk.lead.clone()
+    };
+    desk.db.create_session(&stranger).unwrap();
+    desk.engine.multitask_cancel_workers(stranger.id);
+    assert!(desk.engine.is_working(docs.id));
+}
+
+#[test]
+fn the_harness_of_a_chat_on_a_run_cannot_change_and_the_model_can() {
+    let desk = desk();
+    let stranger = ChatSession {
+        id: SessionId::new(),
+        title: "Elsewhere".into(),
+        ..desk.lead.clone()
+    };
+    desk.db.create_session(&stranger).unwrap();
+    desk.engine
+        .multitask_check_provider_switch(desk.lead.id)
+        .unwrap();
+
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    for chat in [&desk.lead, &cache] {
+        let error = desk
+            .engine
+            .multitask_check_provider_switch(chat.id)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Invalid);
+        assert!(error.message.contains("cannot change harness"), "{error}");
+    }
+    desk.engine
+        .multitask_check_provider_switch(stranger.id)
+        .unwrap();
+
+    // Once the run is over the chat is free again.
+    desk.engine.multitask_stop(desk.lead.id).unwrap();
+    desk.engine
+        .multitask_check_provider_switch(desk.lead.id)
+        .unwrap();
+}
+
+#[test]
+fn a_worker_gets_the_managers_model_when_the_session_lists_nothing_cheaper_or_the_one_asked_for() {
+    let desk = desk();
+    desk.db
+        .update_session_settings(
+            desk.lead.id,
+            Some("big-model"),
+            Some("high"),
+            None,
+            "2026-01-02T00:00:00Z",
+        )
+        .unwrap();
+    started(&desk);
+    let told = spawn(&desk, "cache", "do it").unwrap();
+    assert_eq!(told["model"], "big-model");
+    let cache = chat(&desk, "cache");
+    assert_eq!(cache.model.as_deref(), Some("big-model"));
+    assert_eq!(cache.effort.as_deref(), Some("high"));
+
+    // The manager may choose another model of its harness on purpose.
+    let told = desk
+        .engine
+        .workbench_spawn_by(
+            desk.lead.id,
+            &json!({ "name": "docs", "task": "do it", "model": "small-model" }),
+        )
+        .unwrap();
+    assert_eq!(told["model"], "small-model");
+    let docs = chat(&desk, "docs");
+    assert_eq!(docs.model.as_deref(), Some("small-model"));
+    // The effort stays only where the model offers it, and nothing says it does.
+    assert_eq!(docs.effort, None);
+}
+
+#[test]
+fn a_manager_with_no_workers_is_told_twice_to_hand_the_work_out_and_then_left_alone() {
+    let desk = desk();
+    started(&desk);
+    // A turn that did not go well is not answered.
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", false);
+    assert!(workbench_notes(&desk).is_empty());
+
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    let notes = workbench_notes(&desk);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("workbench_spawn"), "{}", notes[0]);
+    // While it works on that, it is not told again.
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert_eq!(workbench_notes(&desk).len(), 1);
+
+    settle(&desk, &desk.lead);
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert_eq!(workbench_notes(&desk).len(), 2);
+    settle(&desk, &desk.lead);
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert_eq!(workbench_notes(&desk).len(), 2);
+}
+
+#[test]
+fn a_manager_that_spawned_or_cleaned_up_this_turn_is_not_told_to_hand_the_work_out() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    settle(&desk, &cache);
+    // Workers exist: nothing to say.
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert!(workbench_notes(&desk).is_empty());
+
+    // It merged and cleaned up: the report that follows is not the work done by itself.
+    desk.engine.workbench_cleanup_by(desk.lead.id).unwrap();
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert!(workbench_notes(&desk).is_empty());
+    // The turn after that, with nobody on the run and nothing spawned, is.
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert_eq!(workbench_notes(&desk).len(), 1);
+
+    // A spawn starts the count again.
+    settle(&desk, &desk.lead);
+    spawn(&desk, "docs", "do it").unwrap();
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "turn", true);
+    assert_eq!(workbench_notes(&desk).len(), 1);
+}
+
+#[test]
+fn a_manager_that_changed_files_while_its_workers_worked_is_told_once_to_leave_that_to_them() {
+    use crate::domain::ids::CheckpointId;
+    use crate::domain::{ArtifactStatus, ChangedFile, Checkpoint, CheckpointSource, FileChange};
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "cache", "do it").unwrap();
+    let cache = chat(&desk, "cache");
+    assert!(desk.engine.is_working(cache.id));
+    let record = |turn: &str, files: Vec<ChangedFile>| {
+        let checkpoint = Checkpoint {
+            id: CheckpointId(uuid::Uuid::new_v4()),
+            session_id: desk.lead.id,
+            repository_id: desk.lead.repository_id,
+            worktree_id: desk.lead.worktree_id,
+            seq: 1 + desk.db.list_checkpoints(desk.lead.id).unwrap().len() as u32,
+            base_rev: "a".into(),
+            head_rev: "b".into(),
+            source: CheckpointSource::Turn,
+            turn_id: Some(turn.to_string()),
+            files,
+            status: ArtifactStatus::Ready,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            base_label: None,
+            head_label: None,
+            head_live: false,
+        };
+        desk.db.create_checkpoint(&checkpoint).unwrap();
+    };
+    let file = ChangedFile {
+        path: "src/retry.rs".into(),
+        old_path: None,
+        change: FileChange::Modified,
+        additions: 1,
+        deletions: 0,
+        binary: false,
+    };
+    // A turn that changed nothing is left alone.
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "quiet", true);
+    assert!(workbench_notes(&desk).is_empty());
+
+    record("busy", vec![file.clone()]);
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "busy", true);
+    let notes = workbench_notes(&desk);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].contains("belongs to the workers"), "{}", notes[0]);
+
+    // Only once.
+    settle(&desk, &desk.lead);
+    record("again", vec![file]);
+    desk.engine
+        .workbench_turn_finished(desk.lead.id, "again", true);
+    assert_eq!(workbench_notes(&desk).len(), 1);
+}
+
+// ---------------------------------------------------------------- the checklist of a manager
+
+#[test]
+fn a_manager_whose_workers_are_working_is_not_reminded_of_its_checklist() {
+    let desk = desk();
+    started(&desk);
+    spawn(&desk, "Alice", "task a").unwrap();
+    let alice = chat(&desk, "Alice");
+    crate::app::checklist::write(
+        desk.db.as_ref(),
+        desk.lead.id,
+        &json!([{ "text": "merge what the workers did" }]),
+    )
+    .unwrap();
+    let reminded = |desk: &Desk| {
+        desk.engine
+            .runtime
+            .snapshot(&desk.lead.id)
+            .map(|snapshot| snapshot.items)
+            .unwrap_or_default()
+            .iter()
+            .any(|item| matches!(item, ChatItem::Message(m) if m.role == ChatRole::Notice))
+    };
+    desk.engine.checklist_developer_spoke(desk.lead.id);
+    assert!(desk.engine.is_working(alice.id));
+
+    desk.engine.checklist_turn_finished(desk.lead.id, true);
+    assert!(!reminded(&desk), "it is woken when the workers finish");
+
+    settle(&desk, &alice);
+    desk.engine.checklist_turn_finished(desk.lead.id, true);
+    assert!(reminded(&desk));
 }

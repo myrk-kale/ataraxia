@@ -122,12 +122,13 @@ workspace of one, so nothing changes until you make a second one.
 
 Pick **Multitask** in the mode selector of the message field (the control left of the dictate and attach buttons)
 and ask for a big change, or several. That chat becomes the manager: it splits
-the request and creates an agent for each part, every one a chat of its own in a worktree of its own. The
+the request and creates an agent for each part, every one a chat of its own in a worktree of its own, on a cheaper
+model of the same harness. The manager does not do the work itself. The
 worktrees are made with [parhel](https://github.com/myrk-kale/parhel), which is built into Ataraxia, so the
 dependencies and build output of your project come along with copy-on-write: a worker builds and tests at
 once, and nothing is installed. The agents work at the same time, even on the same files, and tell each other
-what they decide and finish. When all are done, the manager merges their branches, runs the checks and reports
-to you. You follow it in the manager's own chat, in the row where subagents are: one ring per worker that says whether it
+what they decide and finish. When all are done, the manager merges their branches, runs the checks, clears away the merged workers and reports
+to you; only you end the run, and cancelling the manager cancels every worker. You follow it in the manager's own chat, in the row where subagents are: one ring per worker that says whether it
 is working, waits for you or is done, and a log of what they said that is read-only, since you speak only to the manager.
 
 <picture>
