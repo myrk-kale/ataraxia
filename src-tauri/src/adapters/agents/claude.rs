@@ -2047,7 +2047,7 @@ mod tests {
 
         let allowed_idx = args.iter().position(|a| a == "--allowedTools").unwrap();
         assert!(args[allowed_idx + 1].contains("mcp__ataraxia__memory_search"));
-        assert!(args[allowed_idx + 1].contains("mcp__ataraxia__list_allowed_clis"));
+        assert!(!args[allowed_idx + 1].contains("list_allowed_clis"));
         assert!(!args[allowed_idx + 1].contains("run_outside_sandbox"));
 
         // Only the scheduling tools that cannot come back are denied; skills stay available.

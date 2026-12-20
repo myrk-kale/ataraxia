@@ -75,7 +75,7 @@ pub fn restore(index: &Path) {
 pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     let text = base_preamble(index);
     let mut extra = format!(
-        "- Leave the sandbox only through `run_outside_sandbox`: network, CLIs needing a login, reads/writes outside the workspace, every OpenCode command; `list_allowed_clis` then `request_cli_access`.\n\
+        "- Use `run_outside_sandbox` for network, CLIs needing a login, reads/writes outside the workspace, and OpenCode commands; missing logins go in Ataraxia's terminal.\n\
          - Refused? {}\n",
         crate::evaluator::REFUSAL_GUIDANCE
     );
@@ -405,6 +405,7 @@ mod tests {
             assert!(text.contains(crate::evaluator::REFUSAL_GUIDANCE));
             assert!(text.contains("Do not end your turn"));
             assert!(text.contains("CLIs needing a login, reads/writes outside the workspace"));
+            assert!(text.contains("Ataraxia's terminal"));
         }
     }
 

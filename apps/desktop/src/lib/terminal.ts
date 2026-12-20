@@ -22,14 +22,17 @@ export type TerminalExitEvent = {
   code: number | null;
 };
 
+/** Opens the terminal of a checkout, or finds it open. Its shell runs in the workspace sandbox. */
 export function terminalEnsure(
   worktreeId: WorktreeId,
+  workspaceId: string,
   cwd: string,
   cols: number,
   rows: number,
 ) {
   return invoke<PtyEnsureResponse>("terminal_ensure", {
     worktreeId,
+    workspaceId,
     cwd,
     cols,
     rows,
