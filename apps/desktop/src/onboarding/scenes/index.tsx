@@ -7,6 +7,7 @@ import { RemoteAgentScene, RemoteAwayScene } from "./release48";
 import { AgentUpdatesScene, CrewInChatScene } from "./release49";
 import { AgentChecksScene, ChatChecklistScene, CommandSandboxScene, ManagerDelegatesScene } from "./release50";
 import { WorkspaceSandboxScene } from "./release501";
+import { PlanAndExecuteScene, VirtualPrsScene } from "./release51";
 import { ChatChangesScene, HandoffCommandScene, RemotePushScene, ThinkingLimitScene } from "./release47";
 import { RemotePhoneScene } from "./remote-phone";
 import { SCENE } from "./kit";
@@ -15,7 +16,7 @@ import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsS
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
 import { BtwScene, DecisionsScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent" | "agent-updates" | "crew-in-chat" | "command-sandbox" | "agent-checks" | "chat-checklist" | "manager-delegates" | "workspace-sandbox";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent" | "agent-updates" | "crew-in-chat" | "command-sandbox" | "agent-checks" | "chat-checklist" | "manager-delegates" | "workspace-sandbox" | "plan-and-execute" | "virtual-prs";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -59,6 +60,8 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   "chat-checklist": { component: ChatChecklistScene, seconds: 7, still: 170 },
   "manager-delegates": { component: ManagerDelegatesScene, seconds: 7, still: 170 },
   "workspace-sandbox": { component: WorkspaceSandboxScene, seconds: 7, still: 165 },
+  "plan-and-execute": { component: PlanAndExecuteScene, seconds: 7, still: 160 },
+  "virtual-prs": { component: VirtualPrsScene, seconds: 7, still: 160 },
 };
 
 /**
