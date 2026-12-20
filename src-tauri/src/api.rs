@@ -431,9 +431,6 @@ impl ApiService {
     }
 
     fn review_agent_action(&self, tool: &str, args: &Value) -> ApiResult<()> {
-        let Some(reviewer) = &self.reviewer else {
-            return Ok(());
-        };
         let Some(session) = self.db.get_session(self.scope)? else {
             return Err(ApiError::forbidden("The originating chat is unavailable."));
         };
@@ -441,10 +438,14 @@ impl ApiService {
             crate::domain::agent::ProviderKind::Antigravity
             | crate::domain::agent::ProviderKind::Cursor
             | crate::domain::agent::ProviderKind::OpenCode => true,
-            crate::domain::agent::ProviderKind::Codex => tool == "monitor_add",
+            crate::domain::agent::ProviderKind::Codex => {
+                tool == "monitor_add" || crate::app::browser_tools::is_browser_tool(tool)
+            }
             crate::domain::agent::ProviderKind::Claude => {
-                tool == "monitor_add"
-                    && crate::adapters::agents::claude::permission_mode().as_deref() != Some("auto")
+                crate::app::browser_tools::is_browser_tool(tool)
+                    || (tool == "monitor_add"
+                        && crate::adapters::agents::claude::permission_mode().as_deref()
+                            != Some("auto"))
             }
             crate::domain::agent::ProviderKind::Fake => false,
         };
@@ -459,6 +460,10 @@ impl ApiService {
                 "This chat cannot perform this operation.",
             ));
         }
+        let reviewer = self
+            .reviewer
+            .as_ref()
+            .ok_or_else(|| ApiError::forbidden("The contextual reviewer is unavailable."))?;
         let action = crate::evaluator::action::Action::from_tool_call(tool, args.clone());
         match reviewer.review_action(self.scope, &action, None) {
             crate::ports::ReviewOutcome::Allow => Ok(()),
@@ -2025,7 +2030,7 @@ fn serve(inner: &ServerInner, mut stream: TcpStream) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::adapters::sqlite::SqliteStore;
     use crate::domain::agent::ProviderKind;
@@ -2041,7 +2046,7 @@ mod tests {
         seeded_at("/r".into())
     }
 
-    fn seeded_at(
+    pub(crate) fn seeded_at(
         path: std::path::PathBuf,
     ) -> (Arc<SqliteStore>, SessionId, SessionId, CheckpointId) {
         let db = Arc::new(SqliteStore::open_in_memory().unwrap());
@@ -3943,6 +3948,41 @@ mod tests {
     }
 
     #[test]
+    fn browser_side_effects_and_secret_disclosure_require_a_reviewer_before_dispatch() {
+        let (db, chat, ..) = seeded();
+        let server = start(&db);
+        let browser = Arc::new(FakeBrowser(Mutex::new(Vec::new())));
+        server.set_browser(browser.clone());
+        let token = server.issue_token(chat, true).token;
+        for provider in [
+            ProviderKind::Antigravity,
+            ProviderKind::Cursor,
+            ProviderKind::OpenCode,
+            ProviderKind::Codex,
+            ProviderKind::Claude,
+        ] {
+            db.update_session_provider(chat, provider, "2026-12-13T00:00:00Z")
+                .unwrap();
+            for (name, args) in [
+                ("browser_eval", json!({"expression":"1"})),
+                ("browser_act", json!({"steps":[]})),
+                ("browser_tabs", json!({"action":"open"})),
+                ("browser_network", json!({"reveal_secrets":true})),
+                ("browser_inspect", json!({"reveal_secrets":true})),
+            ] {
+                let (error, failed) = tool_call(&server, &token, name, args);
+                assert!(
+                    failed && error.as_str().unwrap().contains("reviewer"),
+                    "{error}"
+                );
+            }
+        }
+        assert!(browser.0.lock().is_empty());
+        assert!(!tool_call(&server, &token, "browser_snapshot", json!({})).1);
+        assert_eq!(browser.0.lock().len(), 1);
+    }
+
+    #[test]
     fn agy_approves_workspace_memory_and_refuses_external_calls_through_both_transports() {
         use crate::evaluator::action::Action;
         #[derive(Default)]
@@ -4937,6 +4977,7 @@ mod tests {
             a,
             &[crate::domain::ChatItem::Message(
                 crate::domain::ChatMessage {
+                    developer_authored: false,
                     id: "request".into(),
                     role: crate::domain::ChatRole::User,
                     text: "Generate decisions".into(),

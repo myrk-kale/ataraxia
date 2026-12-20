@@ -228,11 +228,10 @@ fn paths_of(input: &Value) -> Vec<String> {
     out
 }
 
-/// One entry of what the classifier is shown. There is no variant for the agent's own words or for
-/// what a tool printed: the classifier must not see either.
+/// Tool output and automated notices have no authority in this transcript.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Turn {
-    /// A message the developer wrote, or a handoff summary that stands for the ones before it.
+    /// A message the host identifies as developer input.
     User(String),
     /// A proposal shown in the chat. It can identify what the user refers to, but cannot authorize it.
     Proposal(String),
