@@ -1243,7 +1243,7 @@ impl AcpShared {
     fn mode_for(&self, agent: Option<&str>) -> Result<Option<String>> {
         if !self.read_only {
             if self.agy_managed() {
-                return Ok(Some(self.agy_native_mode()));
+                return Ok(Some(self.agy_mode()));
             }
             return Ok(agent.map(str::to_string));
         }
@@ -1268,15 +1268,16 @@ impl AcpShared {
         self.dialect == Dialect::Antigravity && !self.read_only && self.reviewer.is_some()
     }
 
-    /// Antigravity keeps its own sandbox and native `auto` evaluator for commands and edits,
-    /// falling back to `default` when the account or OS does not offer `auto`.
-    fn agy_native_mode(&self) -> String {
+    /// Antigravity accepts edits and runs commands inside its own sandbox without asking. Not
+    /// `auto`: that mode judges a request to leave the sandbox itself and may run it, while in any
+    /// other mode the request comes here and is refused. `default` when `accept-edits` is missing.
+    fn agy_mode(&self) -> String {
         if self
             .mode_values()
             .iter()
-            .any(|option| option.value == "auto")
+            .any(|option| option.value == "accept-edits")
         {
-            "auto".into()
+            "accept-edits".into()
         } else {
             "default".into()
         }
@@ -1286,7 +1287,7 @@ impl AcpShared {
         if !self.agy_managed() {
             return Ok(());
         }
-        let target = self.agy_native_mode();
+        let target = self.agy_mode();
         let mode = || {
             self.config
                 .lock()

@@ -15,6 +15,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const TIMEOUT_SECS: u64 = 120;
+/// How long the host waits for a CLI to hand over its keychain token.
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 const BASE_ENV_KEYS: &[&str] = &[
     "HOME",
@@ -98,7 +100,63 @@ pub(crate) fn sanitized_env(
             vars.push((key, value));
         }
     }
+    let tokens = keychain_tokens(allowed_clis, &vars, host_token);
+    vars.extend(tokens);
     vars
+}
+
+/// The keychain tokens of allowed CLIs (`policy::KEYCHAIN_TOKENS`) that the environment does not
+/// carry already, each fetched with `fetch(cli, args)`.
+fn keychain_tokens(
+    allowed_clis: &[String],
+    vars: &[(OsString, OsString)],
+    fetch: impl Fn(&str, &[&str]) -> Option<String>,
+) -> Vec<(OsString, OsString)> {
+    policy::KEYCHAIN_TOKENS
+        .iter()
+        .filter(|rule| policy::is_allowed(allowed_clis, rule.cli))
+        .filter(|rule| {
+            !vars
+                .iter()
+                .any(|(key, _)| key.to_str().is_some_and(|key| rule.set_by.contains(&key)))
+        })
+        .filter_map(|rule| {
+            fetch(rule.cli, rule.args)
+                .map(|token| (OsString::from(rule.env), OsString::from(token)))
+        })
+        .collect()
+}
+
+/// Asks the CLI on the host, outside any sandbox, for its token. Nothing when it fails, says
+/// nothing usable, or takes longer than `TOKEN_TIMEOUT`.
+fn host_token(cli: &str, args: &[&str]) -> Option<String> {
+    let program = super::process::resolve_program(cli)?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + TOKEN_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                let mut out = String::new();
+                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                let token = out.trim();
+                return (!token.is_empty() && !token.contains(char::is_whitespace))
+                    .then(|| token.to_string());
+            }
+            Ok(Some(_)) => return None,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 /// Returns the Ataraxia internal paths that must stay unreadable from sandboxed shell commands
@@ -284,6 +342,28 @@ mod tests {
         tiers::{Precheck, precheck},
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn an_allowed_cli_hands_over_its_keychain_token_unless_the_environment_has_one() {
+        let fetch = |cli: &str, args: &[&str]| {
+            assert_eq!((cli, args), ("gh", &["auth", "token"][..]));
+            Some("token-from-keychain".to_string())
+        };
+        let gh = vec!["gh".to_string()];
+        assert_eq!(
+            keychain_tokens(&gh, &[], fetch),
+            vec![(
+                OsString::from("GH_TOKEN"),
+                OsString::from("token-from-keychain")
+            )]
+        );
+        let already = vec![(OsString::from("GITHUB_TOKEN"), OsString::from("own"))];
+        assert!(keychain_tokens(&gh, &already, fetch).is_empty());
+        let not_allowed =
+            |_: &str, _: &[&str]| -> Option<String> { panic!("asked an unapproved CLI") };
+        assert!(keychain_tokens(&["git".to_string()], &[], not_allowed).is_empty());
+        assert!(keychain_tokens(&gh, &[], |_, _| None).is_empty());
+    }
 
     fn outside_temp() -> PathBuf {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/sandbox-tests");

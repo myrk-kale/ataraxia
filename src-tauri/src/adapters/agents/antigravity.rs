@@ -192,6 +192,37 @@ impl AntigravityBackend {
     }
 }
 
+/// Commands inside Antigravity's sandbox run without asking; one that asks to leave it
+/// (`BypassSandbox`) is put to Ataraxia, which refuses it, so the only way out is the
+/// `run_outside_sandbox` MCP tool. Antigravity's `auto` mode would judge such a request itself.
+const SETTINGS: &str = r#"{"toolPermission":"proceed-in-sandbox"}"#;
+
+/// Antigravity's own terminal sandbox and the settings above, in every chat, unless the launch
+/// profile chose otherwise.
+fn confine(args: &mut Vec<String>) {
+    let chosen = |args: &[String], names: &[&str]| {
+        args.iter().any(|arg| {
+            arg.trim_start_matches('-')
+                .split('=')
+                .next()
+                .is_some_and(|name| names.contains(&name))
+        })
+    };
+    if !chosen(
+        args,
+        &["sandbox", "no-sandbox", "dangerously-skip-permissions"],
+    ) {
+        args.push("--sandbox".into());
+    }
+    if !chosen(args, &["settings", "dangerously-skip-permissions"]) {
+        let at = args
+            .iter()
+            .position(|arg| arg == "acp")
+            .unwrap_or(args.len());
+        args.splice(at..at, ["--settings".to_string(), SETTINGS.to_string()]);
+    }
+}
+
 impl Default for AntigravityBackend {
     fn default() -> Self {
         Self::new()
@@ -207,16 +238,8 @@ impl AgentBackend for AntigravityBackend {
         let (program, mut args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        // Antigravity's own terminal sandbox, on in every chat unless the launch profile chose.
-        if matches!(self.launcher, Launcher::Resolve)
-            && !args.iter().any(|arg| {
-                matches!(
-                    arg.trim_start_matches('-').split('=').next(),
-                    Some("sandbox" | "no-sandbox" | "dangerously-skip-permissions")
-                )
-            })
-        {
-            args.push("--sandbox".into());
+        if matches!(self.launcher, Launcher::Resolve) {
+            confine(&mut args);
         }
         let mut env = vec![(NO_UPDATE_ENV.to_string(), "true".to_string())];
         env.extend(compose_env(
@@ -456,13 +479,17 @@ mod tests {
         setup.agent = Some("plan");
         let harness = setup.start().expect("start");
         assert!(harness.session.options().agents.is_empty());
-        assert!(harness.say("state").contains("mode=auto"));
+        assert!(harness.say("state").contains("mode=accept-edits"));
         assert!(
             harness
                 .session
                 .apply_settings(None, Some("low"), Some("default"))
         );
-        assert!(harness.say("state").contains("thinking=low mode=auto"));
+        assert!(
+            harness
+                .say("state")
+                .contains("thinking=low mode=accept-edits")
+        );
         harness
             .session
             .prompt(TurnId::new(), "permission-probe")
@@ -483,13 +510,13 @@ mod tests {
         assert_eq!(
             replies,
             [
-                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n"
+                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n", "deny\n"
             ]
         );
     }
 
     #[test]
-    fn managed_agy_falls_back_to_default_mode_when_auto_is_unavailable() {
+    fn managed_agy_falls_back_to_default_mode_without_accept_edits() {
         struct Reviewer;
         impl crate::ports::PermissionReviewer for Reviewer {
             fn review_action(
@@ -501,12 +528,31 @@ mod tests {
                 crate::ports::ReviewOutcome::Ask("no verdict".into())
             }
         }
-        let mut setup = Setup::new(mock(Some("--no-auto")));
+        let mut setup = Setup::new(mock(Some("--no-accept-edits")));
         setup.reviewer = Some(Arc::new(Reviewer));
         setup.agent = Some("plan");
         let harness = setup.start().expect("start");
         assert!(harness.say("state").contains("mode=default"));
         harness.session.shutdown();
+    }
+
+    #[test]
+    fn agy_runs_in_its_sandbox_and_asks_before_leaving_it_unless_the_profile_chose() {
+        let mut args = vec!["acp".to_string()];
+        confine(&mut args);
+        assert_eq!(args, ["--settings", SETTINGS, "acp", "--sandbox"]);
+        assert!(SETTINGS.contains("proceed-in-sandbox"));
+
+        let mut own = vec!["--settings={}".to_string(), "acp".to_string()];
+        confine(&mut own);
+        assert_eq!(own, ["--settings={}", "acp", "--sandbox"]);
+
+        let mut skip = vec![
+            "--dangerously-skip-permissions".to_string(),
+            "acp".to_string(),
+        ];
+        confine(&mut skip);
+        assert_eq!(skip, ["--dangerously-skip-permissions", "acp"]);
     }
 
     #[test]
