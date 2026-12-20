@@ -13,6 +13,7 @@
 mod chats;
 mod checklist;
 pub(crate) mod mcp;
+mod plan_execute;
 pub(crate) use mcp::CODE_GRAPH_INSTRUCTIONS;
 
 use std::io::{ErrorKind, Read, Write};
@@ -235,6 +236,18 @@ pub trait Workbench: Send + Sync {
     fn cleanup(&self, session: SessionId, args: &Value) -> Result<Value>;
 }
 
+/// Plan & Execute mode orchestration, exposed as MCP tools when the mode is active on a chat.
+pub trait PlanExecute: Send + Sync {
+    /// Whether this chat has an active Plan & Execute run.
+    fn active(&self, session: SessionId) -> bool;
+    fn read(&self, session: SessionId) -> Result<Value>;
+    fn write_plan(&self, session: SessionId, args: &Value) -> Result<Value>;
+    fn step_start(&self, session: SessionId, args: &Value) -> Result<Value>;
+    fn step_complete(&self, session: SessionId, args: &Value) -> Result<Value>;
+    fn integrate(&self, session: SessionId, args: &Value) -> Result<Value>;
+    fn finish(&self, session: SessionId, args: &Value) -> Result<Value>;
+}
+
 /// Agents of other harnesses that a chat's agent calls on, as the tools an agent calls.
 pub trait Subagents: Send + Sync {
     /// Whether this chat may call on subagents: it is a chat, not itself a subagent or a helper.
@@ -397,6 +410,7 @@ pub struct ApiService {
     code_graph: Option<Arc<dyn CodeGraph>>,
     scheduler: Option<Arc<dyn Scheduling>>,
     workbench: Option<Arc<dyn Workbench>>,
+    plan_execute: Option<Arc<dyn PlanExecute>>,
     subagents: Option<Arc<dyn Subagents>>,
     files: Option<Arc<dyn FileSharing>>,
     browser: Option<Arc<dyn Browsing>>,
@@ -420,6 +434,7 @@ impl ApiService {
             code_graph: None,
             scheduler: None,
             workbench: None,
+            plan_execute: None,
             subagents: None,
             files: None,
             browser: None,
@@ -570,6 +585,11 @@ impl ApiService {
 
     pub fn with_workbench(mut self, workbench: Option<Arc<dyn Workbench>>) -> Self {
         self.workbench = workbench;
+        self
+    }
+
+    pub fn with_plan_execute(mut self, plan_execute: Option<Arc<dyn PlanExecute>>) -> Self {
+        self.plan_execute = plan_execute;
         self
     }
 
@@ -1421,6 +1441,7 @@ struct ServerInner {
     code_graph: std::sync::OnceLock<Arc<dyn CodeGraph>>,
     scheduler: std::sync::OnceLock<Arc<dyn Scheduling>>,
     workbench: std::sync::OnceLock<Arc<dyn Workbench>>,
+    plan_execute: std::sync::OnceLock<Arc<dyn PlanExecute>>,
     subagents: std::sync::OnceLock<Arc<dyn Subagents>>,
     files: std::sync::OnceLock<Arc<dyn FileSharing>>,
     browser: std::sync::OnceLock<Arc<dyn Browsing>>,
@@ -1484,6 +1505,7 @@ impl ApiServer {
             code_graph: std::sync::OnceLock::new(),
             scheduler: std::sync::OnceLock::new(),
             workbench: std::sync::OnceLock::new(),
+            plan_execute: std::sync::OnceLock::new(),
             subagents: std::sync::OnceLock::new(),
             files: std::sync::OnceLock::new(),
             browser: std::sync::OnceLock::new(),
@@ -1526,6 +1548,11 @@ impl ApiServer {
     /// Lets the agents of a workspace share a workbench.
     pub fn set_workbench(&self, workbench: Arc<dyn Workbench>) {
         let _ = self.inner.workbench.set(workbench);
+    }
+
+    /// Lets chats in Plan & Execute mode publish plans, track steps and produce Virtual PRs.
+    pub fn set_plan_execute(&self, plan_execute: Arc<dyn PlanExecute>) {
+        let _ = self.inner.plan_execute.set(plan_execute);
     }
 
     /// Lets a chat's agent call on agents of other harnesses.
@@ -1894,6 +1921,7 @@ fn respond(
         .with_anchor(inner.anchor.get().cloned())
         .with_scheduler(inner.scheduler.get().cloned())
         .with_workbench(inner.workbench.get().cloned())
+        .with_plan_execute(inner.plan_execute.get().cloned())
         .with_subagents(inner.subagents.get().cloned())
         .with_files(inner.files.get().cloned())
         .with_browser(inner.browser.get().cloned())
@@ -5242,5 +5270,76 @@ pub(crate) mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    }
+
+    #[test]
+    fn plan_execute_tools_are_only_listed_when_active_and_readonly_only_reads() {
+        struct StubPlan(SessionId);
+        impl PlanExecute for StubPlan {
+            fn active(&self, session: SessionId) -> bool {
+                session == self.0
+            }
+            fn read(&self, _: SessionId) -> Result<Value> {
+                Ok(json!({ "phase": "idle" }))
+            }
+            fn write_plan(&self, _: SessionId, _: &Value) -> Result<Value> {
+                Ok(json!({ "phase": "refining" }))
+            }
+            fn step_start(&self, _: SessionId, _: &Value) -> Result<Value> {
+                Ok(json!({ "phase": "executing" }))
+            }
+            fn step_complete(&self, _: SessionId, _: &Value) -> Result<Value> {
+                Ok(json!({ "phase": "executing" }))
+            }
+            fn integrate(&self, _: SessionId, _: &Value) -> Result<Value> {
+                Ok(json!({ "phase": "integrating" }))
+            }
+            fn finish(&self, _: SessionId, _: &Value) -> Result<Value> {
+                Ok(json!({ "phase": "reviewing" }))
+            }
+        }
+
+        let (db, a, b, _) = seeded();
+        let server = start(&db);
+        server.set_plan_execute(Arc::new(StubPlan(a)));
+
+        let writer = server.issue_token(a, true);
+        let reader = server.issue_token(a, false);
+        let inactive = server.issue_token(b, true);
+
+        let plan_names = |token: &crate::ports::ApiAccess| -> Vec<String> {
+            let reply = rpc(&server, &token.token, 1, "tools/list", json!({}));
+            reply.body["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|t| t["name"].as_str())
+                .filter(|name| name.starts_with("plan_"))
+                .map(str::to_string)
+                .collect()
+        };
+
+        assert_eq!(
+            plan_names(&writer),
+            [
+                "plan_write",
+                "plan_read",
+                "plan_step_start",
+                "plan_step_complete",
+                "plan_integrate",
+                "plan_finish"
+            ]
+        );
+        assert_eq!(plan_names(&reader), ["plan_read"]);
+        assert!(plan_names(&inactive).is_empty());
+
+        let (read_out, failed) = tool_call(&server, &reader.token, "plan_read", json!({}));
+        assert!(!failed);
+        assert_eq!(read_out["phase"], "idle");
+        let (_, write_denied) = tool_call(&server, &reader.token, "plan_finish", json!({}));
+        assert!(write_denied);
+        let (written, failed) = tool_call(&server, &writer.token, "plan_write", json!({}));
+        assert!(!failed);
+        assert_eq!(written["phase"], "refining");
     }
 }

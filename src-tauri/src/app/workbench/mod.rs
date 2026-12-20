@@ -628,7 +628,15 @@ impl EngineWorkbench {
 
 impl PromptPreface for EngineWorkbench {
     fn preface(&self, session_id: SessionId) -> Option<String> {
-        self.0.upgrade()?.workbench_preface(session_id)
+        let engine = self.0.upgrade()?;
+        let mut out = String::new();
+        if let Some(wb) = engine.workbench_preface(session_id) {
+            out.push_str(&wb);
+        }
+        if let Some(pe) = engine.plan_execute_preface(session_id) {
+            out.push_str(&pe);
+        }
+        if out.is_empty() { None } else { Some(out) }
     }
 }
 

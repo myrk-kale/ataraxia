@@ -5065,3 +5065,148 @@ fn deleting_a_chat_deletes_its_checklist() {
     w.db.delete_session(w.session.id).unwrap();
     assert!(w.engine.checklist(w.session.id).is_empty());
 }
+
+#[test]
+fn plan_execute_lifecycle_isolates_virtual_pr_diffs_and_suppresses_changes() {
+    let w = world();
+    let run = w.engine.plan_execute_start(w.session.id).unwrap();
+    assert_eq!(run.phase, crate::domain::PlanPhase::Idle);
+
+    // First prompt preface briefs the agent on planning rules, once per phase.
+    let plan_preface = w.engine.plan_execute_preface(w.session.id);
+    assert!(plan_preface.as_deref().is_some_and(|p| p.contains("Phase: Plan")));
+    assert!(w.engine.plan_execute_preface(w.session.id).is_none());
+
+    // Agent writes a two-step plan.
+    let written = w
+        .engine
+        .plan_execute_write_plan(
+            w.session.id,
+            &serde_json::json!({
+                "title": "Add greeting module",
+                "overview": "Introduces greeting helpers and wiring.",
+                "functional_behaviors": ["Formats greetings by name"],
+                "non_functional_behaviors": ["Zero allocations on empty input"],
+                "attention_points": ["Keep existing public signature"],
+                "steps": [
+                    {
+                        "id": "s1",
+                        "title": "Add greeter file",
+                        "objective": "Create greeter.txt",
+                        "files_planned": ["greeter.txt"],
+                        "behavior_before": "No greeter file exists.",
+                        "behavior_after": "greeter.txt exports hello."
+                    },
+                    {
+                        "id": "s2",
+                        "title": "Add wiring file",
+                        "objective": "Create wiring.txt",
+                        "files_planned": ["wiring.txt"],
+                        "depends_on": ["s1"]
+                    }
+                ]
+            }),
+        )
+        .unwrap();
+    assert_eq!(written.phase, crate::domain::PlanPhase::Refining);
+    assert_eq!(written.plan.as_ref().unwrap().version, 1);
+
+    // Developer approves plan -> Executing, and changes cards are suppressed during execution.
+    let approved = w
+        .engine
+        .plan_execute_approve(w.session.id, Some(&written.id))
+        .unwrap();
+    assert_eq!(approved.phase, crate::domain::PlanPhase::Executing);
+    assert!(w.engine.plan_execute_suppresses_changes(w.session.id, "t1"));
+
+    // Step 1 edits greeter.txt and records its isolated Virtual PR snapshot.
+    w.engine
+        .plan_execute_step_start(
+            w.session.id,
+            &serde_json::json!({ "step_id": "s1", "subagent": "codex" }),
+        )
+        .unwrap();
+    std::fs::write(w.repo.join("greeter.txt"), "hello world\n").unwrap();
+    let after_s1 = w
+        .engine
+        .plan_execute_step_complete(
+            w.session.id,
+            &serde_json::json!({ "step_id": "s1", "summary": "Created greeter.txt" }),
+        )
+        .unwrap();
+    assert_eq!(after_s1.steps[0].status, crate::domain::PlanStepStatus::Done);
+    assert_eq!(after_s1.steps[0].repositories.len(), 1);
+    let s1_repo = &after_s1.steps[0].repositories[0];
+    assert_eq!(s1_repo.files.len(), 1);
+    assert_eq!(s1_repo.files[0].path, "greeter.txt");
+
+    // Step 2 edits wiring.txt AND touches an unrelated file, filtering via `files` for parallel isolation.
+    w.engine
+        .plan_execute_step_start(w.session.id, &serde_json::json!({ "step_id": "s2" }))
+        .unwrap();
+    std::fs::write(w.repo.join("wiring.txt"), "wire greeter\n").unwrap();
+    std::fs::write(w.repo.join("other.txt"), "parallel edit\n").unwrap();
+    let after_s2 = w
+        .engine
+        .plan_execute_step_complete(
+            w.session.id,
+            &serde_json::json!({
+                "step_id": "s2",
+                "summary": "Created wiring.txt",
+                "files": ["wiring.txt"]
+            }),
+        )
+        .unwrap();
+    let s2_repo = &after_s2.steps[1].repositories[0];
+    assert_eq!(s2_repo.files.len(), 1);
+    assert_eq!(s2_repo.files[0].path, "wiring.txt");
+
+    // Reading isolated diffs works for recorded files and rejects unrecorded ones.
+    let diff1 = w
+        .engine
+        .plan_execute_diff(
+            w.session.id,
+            &after_s2.id,
+            "s1",
+            s1_repo.worktree_id,
+            &s1_repo.base_rev,
+            &s1_repo.head_rev,
+            "greeter.txt",
+        )
+        .unwrap();
+    assert!(diff1.contains("+hello world"));
+    assert!(
+        w.engine
+            .plan_execute_diff(
+                w.session.id,
+                &after_s2.id,
+                "s2",
+                s2_repo.worktree_id,
+                &s2_repo.base_rev,
+                &s2_repo.head_rev,
+                "other.txt",
+            )
+            .is_err()
+    );
+
+    // Integrate -> Finish -> Reviewing -> End, and delete_session removes stored runs.
+    let integrating = w
+        .engine
+        .plan_execute_integrate(w.session.id, &serde_json::json!({ "summary": "Merging" }))
+        .unwrap();
+    assert_eq!(integrating.phase, crate::domain::PlanPhase::Integrating);
+    let finished = w
+        .engine
+        .plan_execute_finish(w.session.id, &serde_json::json!({ "summary": "All tests pass" }))
+        .unwrap();
+    assert_eq!(finished.phase, crate::domain::PlanPhase::Reviewing);
+    assert_eq!(finished.integration_summary.as_deref(), Some("All tests pass"));
+
+    let ended = w.engine.plan_execute_end(w.session.id).unwrap().unwrap();
+    assert_eq!(ended.phase, crate::domain::PlanPhase::Ended);
+    assert!(w.engine.plan_execute_active(w.session.id).unwrap().is_none());
+    assert_eq!(w.engine.plan_execute_runs(w.session.id).unwrap().len(), 1);
+
+    w.db.delete_session(w.session.id).unwrap();
+    assert!(w.engine.plan_execute_runs(w.session.id).unwrap().is_empty());
+}

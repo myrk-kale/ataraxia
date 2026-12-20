@@ -566,6 +566,9 @@ pub enum InsightEvent {
         session_id: SessionId,
         items: Vec<crate::domain::ChecklistItem>,
     },
+    /// The Plan & Execute state of a chat changed.
+    #[serde(rename_all = "camelCase")]
+    PlanExecute { session_id: SessionId },
     /// An agent changed what is remembered: an open memory view reloads.
     Memories,
     /// Something changed on a workspace's workbench: a run began or ended, a worker was made, or
