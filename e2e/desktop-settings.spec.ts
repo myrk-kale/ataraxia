@@ -5,7 +5,6 @@ const ALL_TABS = [
   "Appearance",
   "Companion",
   "Agent profiles",
-  "Allowed CLIs",
   "Skills & MCP",
   "Scheduled work",
   "Rules",
@@ -19,8 +18,8 @@ const ALL_TABS = [
   "Privacy",
 ] as const;
 
-test.describe("Desktop Settings dialog (all 15 sections)", () => {
-  test("navigates all 15 settings tabs cleanly without runtime errors", async ({ page }) => {
+test.describe("Desktop Settings dialog", () => {
+  test("navigates every settings tab cleanly without runtime errors", async ({ page }) => {
     const { errors } = await openDesktop(page, { query: "?state=profiles" });
 
     await page.getByRole("button", { name: "Settings" }).click();
@@ -28,6 +27,7 @@ test.describe("Desktop Settings dialog (all 15 sections)", () => {
     await expect(dialog).toBeVisible();
 
     const tablist = dialog.getByRole("tablist", { name: "Settings sections" });
+    await expect(tablist.getByRole("tab")).toHaveCount(ALL_TABS.length);
     for (const label of ALL_TABS) {
       const tab = tablist.getByRole("tab", { name: label });
       await tab.click();
@@ -44,32 +44,6 @@ test.describe("Desktop Settings dialog (all 15 sections)", () => {
 
     await dialog.getByRole("button", { name: "Close settings" }).click();
     await expect(dialog).toBeHidden();
-    expect(errors).toEqual([]);
-  });
-
-  test("Allowed CLIs: edits global/workspace whitelists, saves and dry-runs command check", async ({ page }) => {
-    const { errors } = await openDesktop(page);
-
-    await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByRole("tab", { name: "Allowed CLIs" }).click();
-
-    const globalArea = dialog.getByLabel("Global additional CLIs");
-    await expect(globalArea).toHaveValue("gh");
-    await globalArea.fill("gh\ncurl");
-    await dialog.getByRole("button", { name: /Save global/i }).click();
-    await expect(dialog.getByText(/Global allowed CLIs saved/)).toBeVisible();
-
-    // Dry-run an allowed command and a blocked command.
-    const cmdInput = dialog.locator("form input");
-    await cmdInput.fill("curl https://example.com");
-    await dialog.locator("form button").click();
-    await expect(dialog.getByText(/Allowed\./)).toBeVisible();
-
-    await cmdInput.fill("aws s3 ls");
-    await dialog.locator("form button").click();
-    await expect(dialog.getByText(/Blocked\./)).toBeVisible();
-
     expect(errors).toEqual([]);
   });
 

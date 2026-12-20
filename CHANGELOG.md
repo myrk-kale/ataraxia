@@ -18,8 +18,8 @@ are the section of this file for its version.
 - Virtual PRs for every completed step: Ataraxia snapshots each repository around every step so you can inspect
   per-step file lists, side-by-side diffs, and add inline diff comments right back into the chat, followed by a final
   integration pass and review summary.
-- End-to-end Playwright test suite covering the desktop shell, chat, spaces, drawers, all 15 Settings sections, and
-  the Remote PWA over a local Wrangler signaling relay with virtual WebAuthn PRF, running in CI on pull requests.
+- End-to-end Playwright test suite covering the desktop shell, chat, spaces, drawers, Settings, the workspace terminal,
+  and the Remote PWA over a local Wrangler signaling relay with virtual WebAuthn PRF. The suite runs in CI on pull requests.
 
 ## [0.50.1] - 2026-12-20
 
