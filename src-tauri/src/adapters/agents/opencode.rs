@@ -1880,6 +1880,18 @@ impl AcpShared {
             {
                 drop(state);
                 self.reject_once(&queued.rpc_id, &queued.options);
+                // ACP's rejection says nothing: the host shows why and tells the agent. An
+                // investigation is refused quietly, as it never writes.
+                if !self.read_only {
+                    let command = queued
+                        .detail
+                        .strip_prefix("Allow running: ")
+                        .unwrap_or(&queued.detail);
+                    (self.emit)(BackendEvent::Refused {
+                        turn_id,
+                        reason: crate::evaluator::sandbox_escape_refusal(command),
+                    });
+                }
                 return;
             }
             if self.auto_review

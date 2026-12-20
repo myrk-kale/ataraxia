@@ -500,6 +500,16 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, BackendEvent::Permission { .. }))
         );
+        // ACP's rejection carries no reason: Ataraxia says why, once per refused command.
+        let refused: Vec<&String> = events
+            .iter()
+            .filter_map(|event| match event {
+                BackendEvent::Refused { reason, .. } => Some(reason),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(refused[1].starts_with("Refused: `gh pr create` asked to run outside the sandbox"));
         let replies: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {

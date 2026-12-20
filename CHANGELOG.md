@@ -12,6 +12,7 @@ are the section of this file for its version.
 - A refusal (by the evaluator, the sandbox or the developer) no longer reads as a reason to stop: every harness is told to carry on with the rest of the task and to list what was refused at the end of its reply. Claude gets this with each denied tool call instead of a bare "denied".
 - The agent prompt now says that CLIs needing a login or network, and reads or writes outside the workspace, go through `run_outside_sandbox`.
 - Antigravity could leave its sandbox on its own: in `auto` mode it approved `BypassSandbox` commands itself. It now runs in `accept-edits` with `toolPermission: proceed-in-sandbox`, so commands inside its sandbox run without asking and a request to leave it is declined; the way out is `run_outside_sandbox`.
+- A native command Ataraxia refuses through ACP or Codex (a request to leave the harness's sandbox) used to reach the agent as a bare rejection. The chat now shows why, and the agent is told with its next message that `run_outside_sandbox` is the way out.
 - `gh` failed with HTTP 401 in `run_outside_sandbox` and monitors on macOS even when allowed, because its token lives in the keychain, which sandboxed commands never read. When `gh` is allowed and no `GH_TOKEN`/`GITHUB_TOKEN` is set, Ataraxia now asks `gh auth token` on the host and passes only that token to the command.
 
 ### Changed
