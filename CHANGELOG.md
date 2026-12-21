@@ -6,6 +6,27 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- Ataraxia's evaluator lets honest commands through `run_outside_sandbox` and blocks only what is dangerous or does not fit
+  the request. It judges the intent of the request and the steps it implies (a release covers its push, pull request,
+  merge and tag), treats the repository's own worktrees and configured remotes as inside the trust boundary, and no
+  longer refuses for missing proof. A reply in a slightly different format no longer ends without a verdict.
+
+### Fixed
+
+- The workspace sandbox's home is writable as a home of its own: your real home is only read. Git gets settings of
+  its own that include your `~/.gitconfig`, so `git config --global`, `gh auth setup-git` and Git logins work in the
+  workspace terminal, with logins kept in the workspace instead of the keychain. Caches, shell histories, fish's history
+  and universal variables, and `~/.local/state` are the workspace's own, so fish no longer fails to save its history,
+  and a file a tool saves in the home stays.
+
+### Security
+
+- The sandbox never reads a credential of your real home, whatever tool wrote it: entries whose names say they hold
+  sign-ins, tokens, keys or certificates (agent harness homes such as `.codex-*` and `.claude.json`, `.cloudflared`,
+  `~/.config/configstore` and more) are hidden and denied. A CLI logged in from the workspace terminal keeps its own.
+
 ## [0.51.1] - 2026-12-20
 
 ### Fixed
