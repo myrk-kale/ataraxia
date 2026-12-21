@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.51.2] - 2026-12-21
+
 ### Changed
 
 - Ataraxia's evaluator lets honest commands through `run_outside_sandbox` and blocks only what is dangerous or does not fit
