@@ -280,6 +280,7 @@ fn confinement(
         denied_read_paths,
         allowed_clis: allowed_clis.to_vec(),
         any_cli: false,
+        allow_git_config_writes: false,
         extra_exec: vec![program.to_path_buf()],
         extra_denied_exec: Vec::new(),
         network: true,

@@ -1,6 +1,5 @@
-//! portable-pty backed host: one session per worktree, whose shell runs in the workspace sandbox
-//! (the same as the agents' `run_outside_sandbox`), so a CLI the developer logs in to here keeps
-//! its login for that workspace.
+//! portable-pty backed host: one session per worktree. The developer's shell shares the workspace
+//! sandbox home with agents' commands, so CLI logins are available to both.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -339,7 +338,8 @@ fn sandboxed_shell(cwd: &PathBuf, sandbox: &WorkspaceSandbox) -> Result<CommandB
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));
     let home = workspace_sandbox::real_home().unwrap_or_default();
-    let confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env);
+    let mut confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env);
+    confinement.allow_git_config_writes = true;
     let (program, args) = confinement.wrap(default_shell(), Vec::new())?;
     let mut cmd = CommandBuilder::new(program);
     cmd.args(args);
