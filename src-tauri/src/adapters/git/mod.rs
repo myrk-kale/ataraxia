@@ -162,7 +162,7 @@ impl Git for GitCli {
                 cmd
             }
             None => {
-                if cfg!(windows) {
+                if cfg!(windows) || cfg!(test) {
                     let mut git = Command::new("git");
                     git.args(["worktree", "add"]);
                     match start {

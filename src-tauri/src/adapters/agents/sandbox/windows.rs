@@ -215,6 +215,7 @@ fn appcontainer_confines_writes_and_keeps_loopback() {
         network: true,
         profile_env: vec![],
         home: std::env::var_os("USERPROFILE").unwrap().into(),
+        tmp_dir: None,
     };
     for (terminal, readonly) in [(false, false), (true, false), (false, true)] {
         if terminal {

@@ -615,6 +615,8 @@ impl Engine {
             "Change requested by the reviewer on this decision.\n\n{}\nRequested change: {text}",
             describe(&decision)
         );
+        self.ensure_chat_worktree(parent.id)?;
+        let parent = self.session(parent.id)?;
         self.runtime.start_session(&parent)?;
         self.turn_started(parent.id);
         let turn = self.runtime.prompt(&parent.id, &prompt)?;
