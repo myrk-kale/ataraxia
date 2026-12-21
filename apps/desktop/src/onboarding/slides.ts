@@ -16,6 +16,19 @@ export type Slide = {
   visual: Visual;
 };
 
+export const terminalTabsSlide: Slide = {
+  id: "terminal-tabs",
+  eyebrow: "Workspace terminal",
+  title: "Keep a server running while you test",
+  problem: "A long-running command used to tie up the only terminal in a worktree.",
+  points: [
+    "Select + to open another shell in the same worktree",
+    "Hide the panel to keep every shell running, or close a tab to stop just that shell",
+    "On macOS, CLI sign-in links can open in your default browser",
+  ],
+  visual: { scene: "terminal-tabs" },
+};
+
 export const SLIDES: readonly Slide[] = [
   {
     id: "welcome",
@@ -267,7 +280,7 @@ export const SLIDES: readonly Slide[] = [
   {
     id: "command-sandbox",
     eyebrow: "Safety",
-    title: "One sandbox and terminal per workspace",
+    title: "One sandbox per workspace",
     problem: "An agent's shell could reach the network and the credentials of every CLI on your machine.",
     points: [
       "Claude Code, Codex, Cursor, Grok Build and Antigravity use their own sandbox; OpenCode runs in Ataraxia's",
@@ -276,6 +289,7 @@ export const SLIDES: readonly Slide[] = [
     ],
     visual: { scene: "workspace-sandbox" },
   },
+  terminalTabsSlide,
   {
     id: "agent-checks",
     eyebrow: "Checks",

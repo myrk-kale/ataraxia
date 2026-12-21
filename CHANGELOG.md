@@ -6,6 +6,16 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Open multiple terminal tabs per worktree. Hide the panel to leave shells running, or close a tab to stop
+  just that shell. Reopening the panel restores the running tabs and their recent output.
+
+### Fixed
+
+- On macOS, CLIs in the interactive workspace terminal can open web sign-in links in your default browser
+  through `$BROWSER`, `open` or `msedge`, even without Edge installed.
+
 ## [0.51.2] - 2026-12-21
 
 ### Changed
