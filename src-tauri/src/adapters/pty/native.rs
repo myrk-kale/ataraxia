@@ -1,4 +1,4 @@
-//! portable-pty backed host: one session per worktree. The developer's shell shares the workspace
+//! portable-pty backed host: one session per terminal tab. The developer's shell shares the workspace
 //! sandbox home with agents' commands, so CLI logins are available to both.
 
 use std::collections::{HashMap, VecDeque};
@@ -11,22 +11,25 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use parking_lot::Mutex;
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
+#[cfg(target_os = "macos")]
+use super::browser::TerminalBrowser;
 use crate::adapters::agents::workspace_sandbox;
 use crate::domain::ids::{PtySessionId, WorkspaceId, WorktreeId};
 use crate::domain::{Error, ErrorCode, Result};
 use crate::ports::{PtyEnsureResponse, PtyHost, PtySpawnRequest, WorkspaceSandbox};
 
-type TerminalKey = (WorkspaceId, WorktreeId);
+type TerminalKey = (WorkspaceId, WorktreeId, u32);
 
 const REPLAY_CAPACITY: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOutputEvent {
+    pub sequence: u64,
     pub worktree_id: WorktreeId,
     pub session_id: PtySessionId,
     pub data: String,
@@ -42,11 +45,10 @@ pub struct TerminalExitEvent {
 
 struct LiveSession {
     session_id: PtySessionId,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Box<dyn MasterPty + Send>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
-    reader: Option<JoinHandle<()>>,
-    waiter: Option<JoinHandle<()>>,
+    sequence: u64,
+    waiter: JoinHandle<()>,
     stop: Arc<AtomicBool>,
     replay: VecDeque<u8>,
 }
@@ -92,11 +94,10 @@ impl NativePtyHost {
         cwd: &PathBuf,
         cols: u16,
         rows: u16,
-        sandbox: &WorkspaceSandbox,
+        mut cmd: CommandBuilder,
     ) -> Result<(
         Box<dyn MasterPty + Send>,
         Box<dyn Write + Send>,
-        Box<dyn ChildKiller + Send + Sync>,
         Box<dyn portable_pty::Child + Send + Sync>,
         Box<dyn Read + Send>,
     )> {
@@ -110,14 +111,12 @@ impl NativePtyHost {
             })
             .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
 
-        let mut cmd = sandboxed_shell(cwd, sandbox)?;
         cmd.cwd(cwd);
 
         let child = pair
             .slave
             .spawn_command(cmd)
             .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
-        let killer = child.clone_killer();
         let writer = pair
             .master
             .take_writer()
@@ -127,13 +126,25 @@ impl NativePtyHost {
             .try_clone_reader()
             .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
 
-        Ok((pair.master, writer, killer, child, reader))
+        Ok((pair.master, writer, child, reader))
     }
 }
 
 impl PtyHost for NativePtyHost {
     fn supported(&self) -> bool {
         true
+    }
+
+    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32> {
+        let mut tabs: Vec<_> = self
+            .inner
+            .lock()
+            .sessions
+            .keys()
+            .filter_map(|&(ws, tree, tab)| (ws == workspace && tree == worktree).then_some(tab))
+            .collect();
+        tabs.sort_unstable();
+        tabs
     }
 
     fn ensure_session(&self, req: PtySpawnRequest) -> Result<PtyEnsureResponse> {
@@ -144,44 +155,60 @@ impl PtyHost for NativePtyHost {
             ));
         }
 
-        let key: TerminalKey = (req.workspace_id, req.worktree_id);
-        {
-            let inner = self.inner.lock();
-            if let Some(existing) = inner.sessions.get(&key) {
-                return Ok(PtyEnsureResponse {
-                    session_id: existing.session_id,
-                    created: false,
-                    replay: existing.replay.iter().copied().collect(),
-                });
-            }
+        let key: TerminalKey = (req.workspace_id, req.worktree_id, req.tab);
+        // Register the shell before its first output or exit can reach the registry.
+        let mut registry = self.inner.lock();
+        if let Some(existing) = registry.sessions.get(&key) {
+            return Ok(PtyEnsureResponse {
+                sequence: existing.sequence,
+                session_id: existing.session_id,
+                created: false,
+                replay: existing.replay.iter().copied().collect(),
+            });
         }
 
         let session_id = PtySessionId::new();
-        let (master, writer, killer, mut child, mut reader) =
-            Self::spawn_shell(&req.cwd, req.cols, req.rows, &req.sandbox)?;
+        let cmd = sandboxed_shell(&req.cwd, &req.sandbox)?;
+        #[cfg(target_os = "macos")]
+        let (cmd, browser) = match TerminalBrowser::new() {
+            Ok(browser) => (browser.configure(cmd), Some(browser)),
+            Err(error) => {
+                eprintln!("ataraxia: terminal browser unavailable: {error}");
+                (cmd, None)
+            }
+        };
+        let (master, writer, mut child, mut reader) =
+            Self::spawn_shell(&req.cwd, req.cols, req.rows, cmd)?;
         let stop = Arc::new(AtomicBool::new(false));
 
         let inner = Arc::clone(&self.inner);
         let app = self.app.clone();
         let worktree_id = req.worktree_id;
         let stop_reader = Arc::clone(&stop);
-        let reader_handle = thread::spawn(move || {
+        thread::spawn(move || {
             let mut buf = [0_u8; 4096];
             while !stop_reader.load(Ordering::SeqCst) {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         let chunk = &buf[..n];
-                        {
+                        let sequence = {
                             let mut guard = inner.lock();
-                            if let Some(session) = guard.sessions.get_mut(&key) {
-                                NativePtyHost::push_replay(&mut session.replay, chunk);
+                            let Some(session) = guard.sessions.get_mut(&key) else {
+                                break;
+                            };
+                            if session.session_id != session_id {
+                                break;
                             }
-                        }
+                            NativePtyHost::push_replay(&mut session.replay, chunk);
+                            session.sequence += 1;
+                            session.sequence
+                        };
                         let data = base64::engine::general_purpose::STANDARD.encode(chunk);
                         let _ = app.emit(
                             "terminal://output",
                             TerminalOutputEvent {
+                                sequence,
                                 worktree_id,
                                 session_id,
                                 data,
@@ -195,55 +222,48 @@ impl PtyHost for NativePtyHost {
 
         let app = self.app.clone();
         let stop_waiter = Arc::clone(&stop);
-        let waiter_handle = thread::spawn(move || {
-            loop {
-                if stop_waiter.load(Ordering::SeqCst) {
-                    break;
+        let inner = Arc::clone(&self.inner);
+        let waiter = thread::spawn(move || {
+            let code = wait_for_shell(child.as_mut(), &stop_waiter, || {
+                #[cfg(target_os = "macos")]
+                if let Some(browser) = &browser {
+                    browser.serve_one(|url| {
+                        use tauri_plugin_opener::OpenerExt;
+                        app.opener().open_url(url, None::<&str>).is_ok()
+                    });
                 }
-                match child.try_wait() {
-                    Ok(Some(status)) => {
-                        let _ = app.emit(
-                            "terminal://exit",
-                            TerminalExitEvent {
-                                worktree_id,
-                                session_id,
-                                code: Some(status.exit_code()),
-                            },
-                        );
-                        break;
-                    }
-                    Ok(None) => thread::sleep(Duration::from_millis(50)),
-                    Err(_) => {
-                        let _ = app.emit(
-                            "terminal://exit",
-                            TerminalExitEvent {
-                                worktree_id,
-                                session_id,
-                                code: None,
-                            },
-                        );
-                        break;
-                    }
+            });
+            {
+                let mut registry = inner.lock();
+                if registry.by_session.remove(&session_id).is_some() {
+                    registry.sessions.remove(&key);
                 }
             }
+            let _ = app.emit(
+                "terminal://exit",
+                TerminalExitEvent {
+                    worktree_id,
+                    session_id,
+                    code,
+                },
+            );
         });
 
         let live = LiveSession {
             session_id,
-            writer: Mutex::new(writer),
+            writer: Arc::new(Mutex::new(writer)),
             master,
-            killer: Mutex::new(killer),
-            reader: Some(reader_handle),
-            waiter: Some(waiter_handle),
+            sequence: 0,
+            waiter,
             stop,
             replay: VecDeque::new(),
         };
 
-        let mut inner = self.inner.lock();
-        inner.by_session.insert(session_id, key);
-        inner.sessions.insert(key, live);
+        registry.by_session.insert(session_id, key);
+        registry.sessions.insert(key, live);
 
         Ok(PtyEnsureResponse {
+            sequence: 0,
             session_id,
             created: true,
             replay: Vec::new(),
@@ -260,7 +280,9 @@ impl PtyHost for NativePtyHost {
             .sessions
             .get_mut(&key)
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
-        let mut writer = session.writer.lock();
+        let writer = Arc::clone(&session.writer);
+        drop(inner);
+        let mut writer = writer.lock();
         writer
             .write_all(bytes)
             .and_then(|()| writer.flush())
@@ -289,27 +311,43 @@ impl PtyHost for NativePtyHost {
     }
 
     fn kill(&self, id: &PtySessionId) -> Result<()> {
-        let mut session = {
+        let session = {
             let mut inner = self.inner.lock();
-            let key = inner
-                .by_session
-                .remove(id)
-                .ok_or_else(|| Error::new(ErrorCode::NotFound, "terminal session not found"))?;
-            match inner.sessions.remove(&key) {
-                Some(session) => session,
-                None => return Ok(()),
-            }
+            let Some(key) = inner.by_session.remove(id) else {
+                return Ok(());
+            };
+            let Some(session) = inner.sessions.remove(&key) else {
+                return Ok(());
+            };
+            session
         };
-
+        // The waiter owns the child and can escalate past SIGHUP and reap it. A reader
+        // may still be blocked on a descendant's PTY, so never join it on the UI thread.
         session.stop.store(true, Ordering::SeqCst);
-        let _ = session.killer.lock().kill();
-        if let Some(reader) = session.reader.take() {
-            let _ = reader.join();
-        }
-        if let Some(waiter) = session.waiter.take() {
-            let _ = waiter.join();
-        }
+        drop(session.writer);
+        drop(session.master);
+        let _ = session.waiter.join();
         Ok(())
+    }
+}
+
+fn wait_for_shell(
+    child: &mut dyn portable_pty::Child,
+    stop: &AtomicBool,
+    mut idle: impl FnMut(),
+) -> Option<u32> {
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.exit_code()),
+            Err(_) => return None,
+            Ok(None) => idle(),
+        }
+        thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -348,4 +386,39 @@ fn sandboxed_shell(cwd: &PathBuf, sandbox: &WorkspaceSandbox) -> Result<CommandB
         cmd.env(key, value);
     }
     Ok(cmd)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopping_one_pty_leaves_the_other_interactive() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = || {
+            let mut cmd = CommandBuilder::new("/bin/sh");
+            cmd.env_clear();
+            cmd.env("HOME", dir.path());
+            cmd.args(["-c", "read answer && test \"$answer\" = second && exit 17"]);
+            NativePtyHost::spawn_shell(&dir.path().to_owned(), 80, 24, cmd).unwrap()
+        };
+        let (_master, _writer, mut first, _reader) = start();
+        let (_other_master, mut writer, mut second, _other_reader) = start();
+        assert!(first.try_wait().unwrap().is_none());
+        assert!(second.try_wait().unwrap().is_none());
+        assert_eq!(
+            wait_for_shell(first.as_mut(), &AtomicBool::new(true), || {}),
+            None
+        );
+        assert!(first.try_wait().unwrap().is_some());
+        assert!(second.try_wait().unwrap().is_none());
+        writer.write_all(b"second\n").unwrap();
+        writer.flush().unwrap();
+        let stop = AtomicBool::new(false);
+        let start = std::time::Instant::now();
+        let code = wait_for_shell(second.as_mut(), &stop, || {
+            stop.store(start.elapsed() > Duration::from_secs(3), Ordering::SeqCst);
+        });
+        assert_eq!(code, Some(17));
+    }
 }

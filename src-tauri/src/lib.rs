@@ -85,6 +85,7 @@ pub fn run() {
             tauri_api::remote::remote_push_send,
             tauri_api::remote::remote_overview,
             tauri_api::remote::remote_create_session,
+            tauri_api::terminal_tabs,
             tauri_api::terminal_ensure,
             tauri_api::terminal_write,
             tauri_api::terminal_resize,

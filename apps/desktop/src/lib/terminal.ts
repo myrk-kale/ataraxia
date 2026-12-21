@@ -5,12 +5,14 @@ export type PtySessionId = string;
 export type WorktreeId = string;
 
 export type PtyEnsureResponse = {
+  sequence: number;
   sessionId: PtySessionId;
   created: boolean;
   replay: string;
 };
 
 export type TerminalOutputEvent = {
+  sequence: number;
   worktreeId: WorktreeId;
   sessionId: PtySessionId;
   data: string;
@@ -22,15 +24,21 @@ export type TerminalExitEvent = {
   code: number | null;
 };
 
-/** Opens the terminal of a checkout, or finds it open. Its shell runs in the workspace sandbox. */
+export function terminalTabs(workspaceId: string, worktreeId: WorktreeId) {
+  return invoke<number[]>("terminal_tabs", { workspaceId, worktreeId });
+}
+
+/** Reattach to a live tab or start its shell in the workspace sandbox. */
 export function terminalEnsure(
   worktreeId: WorktreeId,
   workspaceId: string,
   cwd: string,
   cols: number,
   rows: number,
+  tab: number,
 ) {
   return invoke<PtyEnsureResponse>("terminal_ensure", {
+    tab,
     worktreeId,
     workspaceId,
     cwd,

@@ -170,7 +170,17 @@ test.describe("Desktop spaces, drawers and panels", () => {
     await page.keyboard.press("Control+Backquote");
     const terminal = page.getByRole("region", { name: "Terminal" });
     await expect(terminal.getByText("Workspace sandbox · archipelago-backend", { exact: true })).toBeVisible();
-    await terminal.getByRole("button", { name: "Close terminal" }).click();
+    await terminal.getByRole("button", { name: "New terminal" }).click();
+    const second = terminal.getByRole("tab", { name: "Terminal 2" });
+    await expect(second).toHaveAttribute("aria-selected", "true");
+    await expect(terminal.getByRole("button", { name: "Kill terminal 2" })).toBeEnabled();
+    await terminal.getByRole("button", { name: "Hide terminal" }).click();
+    await expect(terminal).toBeHidden();
+    await page.keyboard.press("Control+Backquote");
+    await expect(second).toHaveAttribute("aria-selected", "true");
+    await terminal.getByRole("button", { name: "Kill terminal 2" }).click();
+    await expect(terminal.getByRole("tab", { name: "Terminal 1" })).toHaveAttribute("aria-selected", "true");
+    await terminal.getByRole("button", { name: "Kill terminal 1" }).click();
     await expect(terminal).toBeHidden();
 
     // MCP servers dialog from More menu.
