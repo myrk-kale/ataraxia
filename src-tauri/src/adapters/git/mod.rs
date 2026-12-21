@@ -93,6 +93,16 @@ impl Git for GitCli {
             .collect())
     }
 
+    fn remote_urls(&self, worktree: &Path) -> Result<Vec<(String, String)>> {
+        // `--get-regexp` exits 1 when nothing matches: a repository without remotes.
+        let listing = git_output(
+            &["config", "--get-regexp", r"^remote\..*\.(url|pushurl)$"],
+            Some(worktree),
+        )
+        .unwrap_or_default();
+        Ok(parse_remote_urls(&listing))
+    }
+
     fn fetch(&self, worktree: &Path) -> Result<()> {
         // A prompt for credentials would wait on a terminal that is not there; a stalled
         // connection is given up on after a while instead of holding the app.
@@ -781,6 +791,29 @@ fn parse_worktree_porcelain(input: &str) -> Result<Vec<WorktreeInfo>> {
     Ok(worktrees)
 }
 
+/// `remote.<name>.url <url>` lines, as `git config --get-regexp` prints them. A remote's name
+/// may itself contain dots.
+fn parse_remote_urls(input: &str) -> Vec<(String, String)> {
+    let mut urls: Vec<(String, String)> = Vec::new();
+    for line in input.lines() {
+        let Some((key, url)) = line.trim().split_once(' ') else {
+            continue;
+        };
+        let name = key.strip_prefix("remote.").and_then(|rest| {
+            rest.strip_suffix(".pushurl")
+                .or_else(|| rest.strip_suffix(".url"))
+        });
+        let (Some(name), url) = (name, url.trim()) else {
+            continue;
+        };
+        let pair = (name.to_string(), url.to_string());
+        if !url.is_empty() && !urls.contains(&pair) {
+            urls.push(pair);
+        }
+    }
+    urls
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,5 +1121,46 @@ detached
         assert_eq!(parsed[1].branch.as_deref(), Some("feature"));
         assert_eq!(parsed[2].branch, None);
         assert_eq!(parsed[2].head.as_deref(), Some("deadbeef"));
+    }
+
+    #[test]
+    fn parses_every_fetch_and_push_url_of_each_remote() {
+        let input = "\
+remote.origin.url https://github.com/acme/app.git
+remote.origin.pushurl git@github.com:acme/app.git
+remote.origin.pushurl git@github.com:acme/mirror.git
+remote.my.fork.url git@github.com:me/app.git
+remote.origin.url https://github.com/acme/app.git
+";
+        assert_eq!(
+            parse_remote_urls(input),
+            [
+                ("origin".into(), "https://github.com/acme/app.git".into()),
+                ("origin".into(), "git@github.com:acme/app.git".into()),
+                ("origin".into(), "git@github.com:acme/mirror.git".into()),
+                ("my.fork".into(), "git@github.com:me/app.git".into()),
+            ]
+        );
+        assert!(parse_remote_urls("").is_empty());
+    }
+
+    #[test]
+    fn reads_the_remote_urls_of_a_repository() {
+        let repo = temp_repo();
+        assert!(GitCli.remote_urls(&repo).unwrap().is_empty());
+        git_output(
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://example.com/acme/app.git",
+            ],
+            Some(&repo),
+        )
+        .unwrap();
+        assert_eq!(
+            GitCli.remote_urls(&repo).unwrap(),
+            [("origin".into(), "https://example.com/acme/app.git".into())]
+        );
     }
 }

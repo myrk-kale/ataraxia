@@ -93,6 +93,53 @@ fn review_model_for(provider: ProviderKind) -> (Option<String>, Option<String>) 
     }
 }
 
+/// What the host knows about the workspace's repositories, for the classifier: each root with
+/// its linked worktrees (often checked out in a temporary folder) and the remotes it pushes to.
+/// The roots it returns include those worktrees, which are the same repository.
+fn repository_facts(
+    git: &dyn crate::ports::Git,
+    roots: &[std::path::PathBuf],
+) -> (Vec<String>, serde_json::Value) {
+    let text = |path: &std::path::Path| path.to_string_lossy().into_owned();
+    let mut trusted: Vec<String> = roots.iter().map(|root| text(root)).collect();
+    let repositories: Vec<serde_json::Value> = roots
+        .iter()
+        .map(|root| {
+            let worktrees: Vec<String> = git
+                .list_worktrees(root)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|worktree| text(&worktree.path))
+                .filter(|path| path != &text(root))
+                .collect();
+            for worktree in &worktrees {
+                if !trusted.contains(worktree) {
+                    trusted.push(worktree.clone());
+                }
+            }
+            let mut remotes = serde_json::Map::new();
+            for (name, url) in git.remote_urls(root).unwrap_or_default() {
+                let urls = remotes
+                    .entry(name)
+                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                if let serde_json::Value::Array(urls) = urls {
+                    urls.push(serde_json::Value::String(url));
+                }
+            }
+            serde_json::json!({
+                "root": text(root),
+                "linked_worktrees": worktrees,
+                "remotes": remotes,
+            })
+        })
+        .collect();
+    let facts = serde_json::json!({
+        "workspace_roots": roots.iter().map(|root| text(root)).collect::<Vec<_>>(),
+        "repositories": repositories,
+    });
+    (trusted, facts)
+}
+
 struct ContextualReviewer<'a> {
     engine: &'a Engine,
     helper: Arc<Helper>,
@@ -158,13 +205,16 @@ impl Engine {
         let Ok(targets) = self.session_targets(&parent) else {
             return ReviewOutcome::Ask("The workspace is unavailable.".into());
         };
-        let roots: Vec<String> = targets
-            .into_iter()
-            .map(|target| target.path.to_string_lossy().into_owned())
-            .collect();
+        let paths: Vec<std::path::PathBuf> =
+            targets.into_iter().map(|target| target.path).collect();
         let working_dir = cwd
             .map(|path| path.to_string_lossy().into_owned())
-            .or_else(|| roots.first().cloned());
+            .or_else(|| {
+                paths
+                    .first()
+                    .map(|path| path.to_string_lossy().into_owned())
+            });
+        let (roots, facts) = repository_facts(self.git.as_ref(), &paths);
         let items_for = |id| {
             self.runtime
                 .snapshot(&id)
@@ -193,7 +243,7 @@ impl Engine {
         }
         let context = Context {
             turns,
-            facts: Some(serde_json::json!({ "workspace_roots": &roots })),
+            facts: Some(facts),
             environment: Environment {
                 cwd: working_dir,
                 platform: Some(std::env::consts::OS.to_owned()),
@@ -303,6 +353,55 @@ mod tests {
                 Turn::Proposal("Posso publicar em staging?".into()),
                 Turn::User("pode fazer".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn the_classifier_sees_each_repository_with_its_worktrees_and_remotes() {
+        use crate::domain::{RepoInfo, WorktreeInfo};
+        use std::path::{Path, PathBuf};
+
+        struct Repo;
+        impl crate::ports::Git for Repo {
+            fn discover(&self, path: &Path) -> Result<RepoInfo> {
+                Ok(RepoInfo {
+                    root: path.to_path_buf(),
+                    name: "app".into(),
+                })
+            }
+            fn list_worktrees(&self, root: &Path) -> Result<Vec<WorktreeInfo>> {
+                Ok([root, Path::new("/private/tmp/app-release")]
+                    .into_iter()
+                    .map(|path| WorktreeInfo {
+                        path: path.to_path_buf(),
+                        branch: None,
+                        head: None,
+                    })
+                    .collect())
+            }
+            fn remote_urls(&self, _: &Path) -> Result<Vec<(String, String)>> {
+                Ok(vec![
+                    ("origin".into(), "https://github.com/acme/app.git".into()),
+                    ("origin".into(), "git@github.com:acme/app.git".into()),
+                ])
+            }
+        }
+
+        let (roots, facts) = repository_facts(&Repo, &[PathBuf::from("/work/app")]);
+        assert_eq!(roots, ["/work/app", "/private/tmp/app-release"]);
+        assert_eq!(
+            facts,
+            serde_json::json!({
+                "workspace_roots": ["/work/app"],
+                "repositories": [{
+                    "root": "/work/app",
+                    "linked_worktrees": ["/private/tmp/app-release"],
+                    "remotes": {"origin": [
+                        "https://github.com/acme/app.git",
+                        "git@github.com:acme/app.git",
+                    ]},
+                }],
+            })
         );
     }
 
