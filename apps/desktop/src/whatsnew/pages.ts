@@ -1,4 +1,4 @@
-import type { Slide } from "../onboarding/slides";
+import { terminalTabsSlide, type Slide } from "../onboarding/slides";
 
 /**
  * What is new since the welcome tour was last written, one page for each thing, newest first. Pages are
@@ -8,6 +8,7 @@ import type { Slide } from "../onboarding/slides";
  * Each release adds its pages here and the same things to ../onboarding/slides.ts, for whoever arrives later.
  */
 export const PAGES: readonly Slide[] = [
+  { ...terminalTabsSlide, eyebrow: "New in 0.52" },
   {
     id: "plan-and-execute",
     eyebrow: "New in 0.51",

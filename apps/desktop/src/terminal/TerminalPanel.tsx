@@ -1,22 +1,8 @@
-import { FitAddon } from "@xterm/addon-fit";
-import { Terminal } from "@xterm/xterm";
-import { registerTerminalSelection } from "../app/contextMenu";
-import { ShieldCheck, X } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import "@xterm/xterm/css/xterm.css";
-import { familyFor } from "../app/appearance/fonts";
+import { ChevronDown, Plus, ShieldCheck, X } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useAppearance } from "../app/appearance/store";
-import { isTerminalToggle } from "../app/shortcuts";
-import {
-  decodeTerminalBytes,
-  encodeTerminalBytes,
-  listenTerminalExit,
-  listenTerminalOutput,
-  terminalEnsure,
-  terminalResize,
-  terminalWrite,
-  type PtySessionId,
-} from "../lib/terminal";
+import { terminalKill, terminalTabs, type PtySessionId } from "../lib/terminal";
+import { SANDBOX_NOTE, TerminalView, XTERM_THEMES } from "./TerminalView";
 import { currentFocus, restoreFocus } from "./focus";
 
 type TerminalPanelProps = {
@@ -30,27 +16,12 @@ type TerminalPanelProps = {
   onClose: () => void;
 };
 
-/** What the terminal is, said in its header and when its shell starts. */
-const SANDBOX_NOTE =
-  "CLI logins made here (gh auth login, supabase login…) belong to this workspace, and its agents use them. The shell writes only inside the workspace's folders.";
-
 const MIN_HEIGHT = 150;
 const DEFAULT_HEIGHT = 245;
 
-const XTERM_THEMES = {
-  light: {
-    background: "#fafaf9",
-    foreground: "#50564f",
-    cursor: "#665698",
-    selectionBackground: "rgba(143, 126, 190, 0.23)",
-  },
-  dark: {
-    background: "#111211",
-    foreground: "#d9dbd6",
-    cursor: "#a99cd8",
-    selectionBackground: "rgba(169, 156, 216, 0.28)",
-  },
-} as const;
+type Tab = { number: number; session?: PtySessionId | null };
+const selectedTabs = new Map<string, number>();
+const control = "grid size-7 shrink-0 place-items-center rounded-cg-sm hover:bg-cg-tint focus-visible:outline";
 
 export function TerminalPanel({
   worktreeId,
@@ -62,17 +33,6 @@ export function TerminalPanel({
 }: TerminalPanelProps) {
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const appearance = useAppearance();
-  // An imported theme brings its own palette; the built-in ones keep theirs.
-  const palette = appearance.custom ? { ...appearance.custom.terminal } : { ...XTERM_THEMES[appearance.kind] };
-  const paletteRef = useRef(palette);
-  paletteRef.current = palette;
-  const fontRef = useRef(appearance.fonts.terminal);
-  fontRef.current = appearance.fonts.terminal;
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const sessionRef = useRef<PtySessionId | null>(null);
-
   // Remember what had focus when the panel opened and give it back when the panel closes.
   // The panel is unmounted on hide (the PTY lives on), so mount and unmount are open and close.
   useEffect(() => {
@@ -80,143 +40,76 @@ export function TerminalPanel({
     return () => restoreFocus(previous);
   }, []);
 
-  // xterm measures its cell size when it opens, so the web font has to be loaded first.
-  const [fontReady, setFontReady] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    document.fonts
-      .load(`${fontRef.current.size}px ${familyFor("terminal", fontRef.current)}`)
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) {
-          setFontReady(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const key = `${workspaceId}:${worktreeId}`;
+  const [loaded, setTabs] = useState<Tab[] | null>(null);
+  const tabs = loaded ?? [];
+  const [selected, setActive] = useState(selectedTabs.get(key) ?? 1);
+  const active = tabs.find((tab) => tab.number >= selected)?.number ?? tabs.at(-1)?.number;
+  const hide = useEffectEvent(onClose);
+  const [error, setError] = useState("");
+  const activeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    const host = hostRef.current;
-    if (!host || !fontReady) {
+    let disposed = false;
+    void terminalTabs(workspaceId, worktreeId).then((numbers) => {
+      if (disposed) return;
+      const initial = numbers.length ? numbers : [1];
+      setTabs(initial.map((number) => ({ number })));
+    }).catch((reason) => {
+      if (!disposed) setError(String(reason));
+    });
+    return () => { disposed = true; };
+  }, [workspaceId, worktreeId]);
+
+  useEffect(() => {
+    if (loaded === null) return;
+    if (active === undefined) {
+      selectedTabs.delete(key);
+      hide();
       return;
     }
+    selectedTabs.set(key, active);
+    if (selected !== active) setActive(active);
+    activeRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, key, loaded, selected]);
 
-    const term = new Terminal({
-      convertEol: true,
-      cursorBlink: true,
-      fontFamily: familyFor("terminal", fontRef.current),
-      fontSize: fontRef.current.size,
-      theme: paletteRef.current,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(host);
-    // The right-click menu reads what is selected from the terminal, which draws it itself.
-    const forgetSelection = registerTerminalSelection(host, () => term.getSelection());
-    fit.fit();
-    termRef.current = term;
-    fitRef.current = fit;
+  function addTab() {
+    const number = (tabs.at(-1)?.number ?? 0) + 1;
+    setTabs([...tabs, { number }]);
+    setActive(number);
+  }
 
-    // The terminal shortcut goes to the app, not into the shell.
-    term.attachCustomKeyEventHandler((event) => !isTerminalToggle(event));
-    // Typing works with no click. Opened after the font is ready and fitted.
-    term.focus();
-
-    let disposed = false;
-    let unlistenOutput: (() => void) | undefined;
-    let unlistenExit: (() => void) | undefined;
-
-    async function boot() {
-      try {
-        const cols = Math.max(term.cols, 1);
-        const rows = Math.max(term.rows, 1);
-        const ensured = await terminalEnsure(worktreeId, workspaceId, cwd, cols, rows);
-        if (disposed) {
-          return;
-        }
-        sessionRef.current = ensured.sessionId;
-        if (ensured.created) {
-          term.write(`\x1b[2m[Workspace sandbox · ${workspaceName}] ${SANDBOX_NOTE}\x1b[0m\r\n`);
-        }
-        if (ensured.replay) {
-          term.write(decodeTerminalBytes(ensured.replay));
-        }
-
-        unlistenOutput = await listenTerminalOutput((payload) => {
-          if (payload.sessionId !== sessionRef.current) {
-            return;
-          }
-          term.write(decodeTerminalBytes(payload.data));
-        });
-        unlistenExit = await listenTerminalExit((payload) => {
-          if (payload.sessionId !== sessionRef.current) {
-            return;
-          }
-          term.write(
-            `\r\n\x1b[2m[process exited${payload.code == null ? "" : ` with code ${payload.code}`}]\x1b[0m\r\n`,
-          );
-          sessionRef.current = null;
-        });
-
-        term.onData((data) => {
-          const sessionId = sessionRef.current;
-          if (!sessionId) {
-            return;
-          }
-          void terminalWrite(sessionId, encodeTerminalBytes(data));
-        });
-      } catch (error) {
-        term.write(
-          `\x1b[2m[terminal unavailable: ${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`,
-        );
+  function removeTab(number: number, session?: PtySessionId) {
+    setTabs((prev) => {
+      if (!prev || !prev.some((item) => item.number === number && (!session || item.session === session))) {
+        return prev;
       }
-    }
-
-    void boot();
-
-    const observer = new ResizeObserver(() => {
-      fit.fit();
-      const sessionId = sessionRef.current;
-      if (!sessionId) {
-        return;
-      }
-      void terminalResize(sessionId, Math.max(term.cols, 1), Math.max(term.rows, 1));
+      return prev.filter((item) => item.number !== number);
     });
-    observer.observe(host);
+  }
 
-    return () => {
-      disposed = true;
-      observer.disconnect();
-      unlistenOutput?.();
-      unlistenExit?.();
-      forgetSelection();
-      term.dispose();
-      termRef.current = null;
-      fitRef.current = null;
-      // Keep PTY alive on hide; do not kill here.
-    };
-  }, [worktreeId, workspaceId, workspaceName, cwd, fontReady]);
+  function closeTab(tab: Tab) {
+    const { number, session } = tab;
+    if (session === undefined) return;
+    if (session === null) return removeTab(number);
+    setError("");
+    void terminalKill(session)
+      .then(() => removeTab(number, session))
+      .catch((reason) => setError(String(reason)));
+  }
 
-  const paletteKey = JSON.stringify(palette);
-  useEffect(() => {
-    const term = termRef.current;
-    if (term) {
-      term.options.theme = paletteRef.current;
+  function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 };
+    if (event.key === "Delete") {
+      event.preventDefault();
+      closeTab(tabs[index]);
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      const target = tabs[(next[event.key] + tabs.length) % tabs.length];
+      document.getElementById(`terminal-tab-${target.number}`)?.focus();
+      setActive(target.number);
     }
-  }, [paletteKey]);
-
-  // A new face or size changes the size of a cell, so the grid is fitted again.
-  const terminalFont = appearance.fonts.terminal;
-  useEffect(() => {
-    const term = termRef.current;
-    if (term) {
-      term.options.fontFamily = familyFor("terminal", terminalFont);
-      term.options.fontSize = terminalFont.size;
-      fitRef.current?.fit();
-    }
-  }, [terminalFont]);
+  }
 
   function maxHeight(): number {
     return Math.round(window.innerHeight * 0.68);
@@ -259,8 +152,8 @@ export function TerminalPanel({
     grip.addEventListener("pointerup", onUp);
   }
 
+  const palette = appearance.custom?.terminal ?? XTERM_THEMES[appearance.kind];
   const background = palette.background;
-
   return (
     <section
       aria-label="Terminal"
@@ -281,28 +174,69 @@ export function TerminalPanel({
       >
         <span className="absolute top-0.5 left-1/2 h-0.5 w-11 -translate-x-1/2 rounded-cg-sm bg-cg-control group-hover:bg-cg-muted-strong" />
       </div>
-      <header className="flex h-6 flex-none items-center justify-between gap-3 px-4">
+      <header className="flex h-9 flex-none items-center gap-1 px-3" style={{ color: palette.foreground }}>
         <span
-          className="flex min-w-0 items-center gap-1.5 font-mono text-small"
-          style={{ color: palette.foreground }}
+          className="mr-2 flex min-w-0 max-w-[38%] items-center gap-1.5 font-mono text-small"
           title={`${cwd}\n${SANDBOX_NOTE}`}
         >
-          <ShieldCheck aria-hidden="true" className="flex-none" size={12} />
-          <span className="truncate">
-            Workspace sandbox · {workspaceName}
-            {label ? ` · ${label}` : ""}
-          </span>
+          <ShieldCheck aria-hidden="true" className="flex-none" size={13} />
+          <span className="truncate">Workspace sandbox · {workspaceName}{label ? ` · ${label}` : ""}</span>
         </span>
-        <button
-          aria-label="Close terminal"
-          className="grid h-6 w-6 place-items-center rounded-cg-sm text-cg-muted-strong hover:bg-cg-tint hover:text-cg-ink"
-          type="button"
-          onClick={onClose}
-        >
-          <X aria-hidden="true" size={14} />
+        <div aria-label="Terminals" className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="tablist">
+          {tabs.map((tab, index) => (
+            <div
+              key={tab.number}
+              className={`flex shrink-0 items-center rounded-cg-sm ${active === tab.number ? "bg-cg-tint" : ""}`}
+              role="presentation"
+            >
+              <button
+                ref={active === tab.number ? activeRef : undefined}
+                aria-controls={`terminal-panel-${tab.number}`}
+                aria-selected={active === tab.number}
+                className="h-7 whitespace-nowrap pl-2 font-mono text-small opacity-70 hover:opacity-100 aria-selected:font-semibold aria-selected:opacity-100"
+                id={`terminal-tab-${tab.number}`}
+                role="tab"
+                tabIndex={active === tab.number ? 0 : -1}
+                type="button"
+                onClick={() => setActive(tab.number)}
+                onKeyDown={(event) => navigateTabs(event, index)}
+              >
+                Terminal {tab.number}
+              </button>
+              <button
+                aria-label={`Kill terminal ${tab.number}`}
+                className={control}
+                disabled={tab.session === undefined}
+                title="Kill terminal and close tab"
+                type="button"
+                onClick={() => closeTab(tab)}
+              >
+                <X aria-hidden="true" size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button aria-label="New terminal" className={control} disabled={!tabs.length} title="New terminal" type="button" onClick={addTab}>
+          <Plus aria-hidden="true" size={15} />
+        </button>
+        <button aria-label="Hide terminal" className={control} title="Hide terminal (Ctrl + `)" type="button" onClick={onClose}>
+          <ChevronDown aria-hidden="true" size={16} />
         </button>
       </header>
-      <div ref={hostRef} className="min-h-0 flex-1 px-6 pb-2" />
+      {error && <p className="px-4 text-small" role="alert">{error}</p>}
+      {tabs.map(({ number }) => (
+        <TerminalView
+          key={number}
+          active={number === active}
+          cwd={cwd}
+          tab={number}
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          worktreeId={worktreeId}
+          onExit={() => removeTab(number)}
+          onReady={(session) => setTabs((prev) => prev?.map((tab) => tab.number === number ? { number, session } : tab) ?? null)}
+        />
+      ))}
     </section>
   );
 }

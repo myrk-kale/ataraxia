@@ -26,6 +26,7 @@ const commands = new Set([
   "remote_folders",
   "window_label",
   "window_host",
+  "terminal_tabs",
   "terminal_ensure",
   "terminal_write",
   "terminal_resize",
