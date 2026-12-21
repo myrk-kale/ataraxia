@@ -242,6 +242,69 @@ pub const ALWAYS_DENIED_SECRETS: &[&str] = &[
     ".gemini",
 ];
 
+/// Beginnings of the names of the harnesses' homes, which hold their sign-ins (`.codex-work`,
+/// `.claude.json`, `.copilot-cli-access-token`).
+const HARNESS_HOMES: &[&str] = &[
+    ".claude", ".codex", ".cursor", ".gemini", ".grok", ".copilot",
+];
+
+/// Words in a name that say it holds a secret.
+const SECRET_WORDS: &[&str] = &[
+    "token",
+    "credential",
+    "secret",
+    "password",
+    "passwd",
+    "apikey",
+    "api_key",
+    "api-key",
+    "auth",
+];
+
+/// Endings of key, certificate and password-store files.
+const SECRET_ENDINGS: &[&str] = &[".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx"];
+
+/// Folders and files of CLIs whose names do not say they hold sign-ins.
+const SECRET_NAMES: &[&str] = &[
+    ".cloudflared",
+    ".infisical",
+    ".kaggle",
+    ".huggingface",
+    ".pulumi",
+    ".expo",
+    ".boto",
+    ".s3cfg",
+    ".databrickscfg",
+    ".snowsql",
+    ".terraformrc",
+    "configstore",
+    "github-copilot",
+];
+
+/// Whether an entry of the home holds a secret, judging by its name: whatever tool wrote it, a
+/// sandbox writes its own in its home and never reads the developer's.
+pub fn looks_secret(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    HARNESS_HOMES.iter().any(|home| name.starts_with(home))
+        || SECRET_WORDS.iter().any(|word| name.contains(word))
+        || SECRET_ENDINGS.iter().any(|ending| name.ends_with(ending))
+        || SECRET_NAMES.contains(&name.as_str())
+}
+
+/// The folders of the home where tools keep their files: their entries are looked at too.
+pub const SETTINGS_DIRS: &[&str] = &[".config", "AppData/Roaming"];
+
+/// The entries of `home` (and of its `SETTINGS_DIRS`) that `looks_secret`.
+pub fn secret_entries(home: &Path) -> Vec<PathBuf> {
+    std::iter::once(home.to_path_buf())
+        .chain(SETTINGS_DIRS.iter().map(|dir| home.join(dir)))
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten())
+        .filter(|entry| looks_secret(&entry.file_name().to_string_lossy()))
+        .map(|entry| entry.path())
+        .collect()
+}
+
 /// OS binaries that would leave the sandbox (the keychain, AppleScript, launchd, privilege
 /// changes, the clipboard): denied in every sandbox, whatever else runs there.
 pub const ESCAPE_BINARIES: &[&str] = &[
@@ -341,7 +404,8 @@ pub fn is_allowed(allowed_clis: &[String], candidate: &str) -> bool {
 }
 
 /// Splits all known credential paths into `(denied, allowed)` based on `allowed_clis`.
-/// `ALWAYS_DENIED_SECRETS` are always placed in `denied` and never unlocked.
+/// `ALWAYS_DENIED_SECRETS` and what `looks_secret` in the home are always placed in `denied` and
+/// never unlocked.
 pub fn credential_paths(home: &Path, allowed_clis: &[String]) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut denied = Vec::new();
     let mut allowed = Vec::new();
@@ -355,6 +419,11 @@ pub fn credential_paths(home: &Path, allowed_clis: &[String]) -> (Vec<PathBuf>, 
     }
     for rel in ALWAYS_DENIED_SECRETS {
         denied.push(home.join(rel));
+    }
+    for path in secret_entries(home) {
+        if !denied.contains(&path) && !allowed.contains(&path) {
+            denied.push(path);
+        }
     }
     (denied, allowed)
 }
@@ -480,6 +549,56 @@ mod tests {
         assert!(denied.contains(&home.join(".aws")));
         assert!(!env_var_blocked("AZURE_CLIENT_SECRET", &with_az));
         assert!(env_var_blocked("AWS_SECRET_ACCESS_KEY", &with_az));
+    }
+
+    #[test]
+    fn whatever_holds_a_secret_in_the_home_is_denied_by_its_name() {
+        for name in [
+            ".codex-pessoal",
+            ".claude.json",
+            ".copilot-cli-access-token",
+            ".cloudflared",
+            ".infisical",
+            "configstore",
+            "github-copilot",
+            ".authinfo",
+            "service-account.json.key",
+            "deploy.pem",
+            "my_secrets",
+        ] {
+            assert!(looks_secret(name), "{name}");
+        }
+        for name in [
+            ".zshrc",
+            ".gitconfig",
+            ".cargo",
+            ".rustup",
+            ".nvm",
+            "fish",
+            "git",
+            "opencode",
+            "Library",
+        ] {
+            assert!(!looks_secret(name), "{name}");
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        std::fs::create_dir_all(home.join(".codex-pessoal")).unwrap();
+        std::fs::create_dir_all(home.join(".config/configstore")).unwrap();
+        std::fs::create_dir_all(home.join(".config/fish")).unwrap();
+        std::fs::write(home.join(".copilot-cli-access-token"), "t").unwrap();
+        std::fs::write(home.join(".zshrc"), "").unwrap();
+        let (denied, _) = credential_paths(home, &[]);
+        for path in [
+            ".codex-pessoal",
+            ".config/configstore",
+            ".copilot-cli-access-token",
+        ] {
+            assert!(denied.contains(&home.join(path)), "{path}");
+        }
+        assert!(!denied.contains(&home.join(".config/fish")));
+        assert!(!denied.contains(&home.join(".zshrc")));
     }
 
     #[test]
