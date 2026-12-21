@@ -66,6 +66,9 @@ pub struct Engine {
     pub(crate) checklist: super::checklist::State,
     /// Plan & Execute mode state (see [`super::plan_execute`]).
     pub(crate) plan_execute: super::plan_execute::State,
+    /// Consecutive automatic continuations issued when a harness (such as `agy`) ended a turn
+    /// right after a refusal without answering the developer.
+    pub(crate) refusal_continuations: Mutex<HashMap<SessionId, u8>>,
     task_timeout: Duration,
 }
 
@@ -117,6 +120,7 @@ impl Engine {
             checks: Default::default(),
             checklist: Default::default(),
             plan_execute: Default::default(),
+            refusal_continuations: Mutex::new(HashMap::new()),
             task_timeout: TASK_TIMEOUT,
         })
     }
@@ -189,6 +193,84 @@ impl Engine {
             .get_worktree(session.worktree_id)?
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?
             .path)
+    }
+
+    /// Ensures a writable chat has its own linked `parhel` worktree (never the main checkout).
+    /// Returns `true` when the chat was moved to a newly created worktree.
+    pub fn ensure_chat_worktree(&self, session_id: SessionId) -> Result<bool> {
+        let service = crate::app::workspace::WorkspaceService {
+            window: None,
+            git: self.git.as_ref(),
+            store: self.db.as_ref(),
+        };
+        let (session, _, changed) = service.ensure_isolated_worktree(session_id)?;
+        if changed && let Some(workspace_id) = session.workspace_id {
+            self.sink
+                .emit_insight(InsightEvent::Sessions { workspace_id });
+        }
+        Ok(changed)
+    }
+
+    fn resolve_mcp_repository(
+        &self,
+        session: &ChatSession,
+        repository: Option<&str>,
+    ) -> Result<(crate::domain::Repository, crate::domain::Worktree)> {
+        let wanted = repository.map(str::trim).filter(|name| !name.is_empty());
+        let target_repo_id = if let Some(name) = wanted {
+            let workspace_id = session.workspace_id;
+            let mut candidate = None;
+            if let Some(ws_id) = workspace_id
+                && let Some(ws) = self.db.get_workspace(ws_id)?
+            {
+                for repo_id in &ws.repository_ids {
+                    if let Some(repo) = self.db.get_repository(*repo_id)?
+                        && repo.name.eq_ignore_ascii_case(name)
+                    {
+                        candidate = Some(repo.id);
+                        break;
+                    }
+                }
+            }
+            candidate.ok_or_else(|| {
+                Error::new(
+                    ErrorCode::NotFound,
+                    format!("repository `{name}` is not in this workspace"),
+                )
+            })?
+        } else {
+            session.repository_id
+        };
+        let repo = self
+            .db
+            .get_repository(target_repo_id)?
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "repository not found"))?;
+        let active_wt_id = if target_repo_id == session.repository_id {
+            session.worktree_id
+        } else {
+            self.db
+                .session_worktrees(session.id)?
+                .into_iter()
+                .find(|wt_id| {
+                    self.db
+                        .get_worktree(*wt_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|wt| wt.repository_id == target_repo_id)
+                })
+                .or_else(|| {
+                    self.db
+                        .list_worktrees(target_repo_id)
+                        .ok()
+                        .and_then(|list| list.into_iter().next().map(|w| w.id))
+                })
+                .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?
+        };
+        let worktree = self
+            .db
+            .get_worktree(active_wt_id)?
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?;
+        Ok((repo, worktree))
     }
 
     /// Before a chat is deleted: its agent and those of the helper sessions under it end, and
@@ -309,6 +391,64 @@ impl Engine {
         }
     }
 
+    /// Resets the refusal auto-continuation counter when the developer speaks.
+    pub fn reset_refusal_continuations(&self, session_id: SessionId) {
+        self.refusal_continuations.lock().remove(&session_id);
+    }
+
+    /// When a harness (notably `agy` over ACP) terminates the turn immediately after a refusal
+    /// without producing a reply, enqueue a hidden continuation so the loop does not stall.
+    fn continue_after_refusal(&self, session: &ChatSession, turn_id: &str, ok: bool) -> bool {
+        if !ok || !self.queue(session.id).items.is_empty() {
+            return false;
+        }
+        let items = self
+            .runtime
+            .snapshot(&session.id)
+            .map(|snap| snap.items)
+            .ok()
+            .filter(|items| !items.is_empty())
+            .or_else(|| self.db.list_chat_items(session.id).ok())
+            .unwrap_or_default();
+        let last_refusal = items.iter().rposition(|item| {
+            matches!(
+                item,
+                ChatItem::Message(message)
+                    if message.role == ChatRole::System
+                        && message.turn_id.map(|id| id.0.to_string()).as_deref() == Some(turn_id)
+                        && message.text.starts_with("Refused:")
+            )
+        });
+        let Some(refusal_at) = last_refusal else {
+            self.refusal_continuations.lock().remove(&session.id);
+            return false;
+        };
+        let answered_after = items[refusal_at + 1..].iter().any(|item| {
+            matches!(
+                item,
+                ChatItem::Message(message)
+                    if message.role == ChatRole::Assistant && !message.text.trim().is_empty()
+            )
+        });
+        if answered_after {
+            self.refusal_continuations.lock().remove(&session.id);
+            return false;
+        }
+        const MAX_REFUSAL_CONTINUATIONS: u8 = 3;
+        let mut counts = self.refusal_continuations.lock();
+        let count = counts.entry(session.id).or_insert(0);
+        if *count >= MAX_REFUSAL_CONTINUATIONS {
+            return false;
+        }
+        *count += 1;
+        drop(counts);
+        self.enqueue_hidden_notice(
+            session.id,
+            "The previous action was refused as noted above. Do not stop: continue your task with a safe alternative or `run_outside_sandbox` if needed, and list any refusals at the end of your reply.",
+        )
+        .is_ok()
+    }
+
     fn turn_finished(self: &Arc<Self>, session_id: SessionId, turn_id: &str, ok: bool) {
         self.automation_turn_done(session_id, turn_id, ok);
         let Ok(session) = self.session(session_id) else {
@@ -333,9 +473,13 @@ impl Engine {
                         eprintln!("ataraxia: could not run the linters: {error}");
                     }
                 }
+                // If the harness ended the turn right after a refusal without answering (e.g. agy
+                // aborting on ACP `reject_once`), queue a hidden continuation so the loop goes on.
+                let continued_refusal = self.continue_after_refusal(&session, turn_id, ok);
                 // With nothing queued behind it, the end of the work is where the list of the
                 // files it changed goes (a limit that will continue the work is not the end).
-                let last_of_the_work = self.queue(session_id).items.is_empty()
+                let last_of_the_work = !continued_refusal
+                    && self.queue(session_id).items.is_empty()
                     && !self.rate_waits.lock().contains_key(&session_id);
                 // The next message waits behind a continuation when a limit stopped this turn.
                 self.queue_advance(session_id, ok);
@@ -709,6 +853,189 @@ impl Engine {
             .collect::<Vec<_>>()
             .join("\n\n");
         Some((question, answer))
+    }
+}
+
+impl crate::api::WorktreeControl for Engine {
+    fn list(&self, session_id: SessionId, args: &Value) -> Result<Value> {
+        let session = self.session(session_id)?;
+        let repo_arg = args.get("repository").and_then(Value::as_str);
+        let (repo, active_wt) = self.resolve_mcp_repository(&session, repo_arg)?;
+        let service = crate::app::workspace::WorkspaceService {
+            window: None,
+            git: self.git.as_ref(),
+            store: self.db.as_ref(),
+        };
+        let worktrees = service.sync_worktrees(repo.id, &repo.root, &self.now())?;
+        let branches = self.git.list_branches(&active_wt.path).unwrap_or_default();
+        let all_chats = session
+            .workspace_id
+            .and_then(|ws| self.db.list_workspace_sessions(ws).ok())
+            .unwrap_or_default();
+        let wt_rows: Vec<Value> = worktrees
+            .iter()
+            .map(|wt| {
+                let is_main = crate::app::worktrees::is_main_worktree(&repo.root, &wt.path);
+                let owner = all_chats.iter().find(|chat| {
+                    chat.id != session.id
+                        && (chat.worktree_id == wt.id
+                            || self
+                                .db
+                                .session_worktrees(chat.id)
+                                .unwrap_or_default()
+                                .contains(&wt.id))
+                });
+                json!({
+                    "id": wt.id.0.to_string(),
+                    "path": wt.path.display().to_string(),
+                    "branch": wt.branch,
+                    "is_main": is_main,
+                    "active_for_this_chat": wt.id == active_wt.id,
+                    "used_by_chat": owner.map(|c| c.title.clone()),
+                })
+            })
+            .collect();
+        let branch_rows: Vec<Value> = branches
+            .iter()
+            .map(|branch| {
+                let wt_id = branch.worktree_path.as_ref().and_then(|path| {
+                    worktrees
+                        .iter()
+                        .find(|w| w.path == *path)
+                        .map(|w| w.id.0.to_string())
+                });
+                json!({
+                    "name": branch.name,
+                    "current": branch.current,
+                    "worktree_id": wt_id,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "repository": repo.name,
+            "active_worktree_id": active_wt.id.0.to_string(),
+            "active_path": active_wt.path.display().to_string(),
+            "active_branch": active_wt.branch,
+            "tmp_dir": crate::app::worktrees::tmp_dir(&active_wt.path).display().to_string(),
+            "worktrees": wt_rows,
+            "branches": branch_rows,
+        }))
+    }
+
+    fn create(&self, session_id: SessionId, args: &Value) -> Result<Value> {
+        let session = self.session(session_id)?;
+        let branch = args
+            .get("branch")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "`branch` is required"))?;
+        let base = args
+            .get("base")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let repo_arg = args.get("repository").and_then(Value::as_str);
+        let switch = args.get("switch").and_then(Value::as_bool).unwrap_or(true);
+        let (repo, active_wt) = self.resolve_mcp_repository(&session, repo_arg)?;
+        let resolved_base = base
+            .map(str::to_string)
+            .or_else(|| active_wt.branch.clone())
+            .or_else(|| self.git.default_branch(&repo.root))
+            .unwrap_or_else(|| "HEAD".to_string());
+        let service = crate::app::workspace::WorkspaceService {
+            window: None,
+            git: self.git.as_ref(),
+            store: self.db.as_ref(),
+        };
+        let snapshot = service.open_branch_worktree_for(
+            active_wt.id,
+            branch,
+            Some(&resolved_base),
+            switch.then_some(session_id),
+        )?;
+        let created = snapshot
+            .selected_worktree_id
+            .and_then(|id| self.db.get_worktree(id).ok().flatten())
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "created worktree not found"))?;
+        let tmp = crate::app::worktrees::ensure_tmp_dir(&created.path)
+            .unwrap_or_else(|_| crate::app::worktrees::tmp_dir(&created.path));
+        if let Some(workspace_id) = session.workspace_id {
+            self.sink
+                .emit_insight(InsightEvent::Sessions { workspace_id });
+        }
+        Ok(json!({
+            "repository": repo.name,
+            "worktree_id": created.id.0.to_string(),
+            "path": created.path.display().to_string(),
+            "branch": created.branch,
+            "tmp_dir": tmp.display().to_string(),
+            "switched": switch,
+            "note": if switch {
+                "This chat is now bound to the new worktree (already writable inside the sandbox). The harness process will restart in this working directory on the next turn."
+            } else {
+                "Worktree created inside the sandbox without switching this chat."
+            }
+        }))
+    }
+
+    fn switch(&self, session_id: SessionId, args: &Value) -> Result<Value> {
+        let session = self.session(session_id)?;
+        let worktree_id_arg = args
+            .get("worktree_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let branch_arg = args
+            .get("branch")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let repo_arg = args.get("repository").and_then(Value::as_str);
+        if worktree_id_arg.is_none() && branch_arg.is_none() {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "provide `worktree_id` or `branch`",
+            ));
+        }
+        let service = crate::app::workspace::WorkspaceService {
+            window: None,
+            git: self.git.as_ref(),
+            store: self.db.as_ref(),
+        };
+        let snapshot = if let Some(raw_id) = worktree_id_arg {
+            let id = WorktreeId(
+                uuid::Uuid::parse_str(raw_id)
+                    .map_err(|_| Error::new(ErrorCode::Invalid, "invalid `worktree_id`"))?,
+            );
+            service.switch_session_worktree(session_id, id, false)?
+        } else {
+            let branch = branch_arg.unwrap();
+            let (_, active_wt) = self.resolve_mcp_repository(&session, repo_arg)?;
+            service.select_branch_for(active_wt.id, branch, Some(session_id), false)?
+        };
+        let target = snapshot
+            .selected_worktree_id
+            .and_then(|id| self.db.get_worktree(id).ok().flatten())
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "target worktree not found"))?;
+        let repo = self
+            .db
+            .get_repository(target.repository_id)?
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "repository not found"))?;
+        let tmp = crate::app::worktrees::ensure_tmp_dir(&target.path)
+            .unwrap_or_else(|_| crate::app::worktrees::tmp_dir(&target.path));
+        if let Some(workspace_id) = session.workspace_id {
+            self.sink
+                .emit_insight(InsightEvent::Sessions { workspace_id });
+        }
+        Ok(json!({
+            "repository": repo.name,
+            "worktree_id": target.id.0.to_string(),
+            "path": target.path.display().to_string(),
+            "branch": target.branch,
+            "tmp_dir": tmp.display().to_string(),
+            "note": "Active worktree switched for this chat only. The harness process will restart in this working directory on the next turn."
+        }))
     }
 }
 

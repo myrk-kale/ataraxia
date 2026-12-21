@@ -29,6 +29,19 @@ export const terminalTabsSlide: Slide = {
   visual: { scene: "terminal-tabs" },
 };
 
+export const worktreeIsolationSlide: Slide = {
+  id: "worktree-isolation",
+  eyebrow: "Worktrees",
+  title: "Every chat works in its own Parhel worktree",
+  problem: "Editing in the main checkout or sharing temp folders caused branch conflicts and sandbox friction.",
+  points: [
+    "Agents never write to the main worktree; writable chats automatically start in an isolated worktree created with git parhel",
+    "Pick the chat's active worktree and branch from the header; deleted worktrees or branches fall back to main automatically",
+    "Worktrees, temp files, handoffs, guides and attachments stay inside .ataraxia/ within the sandbox",
+  ],
+  visual: { scene: "worktree-isolation" },
+};
+
 export const SLIDES: readonly Slide[] = [
   {
     id: "welcome",
@@ -290,6 +303,7 @@ export const SLIDES: readonly Slide[] = [
     visual: { scene: "workspace-sandbox" },
   },
   terminalTabsSlide,
+  worktreeIsolationSlide,
   {
     id: "agent-checks",
     eyebrow: "Checks",
