@@ -6,6 +6,12 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.51.1] - 2026-12-20
+
+### Fixed
+
+- The workspace terminal can update local Git configuration, including remote URLs, on macOS, Linux, and Windows. Agent commands retain their Git configuration restrictions.
+
 ## [0.51.0] - 2026-12-20
 
 ### Added
