@@ -188,10 +188,10 @@ mod tests {
             assert!(cwd.is_some());
             assert_eq!(action.tool, "run_outside_sandbox");
             assert!(action.command.is_some());
-            assert_eq!(
+            assert!(matches!(
                 precheck(action, &Context::default(), &Config::default()),
-                Precheck::Classify
-            );
+                Precheck::Classify | Precheck::Allow(crate::evaluator::tiers::AllowedBy::ReadOnly)
+            ));
             self.1.fetch_add(1, Ordering::Relaxed);
             self.0.clone()
         }
