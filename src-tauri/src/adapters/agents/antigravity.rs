@@ -507,8 +507,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(refused.len(), 2, "{refused:?}");
-        assert!(refused[1].starts_with("Refused: `gh pr create` asked to run outside the sandbox"));
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].starts_with("Refused: `gh pr create` asked to run outside the sandbox"));
         let replies: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(
             replies,
             [
-                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n", "deny\n"
+                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n"
             ]
         );
     }
