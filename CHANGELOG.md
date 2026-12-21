@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-21
+
 ### Added
 
 - Open multiple terminal tabs per worktree. Hide the panel to leave shells running, or close a tab to stop
