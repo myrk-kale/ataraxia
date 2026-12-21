@@ -421,10 +421,9 @@ impl AgentBackend for ClaudeBackend {
         });
         let line_shared = Arc::clone(&shared);
         let exit_shared = Arc::clone(&shared);
-        let mut env = compose_env(
-            claude_env(ctx.session_id, ctx.api.as_ref()),
-            ctx.launch.as_ref(),
-        );
+        let mut base_env = claude_env(ctx.session_id, ctx.api.as_ref());
+        base_env.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
+        let mut env = compose_env(base_env, ctx.launch.as_ref());
         // These enforce the raw-provider contract even if a launch profile sets them.
         for (key, value) in claude_isolation_env() {
             env.retain(|(existing, _)| existing != &key);

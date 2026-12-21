@@ -111,7 +111,12 @@ impl Confinement {
         // but allow binding specific subdirectories inside `/tmp` (such as a `/tmp` test cwd or
         // `filtered_path` shim directory) after `--tmpfs /tmp`.
         let mut mounts: Vec<(PathBuf, &str)> = Vec::new();
-        for path in self.folders.iter().chain(&self.own) {
+        for path in self
+            .folders
+            .iter()
+            .chain(&self.own)
+            .chain(self.tmp_dir.iter())
+        {
             // A workspace folder that is gone from disk has nothing to mount.
             let Ok(root) = path.canonicalize() else {
                 continue;
@@ -185,32 +190,54 @@ impl Confinement {
             bind(&mut wrapped, mode, &path)?;
         }
 
+        let mut protected_git_dirs: BTreeSet<PathBuf> = BTreeSet::new();
         for folder in &self.folders {
             let git = folder.join(".git");
             if git.is_file() {
                 // Worktree `.git` pointer file stays read-only.
                 bind(&mut wrapped, "--ro-bind", &real(&git))?;
-            } else if git.is_dir() {
-                let hooks = real(&git.join("hooks"));
-                if hooks.is_dir() {
-                    bind(&mut wrapped, "--ro-bind", &hooks)?;
-                } else {
-                    let p = path_arg(&hooks)?;
-                    wrapped.extend(["--tmpfs".into(), p.clone(), "--remount-ro".into(), p]);
+                if let Some(common) = crate::app::worktrees::common_git_dir(folder) {
+                    protected_git_dirs.insert(common);
                 }
-                if !self.allow_git_config_writes {
-                    let config = real(&git.join("config"));
-                    if config.exists() {
-                        bind(&mut wrapped, "--ro-bind", &config)?;
-                    } else {
-                        wrapped.extend([
-                            "--ro-bind".into(),
-                            "/dev/null".into(),
-                            path_arg(&config)?,
-                        ]);
-                    }
+            } else if git.is_dir() {
+                protected_git_dirs.insert(real(&git));
+            } else if folder.file_name().and_then(|n| n.to_str()) == Some(".git") && folder.is_dir()
+            {
+                protected_git_dirs.insert(real(folder));
+            }
+        }
+        for git in protected_git_dirs {
+            let hooks = real(&git.join("hooks"));
+            if hooks.is_dir() {
+                bind(&mut wrapped, "--ro-bind", &hooks)?;
+            } else {
+                let p = path_arg(&hooks)?;
+                wrapped.extend(["--tmpfs".into(), p.clone(), "--remount-ro".into(), p]);
+            }
+            if !self.allow_git_config_writes {
+                let config = real(&git.join("config"));
+                if config.exists() {
+                    bind(&mut wrapped, "--ro-bind", &config)?;
+                } else {
+                    wrapped.extend(["--ro-bind".into(), "/dev/null".into(), path_arg(&config)?]);
                 }
             }
+        }
+        if let Some(tmp_dir) = &self.tmp_dir
+            && tmp_dir.is_dir()
+        {
+            let value = path_arg(&real(tmp_dir))?;
+            wrapped.extend([
+                "--setenv".into(),
+                "TMPDIR".into(),
+                value.clone(),
+                "--setenv".into(),
+                "TEMP".into(),
+                value.clone(),
+                "--setenv".into(),
+                "TMP".into(),
+                value,
+            ]);
         }
 
         // Defense in depth: mask denied credential paths outside $HOME and Ataraxia's session MCP

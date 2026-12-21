@@ -348,6 +348,24 @@ impl Store for FakeStore {
         Ok(())
     }
 
+    fn update_session_worktree(
+        &self,
+        id: SessionId,
+        repository_id: RepositoryId,
+        worktree_id: WorktreeId,
+        updated_at: &str,
+    ) -> Result<()> {
+        let mut sessions = self.sessions.lock().expect("sessions");
+        let session = sessions
+            .iter_mut()
+            .find(|item| item.id == id)
+            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
+        session.repository_id = repository_id;
+        session.worktree_id = worktree_id;
+        session.updated_at = updated_at.to_string();
+        Ok(())
+    }
+
     fn update_session_title(&self, id: SessionId, title: &str) -> Result<()> {
         let mut sessions = self.sessions.lock().expect("sessions");
         let session = sessions

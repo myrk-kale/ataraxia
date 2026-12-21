@@ -90,6 +90,10 @@ pub(crate) struct Confinement {
     pub extra_denied_exec: Vec<PathBuf>,
     /// Whether outbound network access is open (true for `run_outside_sandbox` and OpenCode).
     pub network: bool,
+    /// Temporary directory inside the chat's worktree (`.ataraxia/tmp`), kept writable inside the
+    /// sandbox and exported as `TMPDIR` on Linux bwrap.
+    #[cfg_attr(windows, serde(default))]
+    pub tmp_dir: Option<PathBuf>,
     #[cfg(windows)]
     pub profile_env: Vec<String>,
 }
@@ -243,10 +247,17 @@ impl Confinement {
              (regex #\"^/dev/tty\") (regex #\"^/dev/fd/\")\n  \
              (subpath \"/private/tmp\") (subpath \"/private/var/folders\")",
         );
-        for path in self.folders.iter().chain(&self.own).chain(&allowed_creds) {
+        for path in self
+            .folders
+            .iter()
+            .chain(&self.own)
+            .chain(&allowed_creds)
+            .chain(self.tmp_dir.iter())
+        {
             text.push_str(&format!("\n  (subpath {})", quoted(&real(path))?));
         }
         text.push_str(")\n(deny file-write*");
+        let mut protected_git_dirs: Vec<PathBuf> = Vec::new();
         for folder in &self.folders {
             let folder = real(folder);
             let dot_git = folder.join(".git");
@@ -254,15 +265,38 @@ impl Confinement {
                 // Git worktrees store a `.git` pointer file; keep it read-only so hooks cannot be
                 // redirected into a writable temp directory.
                 text.push_str(&format!("\n  (literal {})", quoted(&dot_git)?));
+                if let Some(common) = crate::app::worktrees::common_git_dir(&folder)
+                    && !protected_git_dirs.contains(&common)
+                {
+                    protected_git_dirs.push(common);
+                }
+            } else if dot_git.is_dir() {
+                if !protected_git_dirs.contains(&dot_git) {
+                    protected_git_dirs.push(dot_git);
+                }
+            } else if folder.file_name().and_then(|n| n.to_str()) == Some(".git") {
+                // A common `.git` directory mounted directly for a linked worktree keeps its hooks
+                // and config protected just like a normal checkout.
+                if !protected_git_dirs.contains(&folder) {
+                    protected_git_dirs.push(folder.clone());
+                }
+            } else {
+                // Even if `.git` does not exist yet, keep `<folder>/.git/hooks` and `config`
+                // protected as before.
+                if !protected_git_dirs.contains(&dot_git) {
+                    protected_git_dirs.push(dot_git);
+                }
             }
+        }
+        for git_dir in &protected_git_dirs {
             text.push_str(&format!(
                 "\n  (subpath {})",
-                quoted(&folder.join(".git/hooks"))?
+                quoted(&git_dir.join("hooks"))?
             ));
             if !self.allow_git_config_writes {
                 text.push_str(&format!(
                     "\n  (literal {})",
-                    quoted(&folder.join(".git/config"))?
+                    quoted(&git_dir.join("config"))?
                 ));
             }
         }
@@ -437,6 +471,7 @@ mod tests {
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
+            tmp_dir: None,
         }
     }
 
@@ -786,6 +821,7 @@ mod tests {
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
+            tmp_dir: None,
         };
         let (program, args) = policy
             .wrap(
@@ -831,6 +867,7 @@ mod tests {
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
+            tmp_dir: None,
         };
         let (program, mut args) = confinement
             .wrap(

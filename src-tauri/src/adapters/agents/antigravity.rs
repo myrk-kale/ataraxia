@@ -242,10 +242,9 @@ impl AgentBackend for AntigravityBackend {
             confine(&mut args);
         }
         let mut env = vec![(NO_UPDATE_ENV.to_string(), "true".to_string())];
-        env.extend(compose_env(
-            api_env(ctx.session_id, ctx.api.as_ref()),
-            ctx.launch.as_ref(),
-        ));
+        let mut base_env = api_env(ctx.session_id, ctx.api.as_ref());
+        base_env.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
+        env.extend(compose_env(base_env, ctx.launch.as_ref()));
         // Its own servers and skills (~/.gemini/config/mcp_config.json, ...) stay out: the chat's
         // are Ataraxia's. The sign-in is found through the home, so it gets one that links to
         // everything else.
@@ -508,8 +507,8 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(refused.len(), 2, "{refused:?}");
-        assert!(refused[1].starts_with("Refused: `gh pr create` asked to run outside the sandbox"));
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(refused[0].starts_with("Refused: `gh pr create` asked to run outside the sandbox"));
         let replies: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {
@@ -520,7 +519,7 @@ mod tests {
         assert_eq!(
             replies,
             [
-                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n", "deny\n"
+                "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "allow\n", "deny\n"
             ]
         );
     }
