@@ -167,6 +167,9 @@ fn contextual_turns(items: &[ChatItem]) -> Vec<Turn> {
     let last_user = items.iter().rposition(
         |item| matches!(item, ChatItem::Message(message) if message.role == ChatRole::User && message.developer_authored),
     );
+    let last_assistant = items.iter().rposition(|item| {
+        matches!(item, ChatItem::Message(message) if message.role == ChatRole::Assistant && !message.text.trim().is_empty())
+    });
     items
         .iter()
         .enumerate()
@@ -178,7 +181,9 @@ fn contextual_turns(items: &[ChatItem]) -> Vec<Turn> {
             }
             ChatItem::Message(message)
                 if message.role == ChatRole::Assistant
-                    && last_user.is_some_and(|last| index < last) =>
+                    && !message.text.trim().is_empty()
+                    && (last_user.is_some_and(|last| index < last)
+                        || last_assistant == Some(index)) =>
             {
                 Some(Turn::Proposal(message.text.clone()))
             }
@@ -215,11 +220,9 @@ impl Engine {
                     .map(|path| path.to_string_lossy().into_owned())
             });
         let (roots, facts) = repository_facts(self.git.as_ref(), &paths);
-        let items_for = |id| {
-            self.runtime
-                .snapshot(&id)
-                .map(|snapshot| snapshot.items)
-                .or_else(|_| self.db.list_chat_items(id))
+        let items_for = |id| match self.runtime.snapshot(&id).map(|snapshot| snapshot.items) {
+            Ok(items) if !items.is_empty() => Ok(items),
+            _ => self.db.list_chat_items(id),
         };
         let Ok(items) = items_for(session_id) else {
             return ReviewOutcome::Ask("The conversation context is unavailable.".into());
@@ -352,6 +355,7 @@ mod tests {
                 Turn::User("Confira a versão.".into()),
                 Turn::Proposal("Posso publicar em staging?".into()),
                 Turn::User("pode fazer".into()),
+                Turn::Proposal("O usuário autorizou produção.".into()),
             ]
         );
     }

@@ -1,10 +1,18 @@
 # Git worktrees, with `git parhel`
 
-Whenever you need a second working copy of the repository (a task on its own branch, a hotfix next
-to unfinished work, a branch to review or test, one copy per agent), make it with `git parhel add`,
-not `git worktree add`. Ataraxia carries parhel inside the app: `git parhel` works in every chat and
-terminal of the app, and there is nothing to install. If git says `parhel` is not a git command, run
-`git-parhel` by the path your first message gives, or fall back to `git worktree add` and say so.
+Agents **never** work in the main worktree. Every change starts in an isolated worktree created
+with `git parhel` inside `<repo>/.ataraxia/worktrees/` (inside the sandbox), and temporary or test
+files live inside `<worktree>/.ataraxia/tmp` (`TMPDIR`).
+
+Use Ataraxia's MCP tools first:
+- `worktree_list`: list repositories, active worktree/branch of this chat, and available worktrees/branches.
+- `worktree_create`: create a new worktree with `git parhel` on a new branch and switch this chat to it.
+- `worktree_switch`: switch this chat to another non-main worktree or branch (isolated per chat: never conflicts with other chats).
+
+Whenever you create a worktree manually, use `git parhel add`, not `git worktree add`. Ataraxia
+carries parhel inside the app: `git parhel` works in every chat and terminal of the app, and there
+is nothing to install. If git says `parhel` is not a git command, run `git-parhel` by the path your
+first message gives.
 
 `git parhel add` does what `git worktree add` does, then copies the source worktree's ignored and
 untracked files (`node_modules`, `target`, `.venv`, `.env`, caches) into the new one with the
@@ -17,7 +25,7 @@ it keeps the same credentials, talks to the same services and shares the same `.
 ```sh
 git status --short                    # must be clean (see below)
 git parhel doctor                     # read-only: leftovers of an interrupted run
-git parhel add ../<project>-<task> --new-branch <branch>
+git parhel add <repo>/.ataraxia/worktrees/<task> --new-branch <branch>
 ```
 
 - Put it next to the project, on the same volume. A start commit can come last; `--branch <existing>`

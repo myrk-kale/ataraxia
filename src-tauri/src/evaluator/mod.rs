@@ -72,6 +72,9 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "queue_pause"
         | "file_share"
         | "file_unshare"
+        | "worktree_list"
+        | "worktree_create"
+        | "worktree_switch"
         | "task_list"
         | "task_get" => true,
         "browser_tabs" => args.get("action").is_none_or(|action| action == "list"),
