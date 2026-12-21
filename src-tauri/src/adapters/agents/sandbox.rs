@@ -3,8 +3,8 @@
 //!
 //! Policy:
 //! - Writes stay inside the chat's workspace folders, temporary folders and `own` (the harness's
-//!   data, or the workspace sandbox's home). `.git/hooks`, `.git/config`, and worktree `.git`
-//!   pointer files stay read-only.
+//!   data, or the workspace sandbox's home). Git hooks and worktree `.git` pointers stay
+//!   read-only. Only the interactive workspace terminal can edit the local Git configuration.
 //! - Credential directories, harness auth stores, Ataraxia's session MCP config dir (bearer tokens),
 //!   and ambient env tokens are denied (read & write). The workspace sandbox (`any_cli`) keeps its
 //!   logins in its own home instead, so no credential of the real home is ever opened there.
@@ -81,6 +81,8 @@ pub(crate) struct Confinement {
     /// The workspace sandbox: every CLI runs but `policy::ESCAPE_BINARIES`, and no credential of
     /// the real home is readable, since its logins live in its own home (one of `own`).
     pub any_cli: bool,
+    /// The interactive terminal may update local Git settings, including remotes.
+    pub allow_git_config_writes: bool,
     /// Extra executable paths or directories always allowed (e.g. the harness binary itself).
     pub extra_exec: Vec<PathBuf>,
     /// Extra directories denied for execution and reading (used in tests to verify kernel
@@ -242,10 +244,15 @@ impl Confinement {
                 text.push_str(&format!("\n  (literal {})", quoted(&dot_git)?));
             }
             text.push_str(&format!(
-                "\n  (subpath {}) (literal {})",
-                quoted(&folder.join(".git/hooks"))?,
-                quoted(&folder.join(".git/config"))?
+                "\n  (subpath {})",
+                quoted(&folder.join(".git/hooks"))?
             ));
+            if !self.allow_git_config_writes {
+                text.push_str(&format!(
+                    "\n  (literal {})",
+                    quoted(&folder.join(".git/config"))?
+                ));
+            }
         }
         for path in &self.read_only {
             text.push_str(&format!("\n  (subpath {})", quoted(&real(path))?));
@@ -414,10 +421,69 @@ mod tests {
             denied_read_paths: vec![],
             allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
             any_cli: false,
+            allow_git_config_writes: false,
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
         }
+    }
+
+    #[test]
+    fn terminal_allows_local_git_config_writes_and_protects_hooks() {
+        let root = tempfile::tempdir().unwrap();
+        let project = real(root.path()).join("project");
+        fs::create_dir(&project).unwrap();
+        let mut confinement = base_confinement(
+            project.clone(),
+            project.join("sandbox-home"),
+            project.join("developer-home"),
+        );
+        confinement.any_cli = true;
+
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(args)
+                .current_dir(&project)
+                .output()
+                .unwrap()
+        };
+        assert!(git(&["init", "--template="]).status.success());
+        fs::create_dir(project.join(".git/hooks")).unwrap();
+        assert!(
+            git(&["remote", "add", "origin", "https://example.com/old.git"])
+                .status
+                .success()
+        );
+
+        let new_url = "https://example.com/new.git";
+        for allowed in [false, true] {
+            confinement.allow_git_config_writes = allowed;
+            let (program, args) = confinement
+                .wrap(
+                    "/bin/sh".into(),
+                    vec![
+                        "-c".into(),
+                        "if echo forbidden > .git/hooks/pre-commit; then exit 2; fi; git remote set-url origin \"$1\"".into(),
+                        "sh".into(),
+                        new_url.into(),
+                    ],
+                )
+                .unwrap();
+            let result = Command::new(program)
+                .args(args)
+                .current_dir(&project)
+                .output()
+                .unwrap();
+            assert_eq!(
+                result.status.code(),
+                Some(if allowed { 0 } else { 128 }),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        let result = git(&["remote", "get-url", "origin"]);
+        assert!(result.status.success());
+        assert_eq!(String::from_utf8_lossy(&result.stdout).trim(), new_url);
     }
 
     #[test]
@@ -685,6 +751,7 @@ mod tests {
             denied_read_paths: vec![],
             allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
             any_cli: false,
+            allow_git_config_writes: false,
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
@@ -729,6 +796,7 @@ mod tests {
             denied_read_paths: Vec::new(),
             allowed_clis: policy::DEFAULT_CLIS.iter().map(|s| (*s).into()).collect(),
             any_cli: false,
+            allow_git_config_writes: false,
             extra_exec: vec![],
             extra_denied_exec: vec![],
             network: true,
