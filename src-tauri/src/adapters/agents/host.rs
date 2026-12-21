@@ -3524,21 +3524,44 @@ mod tests {
     #[test]
     fn repository_mcps_wait_for_trust_and_a_changed_config_needs_new_approval() {
         let root = std::env::temp_dir().join(format!("ataraxia-host-mcp-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(root.join(".git")).expect("create git marker");
-        let config_path = root.join(".mcp.json");
+        std::fs::create_dir_all(root.join(".git/worktrees/mcp")).expect("create git marker");
+        let wt_dir = root.join(".ataraxia/worktrees/mcp");
+        std::fs::create_dir_all(&wt_dir).expect("create linked worktree dir");
+        std::fs::write(
+            wt_dir.join(".git"),
+            format!("gitdir: {}\n", root.join(".git/worktrees/mcp").display()),
+        )
+        .expect("write gitdir pointer");
+        let config_path = wt_dir.join(".mcp.json");
         std::fs::write(
             &config_path,
             r#"{"mcpServers":{"local":{"command":"/bin/first-server"}}}"#,
         )
         .expect("write initial MCP config");
         let data_dir = root.join("app-data");
-        let h = harness_with_api_and_config(
+        let mut h = harness_with_api_and_config(
             Arc::new(FakeBackend::new(Duration::ZERO)),
             None,
             root.clone(),
             Some(data_dir.clone()),
             false,
         );
+        let linked_wt_id = WorktreeId::new();
+        h.store
+            .upsert_worktree(&Worktree {
+                id: linked_wt_id,
+                repository_id: h.session.repository_id,
+                path: wt_dir.clone(),
+                branch: Some("feat/mcp".into()),
+                head: None,
+                created_at: "t".into(),
+                updated_at: "t".into(),
+            })
+            .unwrap();
+        h.store
+            .update_session_worktree(h.session.id, h.session.repository_id, linked_wt_id, "t")
+            .unwrap();
+        h.session.worktree_id = linked_wt_id;
 
         let first = h
             .host
