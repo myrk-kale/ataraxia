@@ -1035,6 +1035,7 @@ pub trait InsightStore: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PtySpawnRequest {
+    pub tab: u32,
     pub workspace_id: WorkspaceId,
     pub worktree_id: WorktreeId,
     pub cwd: PathBuf,
@@ -1047,6 +1048,7 @@ pub struct PtySpawnRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PtyEnsureResponse {
+    pub sequence: u64,
     pub session_id: PtySessionId,
     pub created: bool,
     #[serde(with = "base64_bytes")]
@@ -1075,9 +1077,10 @@ mod base64_bytes {
     }
 }
 
-/// Native PTY host: one logical session per worktree.
+/// Native PTY host: one shell per tab in a workspace checkout.
 pub trait PtyHost: Send + Sync {
     fn supported(&self) -> bool;
+    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32>;
     fn ensure_session(&self, req: PtySpawnRequest) -> Result<PtyEnsureResponse>;
     fn write(&self, id: &PtySessionId, bytes: &[u8]) -> Result<()>;
     fn resize(&self, id: &PtySessionId, cols: u16, rows: u16) -> Result<()>;

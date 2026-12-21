@@ -536,7 +536,7 @@ impl Store for FakeStore {
 
 #[derive(Debug, Default)]
 pub struct FakePty {
-    sessions: Mutex<HashMap<(WorkspaceId, WorktreeId), PtySessionId>>,
+    sessions: Mutex<HashMap<(WorkspaceId, WorktreeId, u32), PtySessionId>>,
     writers: Mutex<HashMap<PtySessionId, Vec<u8>>>,
 }
 
@@ -545,14 +545,27 @@ impl PtyHost for FakePty {
         true
     }
 
+    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32> {
+        let mut tabs: Vec<_> = self
+            .sessions
+            .lock()
+            .expect("sessions")
+            .keys()
+            .filter_map(|&(ws, tree, tab)| (ws == workspace && tree == worktree).then_some(tab))
+            .collect();
+        tabs.sort_unstable();
+        tabs
+    }
+
     fn ensure_session(
         &self,
         req: crate::ports::PtySpawnRequest,
     ) -> Result<crate::ports::PtyEnsureResponse> {
         let mut sessions = self.sessions.lock().expect("sessions");
-        let key = (req.workspace_id, req.worktree_id);
+        let key = (req.workspace_id, req.worktree_id, req.tab);
         if let Some(existing) = sessions.get(&key) {
             return Ok(crate::ports::PtyEnsureResponse {
+                sequence: 0,
                 session_id: *existing,
                 created: false,
                 replay: Vec::new(),
@@ -565,6 +578,7 @@ impl PtyHost for FakePty {
             .expect("writers")
             .insert(session_id, Vec::new());
         Ok(crate::ports::PtyEnsureResponse {
+            sequence: 0,
             session_id,
             created: true,
             replay: Vec::new(),

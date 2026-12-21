@@ -370,10 +370,20 @@ pub fn workspace_delete_session(
     })
 }
 
-/// Opens the terminal of a checkout, or finds it open. It is the workspace's: its shell runs in the
+#[tauri::command]
+pub fn terminal_tabs(
+    state: tauri::State<'_, AppState>,
+    workspace_id: WorkspaceId,
+    worktree_id: WorktreeId,
+) -> Vec<u32> {
+    state.pty_host().tabs(workspace_id, worktree_id)
+}
+
+/// Opens a terminal tab, or finds it open. It is the workspace's: its shell runs in the
 /// workspace sandbox, where the developer logs in to the CLIs the agents' commands then use.
 #[tauri::command]
 pub fn terminal_ensure(
+    tab: u32,
     state: tauri::State<'_, AppState>,
     worktree_id: WorktreeId,
     workspace_id: WorkspaceId,
@@ -403,6 +413,7 @@ pub fn terminal_ensure(
     state
         .pty_host()
         .ensure_session(PtySpawnRequest {
+            tab,
             workspace_id,
             worktree_id,
             cwd,
@@ -413,7 +424,7 @@ pub fn terminal_ensure(
         .map_err(map_error)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn terminal_write(
     state: tauri::State<'_, AppState>,
     session_id: PtySessionId,
@@ -442,7 +453,7 @@ pub fn terminal_resize(
         .map_err(map_error)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn terminal_kill(
     state: tauri::State<'_, AppState>,
     session_id: PtySessionId,
