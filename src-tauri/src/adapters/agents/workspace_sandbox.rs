@@ -359,7 +359,6 @@ fn deny_beside(dir: &Path, keep: &Path, denied: &mut Vec<PathBuf>) {
 
 /// The confinement of a command of `sandbox` that starts in `cwd` with the environment `env`;
 /// `real_home` is the developer's home, whose credentials stay hidden.
-#[cfg_attr(not(windows), allow(unused_variables))]
 pub(crate) fn confinement(
     sandbox: &WorkspaceSandbox,
     real_home: &Path,
@@ -370,8 +369,30 @@ pub(crate) fn confinement(
     let cwd = real(cwd);
     let tmp = real(&std::env::temp_dir());
     if cwd.starts_with(&tmp) && cwd != tmp && !folders.iter().any(|folder| real(folder) == cwd) {
-        folders.push(cwd);
+        folders.push(cwd.clone());
     }
+    // Keep linked worktrees' `.ataraxia/worktrees` and common `.git` inside the sandbox so git
+    // and parhel work without escaping, while hooks and git config remain protected.
+    let mut support = Vec::new();
+    for folder in &folders {
+        for extra in crate::app::worktrees::sandbox_support_dirs(folder) {
+            if !folders.iter().any(|f| real(f) == extra) && !support.contains(&extra) {
+                support.push(extra);
+            }
+        }
+    }
+    folders.extend(support);
+    let tmp_dir = env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "TMPDIR")
+        .map(|(_, value)| PathBuf::from(value))
+        .filter(|path| {
+            path.is_dir()
+                && folders
+                    .iter()
+                    .any(|folder| real(path).starts_with(real(folder)))
+        });
     Confinement {
         folders,
         own: vec![sandbox.home.clone()],
@@ -385,6 +406,7 @@ pub(crate) fn confinement(
         extra_exec: Vec::new(),
         extra_denied_exec: Vec::new(),
         network: true,
+        tmp_dir,
         #[cfg(windows)]
         profile_env: env
             .iter()
@@ -396,8 +418,42 @@ pub(crate) fn confinement(
 /// The environment of a command in the sandbox: the OS basics and the toolchains' variables,
 /// `HOME` at the sandbox's home and the developer's `PATH`. No variable carrying a credential
 /// passes: the logins are the sandbox's.
+#[allow(dead_code)]
 pub(crate) fn environment(sandbox: &WorkspaceSandbox) -> Vec<(OsString, OsString)> {
-    environment_from(std::env::vars_os(), &sandbox.home, &open_path())
+    environment_for(sandbox, None)
+}
+
+/// Like [`environment`], placing `TMPDIR`/`TEMP`/`TMP` inside `<worktree>/.ataraxia/tmp` when
+/// `cwd` belongs to a writable folder of the sandbox so temp and test files stay inside it.
+pub(crate) fn environment_for(
+    sandbox: &WorkspaceSandbox,
+    cwd: Option<&Path>,
+) -> Vec<(OsString, OsString)> {
+    let mut env = environment_from(std::env::vars_os(), &sandbox.home, &open_path());
+    if let Some(dir) = cwd.and_then(|dir| worktree_tmp_for(sandbox, dir)) {
+        env.retain(|(key, _)| key != "TMPDIR" && key != "TEMP" && key != "TMP");
+        let value = dir.into_os_string();
+        env.push((OsString::from("TMPDIR"), value.clone()));
+        env.push((OsString::from("TEMP"), value.clone()));
+        env.push((OsString::from("TMP"), value));
+    }
+    env
+}
+
+fn worktree_tmp_for(sandbox: &WorkspaceSandbox, cwd: &Path) -> Option<PathBuf> {
+    if !cwd.is_dir() {
+        return None;
+    }
+    let real_cwd = real(cwd);
+    let real_tmp = real(&std::env::temp_dir());
+    if real_cwd == real_tmp || real_cwd.starts_with(&real_tmp) {
+        return None;
+    }
+    let root = sandbox
+        .folders
+        .iter()
+        .find(|folder| real_cwd.starts_with(real(folder)))?;
+    crate::app::worktrees::ensure_tmp_dir(root).ok()
 }
 
 fn environment_from(

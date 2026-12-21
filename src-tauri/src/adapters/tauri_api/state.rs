@@ -180,6 +180,7 @@ pub fn build_app_state(app: &AppHandle) -> Result<AppState> {
         api.set_workbench(Arc::clone(&engine) as Arc<dyn crate::api::Workbench>);
         api.set_plan_execute(Arc::clone(&engine) as Arc<dyn crate::api::PlanExecute>);
         api.set_subagents(Arc::new(Arc::clone(&engine)) as Arc<dyn crate::api::Subagents>);
+        api.set_worktrees(Arc::clone(&engine) as Arc<dyn crate::api::WorktreeControl>);
         // Without its own server the files simply cannot be offered: the rest of the app works.
         match crate::files::FileServer::start() {
             Ok(server) => {

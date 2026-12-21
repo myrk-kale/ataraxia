@@ -147,30 +147,56 @@ impl Git for GitCli {
         {
             return Err(Error::new(ErrorCode::Invalid, "invalid branch name"));
         }
-        let parent = source
-            .parent()
-            .ok_or_else(|| Error::new(ErrorCode::Invalid, "no parent for worktree"))?;
-        let destination = parent.join(format!("ataraxia-chat-{}", uuid::Uuid::new_v4()));
+        let worktrees_dir = crate::app::worktrees::ensure_worktrees_root(source)?;
+        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
+        let slug = crate::app::worktrees::slug(name);
+        let destination = worktrees_dir.join(format!("{slug}-{short}"));
         let mut command = match super::worktrees::shim_path() {
-            Some(shim) => Command::new(shim),
+            Some(shim) => {
+                let mut cmd = Command::new(shim);
+                cmd.arg("add").arg(&destination);
+                match start {
+                    Some(base) => cmd.args(["--new-branch", name, base]),
+                    None => cmd.args(["--branch", name]),
+                };
+                cmd
+            }
             None => {
-                let mut git = Command::new("git");
-                git.arg("parhel");
-                git
+                if cfg!(windows) {
+                    let mut git = Command::new("git");
+                    git.args(["worktree", "add"]);
+                    match start {
+                        Some(base) => {
+                            git.args(["-b", name]).arg(&destination).arg(base);
+                        }
+                        None => {
+                            git.arg(&destination).arg(name);
+                        }
+                    }
+                    git
+                } else {
+                    let mut git = Command::new("git");
+                    git.arg("parhel").arg("add").arg(&destination);
+                    match start {
+                        Some(base) => git.args(["--new-branch", name, base]),
+                        None => git.args(["--branch", name]),
+                    };
+                    git
+                }
             }
         };
-        command.current_dir(source).arg("add").arg(&destination);
-        match start {
-            Some(base) => command.args(["--new-branch", name, base]),
-            None => command.args(["--branch", name]),
-        };
         let output = command
+            .current_dir(source)
+            .env("PATH", super::agents::process::enriched_path())
             .output()
             .map_err(|e| Error::new(ErrorCode::Io, e.to_string()))?;
         if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            let raw = if stderr.is_empty() { stdout } else { stderr };
             return Err(Error::new(
                 ErrorCode::Invalid,
-                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+                crate::app::worktrees::explain(&raw),
             ));
         }
         Ok(destination.canonicalize().unwrap_or(destination))

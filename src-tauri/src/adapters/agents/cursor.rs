@@ -227,6 +227,7 @@ impl AgentBackend for CursorBackend {
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
         let flavor = Flavor::of(&program);
         let mut base = api_env(ctx.session_id, ctx.api.as_ref());
+        base.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
         // Grok Build's sandbox is off unless a profile is named; a launch profile may choose
         // another one.
         if flavor == Flavor::Grok {

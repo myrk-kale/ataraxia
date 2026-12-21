@@ -40,7 +40,12 @@ impl Confinement {
         // Only pass existing directories as writable roots; regular credential files (such as
         // `.pgpass` or `.netrc`) are readable via their parent or left out of directory roots.
         let mut root_set = BTreeSet::new();
-        for dir in self.folders.iter().chain(&self.own) {
+        for dir in self
+            .folders
+            .iter()
+            .chain(&self.own)
+            .chain(self.tmp_dir.iter())
+        {
             if dir.is_dir() {
                 root_set.insert(dir.clone());
             }

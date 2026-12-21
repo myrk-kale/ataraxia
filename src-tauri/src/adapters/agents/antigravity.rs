@@ -242,10 +242,9 @@ impl AgentBackend for AntigravityBackend {
             confine(&mut args);
         }
         let mut env = vec![(NO_UPDATE_ENV.to_string(), "true".to_string())];
-        env.extend(compose_env(
-            api_env(ctx.session_id, ctx.api.as_ref()),
-            ctx.launch.as_ref(),
-        ));
+        let mut base_env = api_env(ctx.session_id, ctx.api.as_ref());
+        base_env.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
+        env.extend(compose_env(base_env, ctx.launch.as_ref()));
         // Its own servers and skills (~/.gemini/config/mcp_config.json, ...) stay out: the chat's
         // are Ataraxia's. The sign-in is found through the home, so it gets one that links to
         // everything else.

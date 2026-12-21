@@ -87,6 +87,9 @@ struct Live {
     /// The launch profile this process was started with (`None`: the default way). When the
     /// active profile changes, the next message restarts the process under the new one.
     profile: Option<String>,
+    /// The worktree this process was started in. When the chat moves to another worktree, the next
+    /// message restarts the process in the new checkout with a handoff of the conversation.
+    worktree_id: crate::domain::ids::WorktreeId,
     /// Cleared when this process is retired, so what it still says while it dies (its exit)
     /// is not taken for news about the process that replaced it.
     current: Arc<AtomicBool>,
@@ -135,6 +138,21 @@ struct Inner {
 pub struct AgentHost {
     inner: Arc<Inner>,
     backends: HashMap<ProviderKind, Arc<dyn AgentBackend>>,
+}
+
+fn copy_dir_recursive(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let src = entry.path();
+        let dst = to.join(entry.file_name());
+        if src.is_dir() {
+            copy_dir_recursive(&src, &dst)?;
+        } else if src.is_file() {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
 }
 
 impl AgentHost {
@@ -1151,6 +1169,9 @@ fn clean_agent(agent: Option<String>) -> Result<Option<String>> {
 
 impl AgentHost {
     /// Checks and keeps the pictures of a message; with none, nothing is touched.
+    /// Stores the permanent copy in `attachment_dir` (for the UI) and, for real project worktrees,
+    /// mirrors a copy into `<worktree>/.ataraxia/attachments/` so the agent reads it inside its
+    /// own worktree sandbox without touching `~/Library`.
     fn store_images(
         &self,
         session_id: &SessionId,
@@ -1165,7 +1186,48 @@ impl AgentHost {
             .lock()
             .clone()
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "images cannot be attached here"))?;
-        attachments::store(&dir, session_id, uploads)
+        let mut stored = attachments::store(&dir, session_id, uploads)?;
+        if let Some(local_dir) = self.session_local_ataraxia_dir(session_id, "attachments") {
+            for item in &mut stored {
+                if let Some(name) = item.path.file_name() {
+                    let local_path = local_dir.join(name);
+                    if item.path.is_file() {
+                        if std::fs::copy(&item.path, &local_path).is_ok() {
+                            item.path = local_path;
+                        }
+                    } else if item.path.is_dir()
+                        && copy_dir_recursive(&item.path, &local_path).is_ok()
+                    {
+                        item.path = local_path;
+                    }
+                }
+            }
+        }
+        Ok(stored)
+    }
+
+    /// Creates `<worktree>/.ataraxia/<subkind>` for real project worktrees (outside system temp)
+    /// and ensures `.ataraxia/` is excluded from git/parhel.
+    fn session_local_ataraxia_dir(&self, session_id: &SessionId, subkind: &str) -> Option<PathBuf> {
+        let session = self.inner.store.get_session(*session_id).ok().flatten()?;
+        let worktree = self
+            .inner
+            .store
+            .get_worktree(session.worktree_id)
+            .ok()
+            .flatten()?;
+        if !worktree.path.is_dir() {
+            return None;
+        }
+        let real_wt = super::sandbox::real(&worktree.path);
+        let real_tmp = super::sandbox::real(&std::env::temp_dir());
+        if real_wt.starts_with(&real_tmp) {
+            return None;
+        }
+        let local = worktree.path.join(".ataraxia").join(subkind);
+        std::fs::create_dir_all(&local).ok()?;
+        crate::app::worktrees::ensure_git_excludes(&worktree.path);
+        Some(local)
     }
 
     fn send_prompt(
@@ -1363,9 +1425,12 @@ impl AgentHost {
         let mut sent = String::new();
         if guide_intro {
             if let Some(index) = &guide_index {
-                guide::restore(index);
+                let local_index = self.session_guide_index(session_id, index);
+                if local_index == *index {
+                    guide::restore(index);
+                }
                 sent.push_str(&guide::preamble(
-                    index,
+                    &local_index,
                     crate::app::memory::enabled(self.inner.store.as_ref()),
                     crate::adapters::worktrees::shim_path().as_deref(),
                 ));
@@ -1528,6 +1593,28 @@ impl AgentHost {
         self.write_handoff_of(session_id, from, &items, &subagents);
     }
 
+    /// Where this chat's handoff files live: inside `<worktree>/.ataraxia/handoffs` (within the
+    /// sandbox and excluded from git/parhel) when the chat has a real worktree outside system temp,
+    /// falling back to the host's configured `handoff_dir`.
+    fn session_handoff_dir(&self, session_id: &SessionId) -> Option<PathBuf> {
+        let fallback = self.inner.handoff_dir.lock().clone()?;
+        Some(
+            self.session_local_ataraxia_dir(session_id, "handoffs")
+                .unwrap_or(fallback),
+        )
+    }
+
+    /// Mirrors Ataraxia's guide into `<worktree>/.ataraxia/guide` for real project worktrees so
+    /// agents can read guide pages without leaving their worktree sandbox.
+    fn session_guide_index(&self, session_id: &SessionId, fallback: &std::path::Path) -> PathBuf {
+        if let Some(local_dir) = self.session_local_ataraxia_dir(session_id, "guide")
+            && let Ok(index) = guide::install(&local_dir)
+        {
+            return index;
+        }
+        fallback.to_path_buf()
+    }
+
     /// Saves what the next prompt of the chat tells its agent about the conversation so far,
     /// without starting a turn. `note` is the handoff, written by the chat's model (`by_model`) or
     /// made by the app from the conversation. The conversation itself is saved next to it. A model's
@@ -1535,10 +1622,7 @@ impl AgentHost {
     pub fn save_handoff(&self, session_id: &SessionId, note: &str, by_model: bool) -> Result<()> {
         let snapshot = self.snapshot(session_id)?;
         let dir = self
-            .inner
-            .handoff_dir
-            .lock()
-            .clone()
+            .session_handoff_dir(session_id)
             .ok_or_else(|| Error::new(ErrorCode::Io, "handoff directory is unavailable"))?;
         let record = handoff::render_record("Ataraxia", &snapshot.items, &snapshot.subagents);
         let record_path = handoff::handoff_path(&dir, session_id);
@@ -1597,7 +1681,7 @@ impl AgentHost {
         items: &[ChatItem],
         subagents: &[SubagentRecord],
     ) {
-        let Some(dir) = self.inner.handoff_dir.lock().clone() else {
+        let Some(dir) = self.session_handoff_dir(session_id) else {
             return;
         };
         if items.is_empty() && subagents.is_empty() {
@@ -1683,10 +1767,12 @@ impl AgentHost {
     /// switched. A turn in progress is never interrupted, and a launch that fails leaves the
     /// running process alone and fails the message with the reason.
     fn follow_launch_settings(&self, session_id: &SessionId) -> Result<()> {
-        let running_under = {
+        let (running_under, running_worktree) = {
             let sessions = self.inner.sessions.lock();
             match sessions.get(session_id) {
-                Some(live) if live.active_turn.is_none() => live.profile.clone(),
+                Some(live) if live.active_turn.is_none() => {
+                    (live.profile.clone(), live.worktree_id)
+                }
                 _ => return Ok(()),
             }
         };
@@ -1698,11 +1784,11 @@ impl AgentHost {
         let (wanted, _) = self
             .inner
             .launch_for(session.provider, session.profile.as_deref())?;
-        if wanted == running_under {
+        if wanted == running_under && session.worktree_id == running_worktree {
             return Ok(());
         }
         self.write_handoff(session_id, session.provider);
-        // Another account does not hold the conversation of this one.
+        // Another account or worktree does not hold the harness conversation of this one.
         self.inner.store.set_session_agent_ref(*session_id, None)?;
         self.restart(session_id, &session)
     }
@@ -1903,12 +1989,42 @@ impl AgentRuntime for AgentHost {
             live.active_turn.ok_or_else(unavailable)?
         };
         let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), &chat)?;
+        let is_main_checkout = |path: &std::path::Path| -> bool {
+            let Some(main_root) = crate::app::worktrees::main_repo_root(path) else {
+                return false;
+            };
+            let wt_root = crate::app::worktrees::worktrees_root(&main_root);
+            let common_git = crate::app::worktrees::common_git_dir(path);
+            let real_path = super::sandbox::real(path);
+            let real_main = super::sandbox::real(&main_root);
+            if !real_path.starts_with(&real_main) {
+                return false;
+            }
+            if real_path.starts_with(super::sandbox::real(&wt_root)) {
+                return false;
+            }
+            if common_git
+                .as_ref()
+                .is_some_and(|git| real_path.starts_with(super::sandbox::real(git)))
+            {
+                return false;
+            }
+            true
+        };
+        if is_main_checkout(directory) {
+            return Err(Error::new(
+                ErrorCode::Invalid,
+                "agents never work in the main worktree; use a parhel worktree instead",
+            ));
+        }
         let mut folders: Vec<PathBuf> = self
             .workspace_members(&session)
             .into_iter()
             .map(|(_, path)| path)
+            .filter(|path| !is_main_checkout(path))
             .collect();
         if let Some(worktree) = self.inner.store.get_worktree(chat.worktree_id)?
+            && !is_main_checkout(&worktree.path)
             && !folders.contains(&worktree.path)
         {
             folders.insert(0, worktree.path);
@@ -2126,6 +2242,17 @@ impl AgentRuntime for AgentHost {
             .ok_or_else(|| Error::new(ErrorCode::NotFound, "worktree not found"))?;
         let contextual_review = session.kind == crate::domain::SessionKind::Analysis
             && session.title == crate::app::permission_review::CONTEXTUAL_REVIEW_TITLE;
+        if !contextual_review && !session.kind.read_only() {
+            if let Some(repository) = self.inner.store.get_repository(worktree.repository_id)?
+                && repository.root.join(".git").exists()
+                && crate::app::worktrees::is_main_worktree(&repository.root, &worktree.path)
+            {
+                return Err(Error::new(
+                    ErrorCode::Invalid,
+                    "agents never work in the main worktree; create or switch to a parhel worktree first",
+                ));
+            }
+        }
         let cwd = if contextual_review {
             std::env::temp_dir()
         } else {
@@ -2291,17 +2418,42 @@ impl AgentRuntime for AgentHost {
         }
         let mcp_servers = agent_config.mcp_servers.clone();
         // Every other repository of the chat's workspace, as the worktree the chat was made with.
-        let extra_dirs: Vec<PathBuf> = self
+        // For writable chats, never expose another repository's main checkout as writable.
+        let mut extra_dirs: Vec<PathBuf> = self
             .inner
             .store
             .session_worktrees(session_id)?
             .into_iter()
             .filter_map(|id| self.inner.store.get_worktree(id).ok().flatten())
+            .filter(|item| {
+                if session.kind.read_only() {
+                    return true;
+                }
+                let Some(repo) = self
+                    .inner
+                    .store
+                    .get_repository(item.repository_id)
+                    .ok()
+                    .flatten()
+                else {
+                    return true;
+                };
+                !(repo.root.join(".git").exists()
+                    && crate::app::worktrees::is_main_worktree(&repo.root, &item.path))
+            })
             .map(|item| item.path)
             .filter(|path| path.is_dir())
             .collect();
+        // Keep the repository's `.ataraxia/worktrees` and common `.git` inside the sandbox so
+        // `git` and `git parhel` work from inside the chat's worktree without escaping.
+        if !contextual_review && !session.kind.read_only() {
+            for support in crate::app::worktrees::sandbox_support_dirs(&worktree.path) {
+                if support.is_dir() && !extra_dirs.contains(&support) {
+                    extra_dirs.push(support);
+                }
+            }
+        }
         // And the folder for what belongs to none of them, which the agent may write as it likes.
-        let mut extra_dirs = extra_dirs;
         if !contextual_review && session.kind == crate::domain::SessionKind::Chat {
             extra_dirs.extend(session.workspace_id.and_then(|id| self.workspace_files(id)));
         }
@@ -2383,6 +2535,7 @@ impl AgentRuntime for AgentHost {
                 notices: Vec::new(),
                 api_token,
                 profile,
+                worktree_id: worktree.id,
                 current,
             },
         );
@@ -5806,5 +5959,85 @@ mod tests {
         restarted.start_session(&h.session).expect("start");
         let items = restarted.snapshot(&h.session.id).expect("snapshot").items;
         assert!(matches!(&items[0], ChatItem::Tool(t) if t.status == ToolStatus::Failed));
+    }
+
+    #[test]
+    fn writable_session_refuses_to_start_in_main_git_worktree_but_allows_linked_worktree() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo_root = dir.path().join("repo");
+        let linked = repo_root.join(".ataraxia/worktrees/feat-iso");
+        std::fs::create_dir_all(repo_root.join(".git")).expect("git dir");
+        std::fs::create_dir_all(&linked).expect("linked dir");
+
+        let store = Arc::new(FakeStore::default());
+        let repo_id = RepositoryId::new();
+        let main_wt_id = WorktreeId::new();
+        let linked_wt_id = WorktreeId::new();
+        store
+            .upsert_repository(&Repository {
+                id: repo_id,
+                root: repo_root.clone(),
+                name: "repo".into(),
+                created_at: "t".into(),
+                updated_at: "t".into(),
+            })
+            .expect("repo");
+        store
+            .upsert_worktree(&Worktree {
+                id: main_wt_id,
+                repository_id: repo_id,
+                path: repo_root.clone(),
+                branch: Some("main".into()),
+                head: None,
+                created_at: "t".into(),
+                updated_at: "t".into(),
+            })
+            .expect("main wt");
+        store
+            .upsert_worktree(&Worktree {
+                id: linked_wt_id,
+                repository_id: repo_id,
+                path: linked.clone(),
+                branch: Some("feat/iso".into()),
+                head: None,
+                created_at: "t".into(),
+                updated_at: "t".into(),
+            })
+            .expect("linked wt");
+
+        let mut session = ChatSession {
+            id: SessionId::new(),
+            workspace_id: None,
+            repository_id: repo_id,
+            worktree_id: main_wt_id,
+            provider: ProviderKind::Fake,
+            title: "Main guard".into(),
+            status: SessionStatus::Idle,
+            model: None,
+            effort: None,
+            agent: None,
+            profile: None,
+            kind: crate::domain::SessionKind::Chat,
+            parent_session_id: None,
+            created_at: "t".into(),
+            updated_at: "t".into(),
+            last_opened_at: None,
+        };
+        store.create_session(&session).expect("session");
+
+        let host = AgentHost::new(store.clone(), Arc::new(RecordingSink::default())).with_backend(
+            ProviderKind::Fake,
+            Arc::new(FakeBackend::new(Duration::ZERO)),
+        );
+        // Writable session on the main checkout is refused.
+        let err = host.start_session(&session).unwrap_err();
+        assert!(err.message.contains("main worktree"), "{}", err.message);
+
+        // Moving the session to the linked worktree succeeds.
+        session.worktree_id = linked_wt_id;
+        store
+            .update_session_worktree(session.id, repo_id, linked_wt_id, "t2")
+            .expect("update");
+        host.start_session(&session).expect("linked start");
     }
 }
