@@ -8,8 +8,8 @@
 #   src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
 #   src-tauri/target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
 #
-# Needs the windows-cross action (cargo-xwin, XWIN_* env), clang, lld, llvm, cmake, ninja-build,
-# libclang-dev, nsis, wixl, msitools, jq, python3 and pnpm with the JS workspace installed.
+# Needs the windows-cross action (Clang/LLD, cargo-xwin, XWIN_* env), nsis, wixl, msitools, jq,
+# python3 and pnpm with the JS workspace installed.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
