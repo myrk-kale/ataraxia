@@ -1326,13 +1326,9 @@ impl ClaudeShared {
         let response = if allow {
             json!({ "behavior": "allow", "updatedInput": input, "toolUseID": tool_use_id })
         } else {
-            // No `interrupt`: the turn goes on with the refusal as the tool's result.
             json!({
                 "behavior": "deny",
-                "message": format!(
-                    "Permission denied for this tool call. {}",
-                    crate::evaluator::REFUSAL_GUIDANCE
-                ),
+                "message": "The user denied permission for this tool call.",
                 "toolUseID": tool_use_id
             })
         };
@@ -2696,8 +2692,7 @@ mod tests {
         let seen = run_tool_turn(false);
         assert!(seen.iter().any(|event| matches!(
             event,
-            BackendEvent::ToolResult { ok: false, output, .. }
-                if output.contains("denied") && output.contains("Do not end your turn")
+            BackendEvent::ToolResult { ok: false, output, .. } if output.contains("denied")
         )));
     }
 
