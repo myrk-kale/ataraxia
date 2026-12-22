@@ -10,10 +10,11 @@ export type Target = "open" | "working" | "all";
 
 export type Condition = { id: string; kind: string; op: Operator; value: number };
 
+/** `now`: the message stops the running turn and goes ahead of the queue instead of waiting in it. */
 export type Action =
-  | { type: "prompt"; text: string }
-  | { type: "skill"; name: string; args: string }
-  | { type: "mcp"; server: string; tool: string; args: string }
+  | { type: "prompt"; text: string; now?: boolean }
+  | { type: "skill"; name: string; args: string; now?: boolean }
+  | { type: "mcp"; server: string; tool: string; args: string; now?: boolean }
   | { type: "shell"; command: string }
   | { type: "handoff" };
 
@@ -213,14 +214,19 @@ export const ACTION_TYPES: readonly { type: Action["type"]; label: string }[] = 
   { type: "handoff", label: "Stop all work and write a handoff" },
 ];
 
+export function sendsNow(action: Action): boolean {
+  return "now" in action && action.now === true;
+}
+
 export function describeAction(action: Action): string {
+  const now = sendsNow(action) ? " now" : "";
   switch (action.type) {
     case "prompt":
-      return `Send “${action.text}”`;
+      return `Send “${action.text}”${now}`;
     case "skill":
-      return `Run skill /${action.name}${action.args ? ` ${action.args}` : ""}`;
+      return `Run skill /${action.name}${action.args ? ` ${action.args}` : ""}${now}`;
     case "mcp":
-      return `Ask the agent to call ${action.server}: ${action.tool}`;
+      return `Ask the agent${now} to call ${action.server}: ${action.tool}`;
     case "shell":
       return `Run \`${action.command}\``;
     case "handoff":

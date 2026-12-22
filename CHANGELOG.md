@@ -6,6 +6,13 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- Automation rules can send right away: tick **Send now** on a message, skill or MCP tool action and it
+  stops the turn the agent is on and goes ahead of the queue. Queued messages stay where they are, and a
+  queue that was paused or held stays held. When a rule has several such actions, only the first one
+  interrupts and the others wait their turn.
+
 ## [0.53.0] - 2026-12-21
 
 ### Changed
