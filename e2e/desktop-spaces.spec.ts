@@ -166,6 +166,10 @@ test.describe("Desktop spaces, drawers and panels", () => {
     await expect(btwInput).toBeVisible();
     await page.keyboard.press("Escape");
 
+    // The agent update notice floats over the terminal tabs: put it off whenever it shows.
+    await page.addLocatorHandler(page.getByLabel("Agent updates"), async () => {
+      await page.getByRole("button", { name: "Put off all" }).click();
+    });
     // Terminal panel via Ctrl+`.
     await page.keyboard.press("Control+Backquote");
     const terminal = page.getByRole("region", { name: "Terminal" });
