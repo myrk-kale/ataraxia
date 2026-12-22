@@ -103,10 +103,6 @@ impl Worktrees for GitWorktrees {
     }
 
     fn add(&self, request: &WorktreeRequest) -> Result<WorktreeMade> {
-        if let Some(parent) = request.destination.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        crate::app::worktrees::ensure_git_excludes(&request.source);
         let mut command = match &self.shim {
             Some(shim) => {
                 let mut command = Command::new(shim);

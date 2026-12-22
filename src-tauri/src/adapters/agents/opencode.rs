@@ -94,9 +94,10 @@ impl AgentBackend for OpenCodeBackend {
         let (program, args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        let mut base_env = api_env(ctx.session_id, ctx.api.as_ref());
-        base_env.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
-        let mut env = compose_env(base_env, ctx.launch.as_ref());
+        let mut env = compose_env(
+            api_env(ctx.session_id, ctx.api.as_ref()),
+            ctx.launch.as_ref(),
+        );
         env.retain(|(key, _)| {
             !matches!(
                 key.as_str(),
@@ -270,15 +271,6 @@ fn confinement(
     if !profile_env.iter().any(|k| k == "PATH") {
         profile_env.push("PATH".into());
     }
-    let tmp_dir = (!ctx.read_only)
-        .then(|| var("TMPDIR"))
-        .flatten()
-        .filter(|path| {
-            path.is_dir()
-                && folders.iter().any(|folder| {
-                    super::sandbox::real(path).starts_with(super::sandbox::real(folder))
-                })
-        });
     super::sandbox::Confinement {
         folders,
         own,
@@ -292,7 +284,6 @@ fn confinement(
         extra_exec: vec![program.to_path_buf()],
         extra_denied_exec: Vec::new(),
         network: true,
-        tmp_dir,
         #[cfg(windows)]
         profile_env,
     }
@@ -1882,11 +1873,11 @@ impl AcpShared {
         }
         let command = kind == "execute";
         if command {
-            // Cursor/Grok and Antigravity run confined inside their own sandboxes; only native
-            // escapes (e.g. `BypassSandbox: true`) or OpenCode's disabled shell are refused here.
+            // Only Cursor/Grok may ask ACP to approve a confined native shell. Antigravity
+            // handles commands itself, and OpenCode's native shell is disabled.
             if self.read_only
-                || !matches!(self.dialect, Dialect::Cursor | Dialect::Antigravity)
-                || !command_stays_in_sandbox_for(self.dialect, &tool_call)
+                || self.dialect != Dialect::Cursor
+                || !command_stays_in_sandbox(&tool_call)
             {
                 drop(state);
                 self.reject_once(&queued.rpc_id, &queued.options);
@@ -1904,7 +1895,7 @@ impl AcpShared {
                 }
                 return;
             }
-            if (self.auto_review || self.dialect == Dialect::Antigravity)
+            if self.auto_review
                 && let Some(option) = queued.options.iter().find(|o| o.kind == "allow_once")
             {
                 drop(state);
@@ -1912,17 +1903,7 @@ impl AcpShared {
                 return;
             }
         }
-        // Reading Ataraxia's own files for this chat (attachments, handoffs, guide) never needs a
-        // permission prompt to the developer.
-        if matches!(kind, "read" | "search")
-            && let Some(option) = queued.options.iter().find(|o| o.kind == "allow_once")
-            && is_chat_own_read(self.session_id, &tool_call)
-        {
-            drop(state);
-            self.allow_once(&queued.rpc_id, &option.id);
-            return;
-        }
-        if self.auto_review || self.agy_managed() {
+        if self.auto_review {
             let allow = queued.options.iter().find(|o| o.kind == "allow_once");
             if let Some(option) = allow {
                 let action = acp_action(kind, &tool_call);
@@ -2400,37 +2381,12 @@ fn raw_input_text(raw: Option<&Value>) -> Option<String> {
     }
 }
 
-/// True when an ACP read/search request targets Ataraxia's own per-chat files (attachments,
-/// handoffs, or guide pages) that the app explicitly gave the agent to read.
-fn is_chat_own_read(session_id: crate::domain::ids::SessionId, tool_call: &Value) -> bool {
+/// True when an ACP shell permission request is explicitly confined to the sandbox.
+/// Commands attempting to run outside the sandbox (or requesting escalated permissions) return
+/// `false` so native sandbox escape is refused and the agent uses `run_outside_sandbox`.
+fn command_stays_in_sandbox(tool_call: &Value) -> bool {
     let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
-    let candidate = raw
-        .get("Path")
-        .or_else(|| raw.get("path"))
-        .or_else(|| raw.get("file_path"))
-        .or_else(|| raw.get("filePath"))
-        .or_else(|| raw.get("AbsolutePath"))
-        .and_then(Value::as_str)
-        .or_else(|| tool_call.get("title").and_then(Value::as_str));
-    let Some(path) = candidate else {
-        return false;
-    };
-    let normalized = path.replace('\\', "/");
-    let session = session_id.0.to_string();
-    let own_attachment = normalized.contains(&format!("/attachments/{session}/"))
-        || normalized.contains("/.ataraxia/attachments/");
-    let own_handoff = normalized.contains("/.ataraxia/handoffs/")
-        || normalized.contains(&format!("/ataraxia-agent-files/handoffs/{session}"));
-    let own_guide = normalized.contains("/.ataraxia/guide/")
-        || normalized.contains("/ataraxia-agent-files/guide/");
-    own_attachment || own_handoff || own_guide
-}
-
-fn command_wants_escalation(raw: &Value) -> bool {
-    raw.get("BypassSandbox").and_then(Value::as_bool) == Some(true)
-        || raw.get("bypassSandbox").and_then(Value::as_bool) == Some(true)
-        || raw.get("bypass_sandbox").and_then(Value::as_bool) == Some(true)
-        || raw.get("sandbox").and_then(Value::as_bool) == Some(false)
+    let wants_escalation = raw.get("sandbox").and_then(Value::as_bool) == Some(false)
         || raw
             .get("sandbox_permissions")
             .and_then(Value::as_str)
@@ -2438,15 +2394,8 @@ fn command_wants_escalation(raw: &Value) -> bool {
         || raw
             .get("required_permissions")
             .and_then(Value::as_array)
-            .is_some_and(|perms| !perms.is_empty())
-}
-
-/// True when an ACP shell permission request is explicitly confined to the sandbox.
-/// Commands attempting to run outside the sandbox (or requesting escalated permissions) return
-/// `false` so native sandbox escape is refused and the agent uses `run_outside_sandbox`.
-fn command_stays_in_sandbox(tool_call: &Value) -> bool {
-    let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
-    if command_wants_escalation(raw) {
+            .is_some_and(|perms| !perms.is_empty());
+    if wants_escalation {
         return false;
     }
     raw.get("sandbox").and_then(Value::as_bool) == Some(true)
@@ -2454,20 +2403,6 @@ fn command_stays_in_sandbox(tool_call: &Value) -> bool {
             raw.get("sandbox_permissions").and_then(Value::as_str),
             Some("use_default" | "sandbox")
         )
-}
-
-/// Dialect-aware sandbox check: Antigravity runs confined under `--sandbox`, so commands stay in
-/// the sandbox unless they explicitly ask to bypass it (`BypassSandbox: true`, etc.). Cursor
-/// requires explicit sandbox confinement; OpenCode's native shell stays disabled.
-fn command_stays_in_sandbox_for(dialect: Dialect, tool_call: &Value) -> bool {
-    match dialect {
-        Dialect::Antigravity => {
-            let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
-            !command_wants_escalation(raw)
-        }
-        Dialect::Cursor => command_stays_in_sandbox(tool_call),
-        Dialect::OpenCode => false,
-    }
 }
 
 /// Converts an ACP permission `toolCall` into the evaluator's normalized `Action`.
@@ -2885,57 +2820,12 @@ mod tests {
 
         for escaped in [
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox": false}}),
-            json!({"kind":"execute", "rawInput":{"command":"pnpm install", "BypassSandbox": true}}),
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox_permissions": "require_escalated"}}),
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox": true, "required_permissions": ["all"]}}),
             json!({"kind":"execute", "rawInput":{"command":"pnpm install", "required_permissions": ["network"]}}),
         ] {
             assert!(!command_stays_in_sandbox(&escaped), "{escaped}");
-            assert!(
-                !command_stays_in_sandbox_for(Dialect::Antigravity, &escaped),
-                "{escaped}"
-            );
         }
-
-        // Antigravity runs confined under `--sandbox`, so plain commands without `BypassSandbox`
-        // stay inside the sandbox instead of being falsely rejected as escapes.
-        let agy_default = json!({"kind":"execute", "rawInput":{"CommandLine":"git status -sb"}});
-        let agy_sandboxed = json!({"kind":"execute", "rawInput":{"CommandLine":"pnpm exec tsc --noEmit", "BypassSandbox": false}});
-        assert!(command_stays_in_sandbox_for(
-            Dialect::Antigravity,
-            &agy_default
-        ));
-        assert!(command_stays_in_sandbox_for(
-            Dialect::Antigravity,
-            &agy_sandboxed
-        ));
-        assert!(!command_stays_in_sandbox_for(
-            Dialect::OpenCode,
-            &agy_sandboxed
-        ));
-
-        let sid = crate::domain::ids::SessionId::new();
-        let other = crate::domain::ids::SessionId::new();
-        let own_att = json!({
-            "kind": "read",
-            "rawInput": {"Path": format!("/Users/dev/Library/Application Support/app.ataraxia.desktop/attachments/{}/img.png", sid.0)}
-        });
-        let other_att = json!({
-            "kind": "read",
-            "rawInput": {"Path": format!("/Users/dev/Library/Application Support/app.ataraxia.desktop/attachments/{}/img.png", other.0)}
-        });
-        let local_handoff = json!({
-            "kind": "read",
-            "rawInput": {"Path": "/repo/.ataraxia/handoffs/chat.txt"}
-        });
-        let secret = json!({
-            "kind": "read",
-            "rawInput": {"Path": "/Users/dev/.ssh/id_rsa"}
-        });
-        assert!(is_chat_own_read(sid, &own_att));
-        assert!(!is_chat_own_read(sid, &other_att));
-        assert!(is_chat_own_read(sid, &local_handoff));
-        assert!(!is_chat_own_read(sid, &secret));
     }
 
     #[test]

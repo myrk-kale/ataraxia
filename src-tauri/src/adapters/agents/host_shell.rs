@@ -89,7 +89,7 @@ pub(super) fn run(
     }
 
     let (shell_bin, shell_args) = shell_program(trimmed)?;
-    let env_vars = workspace_sandbox::environment_for(sandbox, Some(&cwd));
+    let env_vars = workspace_sandbox::environment(sandbox);
     let confinement = workspace_sandbox::confinement(sandbox, home, &cwd, &env_vars);
     let (wrapped_program, wrapped_args) = confinement.wrap(shell_bin, shell_args)?;
 

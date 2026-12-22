@@ -690,21 +690,11 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
   useEffect(() => {
     void refreshBranches();
   }, [refreshBranches]);
-  // The app follows git: a branch switched, worktree removed, or agent switch outside this panel
-  // updates the snapshot (including fallback to main and the main worktree) and branch list.
+  // The app follows git: a branch switched in a terminal (or by another tool) is switched here too.
   useEffect(() => {
     let disposed = false;
     let stop: (() => void) | null = null;
-    void listen("workspace://changed", () => {
-      void workspaceBootstrap()
-        .then((snapshot) => {
-          if (!disposed) {
-            setWorkspace(snapshot);
-          }
-        })
-        .catch(() => {});
-      void refreshBranches();
-    }).then((unlisten) => {
+    void listen("workspace://changed", () => void refreshBranches()).then((unlisten) => {
       if (disposed) {
         unlisten();
       } else {
@@ -739,38 +729,6 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
     }
   }
   const reference = storedReference === currentBranch ? "" : storedReference;
-  const repoWorktrees = useMemo(
-    () =>
-      selectedRepository
-        ? workspace.worktrees.filter((item) => item.repository_id === selectedRepository.id)
-        : [],
-    [workspace.worktrees, selectedRepository],
-  );
-  const worktreeOptions = useMemo(() => {
-    return repoWorktrees.map((item) => {
-      const isMain = Boolean(selectedRepository && item.path === selectedRepository.root);
-      const leaf = item.path.split(/[/\\]/).filter(Boolean).pop() ?? item.path;
-      const owner = workspace.sessions.find(
-        (chat) => chat.id !== selectedSession?.id && chat.worktree_id === item.id,
-      );
-      const hintParts: string[] = [];
-      if (isMain) {
-        hintParts.push("main worktree");
-      } else if (owner) {
-        hintParts.push(`used by ${owner.title}`);
-      }
-      if (item.branch) {
-        hintParts.push(item.branch);
-      }
-      return {
-        value: item.id,
-        label: isMain ? `${leaf} (main)` : leaf,
-        display: isMain ? "main" : leaf,
-        hint: hintParts.length > 0 ? hintParts.join(" · ") : undefined,
-      };
-    });
-  }, [repoWorktrees, selectedRepository, workspace.sessions, selectedSession?.id]);
-
   const branchOptions = useMemo(() => {
     const listed = branches.map((branch) => ({
       value: branch.name,
@@ -806,14 +764,29 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
     }
   }
 
+  async function chatForBranch(snapshot: WorkspaceSnapshot): Promise<WorkspaceSnapshot> {
+    const repository = snapshot.selected_repository_id;
+    const target = snapshot.selected_worktree_id;
+    if (!repository || !target || target === selectedSession?.worktree_id) {
+      return snapshot;
+    }
+    const movingDraft = selectedSession && drafts.has(selectedSession.id);
+    const existing = snapshot.sessions.find(
+      (chat) => chat.worktree_id === target && !drafts.has(chat.id),
+    );
+    if (existing && !movingDraft) {
+      return workspaceOpenSession(existing.id);
+    }
+    const agent = selectedSession?.provider ?? provider;
+    return agent ? startDraftChat(repository, target, agent, selectedSession) : snapshot;
+  }
+
   async function goToBranch(target: BranchTarget) {
     if (!worktreeId) {
       throw new Error("Open a repository first.");
     }
     // A failure goes back to the dialog, which stays open and says why.
-    setWorkspace(
-      await workspaceGoToBranch(worktreeId, target.branch, target.repository, selectedSession?.id ?? null),
-    );
+    setWorkspace(await workspaceGoToBranch(worktreeId, target.branch, target.repository).then(chatForBranch));
   }
 
   async function createBranch(name: string, base: string) {
@@ -821,9 +794,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
       return;
     }
     // A failure goes back to the dialog, which stays open and says why.
-    setWorkspace(
-      await workspaceCreateBranch(worktreeId, name, base, selectedSession?.id ?? null),
-    );
+    setWorkspace(await workspaceCreateBranch(worktreeId, name, base).then(chatForBranch));
   }
 
   // With a chat open the selector shows (and changes) that chat's provider; otherwise it picks
@@ -1189,30 +1160,6 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
             </>
           )}
 
-          {worktreeOptions.length > 0 ? (
-            <>
-              <span aria-hidden="true" className="text-cg-control">
-                /
-              </span>
-              <QuietSelect
-                aria-label="Worktree"
-                className="max-w-[160px] text-ui font-medium text-cg-muted-strong"
-                disabled={!selectedRepository || !selectedWorktree || busy}
-                options={worktreeOptions}
-                placeholder="worktree"
-                searchable
-                title="Active worktree for this chat. Agents always run in an isolated parhel worktree."
-                value={selectedWorktree?.id ?? ""}
-                onChange={(value) => {
-                  if (value && value !== selectedWorktree?.id) {
-                    void runWorkspace(() => workspaceSelectWorktree(value, selectedSession?.id ?? null));
-                  }
-                }}
-                onOpen={() => void refreshBranches()}
-              />
-            </>
-          ) : null}
-
           <span aria-hidden="true" className="text-cg-control">
             /
           </span>
@@ -1228,23 +1175,16 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
             options={branchOptions}
             placeholder="branch"
             searchable
-            title="Active branch for this chat. Choosing another branch switches or opens a parhel worktree for it."
+            title="Open the latest chat on a branch or start a new chat there."
             value={currentBranch}
             onChange={(value) => {
               if (!selectedWorktree) {
                 return;
               }
-              const activeSessionId = selectedSession?.id ?? null;
               if (value.startsWith(REMOTE_PREFIX)) {
-                void runWorkspace(() =>
-                  workspaceCheckoutRemoteBranch(
-                    selectedWorktree.id,
-                    value.slice(REMOTE_PREFIX.length),
-                    activeSessionId,
-                  ),
-                );
+                void runWorkspace(() => workspaceCheckoutRemoteBranch(selectedWorktree.id, value.slice(REMOTE_PREFIX.length)).then(chatForBranch));
               } else if (value !== currentBranch) {
-                void runWorkspace(() => workspaceSelectBranch(selectedWorktree.id, value, activeSessionId));
+                void runWorkspace(() => workspaceSelectBranch(selectedWorktree.id, value).then(chatForBranch));
               }
             }}
             onOpen={() => void refreshBranches()}
