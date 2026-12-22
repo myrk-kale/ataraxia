@@ -3,7 +3,9 @@ import { openDesktop } from "./helpers";
 
 test.describe("Desktop chat, composer, queue, diagrams, permissions and multitask", () => {
   test("renders conversation history, markdown, tables, tool calls, diagrams, checks and checklist", async ({ page }) => {
-    const { errors } = await openDesktop(page);
+    // The agent updates card opens over the checklist pill a moment after the app does, so a slow
+    // machine would find the pill covered. The card has its own test.
+    const { errors } = await openDesktop(page, { query: "?harness=none" });
 
     // Conversation messages, code blocks, tables and tool calls.
     await expect(page.getByText("Implement asynchronous document generation.")).toBeVisible();

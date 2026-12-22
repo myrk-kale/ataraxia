@@ -1,8 +1,8 @@
 name: Release
 
-# A tag like v0.2.0 builds every artifact (macOS too, which is compiled on Linux: no job needs a
-# Mac), publishes the GitHub release, the Homebrew tap and the crate. Nothing is built or published
-# by hand.
+# A tag like v0.2.0 builds every artifact (macOS and Windows too, both compiled on Linux: no job
+# needs a Mac or a Windows runner), publishes the GitHub release, the Homebrew tap and the crate.
+# Nothing is built or published by hand.
 #
 # Run by hand (Actions > Release > Run workflow) it builds everything the same way and keeps the
 # files on the run, but publishes nothing: that is how a release is rehearsed.
@@ -97,12 +97,14 @@ jobs:
             rust-targets: aarch64-unknown-linux-gnu
             bundle-args: --bundles deb,rpm,appimage
             kinds: tarball deb rpm appimage
-          # Windows: an installer (NSIS, per user or per machine; not signed) and an MSI for managed installs.
+          # Windows: an installer (NSIS, per user or per machine; not signed) and an MSI for managed
+          # installs. Built on Linux with Clang/LLD, cargo-xwin, makensis and wixl (the windows-cross
+          # action and scripts/build-windows.sh), so no job needs a Windows runner.
           - name: Windows x86_64
-            os: windows-latest
+            os: ubuntu-24.04
+            cross: windows
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
-            bundle-args: --bundles nsis,msi
             kinds: nsis msi
     permissions:
       contents: read
@@ -133,7 +135,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Install the Linux libraries
-        if: runner.os == 'Linux' && matrix.cross != 'macos'
+        if: runner.os == 'Linux' && !matrix.cross
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -147,8 +149,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake libclang-dev
 
+      - name: Install what makes the Windows installers
+        if: matrix.cross == 'windows'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis wixl msitools
+
       - uses: ./.github/actions/macos-cross
         if: matrix.cross == 'macos'
+
+      - uses: ./.github/actions/windows-cross
+        if: matrix.cross == 'windows'
 
       - name: Install the JS workspace
         run: pnpm install --frozen-lockfile
@@ -157,8 +168,12 @@ jobs:
         if: matrix.cross == 'macos'
         run: scripts/build-macos.sh
 
+      - name: Build the app for Windows
+        if: matrix.cross == 'windows'
+        run: bash scripts/build-windows.sh
+
       - name: Build the app and its packages
-        if: matrix.cross != 'macos'
+        if: "!matrix.cross"
         working-directory: src-tauri
         shell: bash
         env:
@@ -167,9 +182,8 @@ jobs:
         run: ../apps/desktop/node_modules/.bin/tauri build --ci --target "${{ matrix.target }}" ${{ matrix.bundle-args }}
 
       - name: Smoke test the binary
-        # Not on Windows: the binary there is a window-only program, with no console to answer on.
-        # Not the macOS one either: it was built here but cannot run here (see the next steps).
-        if: runner.os != 'Windows' && matrix.cross != 'macos'
+        # Only native Linux binaries can run here; the macOS and Windows ones are inspected instead.
+        if: "!matrix.cross"
         shell: bash
         run: scripts/smoke-binary.sh "src-tauri/target/${{ matrix.target }}/release/ataraxia"
 
@@ -184,6 +198,17 @@ jobs:
         # frameworks it is linked against (Metal among them) and its signature.
         if: matrix.cross == 'macos'
         run: scripts/check-macos-app.sh "dist/ataraxia-${TAG}-universal-apple-darwin.app.tar.gz" "${{ needs.version.outputs.version }}"
+
+      - name: Check the Windows packages
+        # What can be said without running them: 64-bit GUI PE with embedded resources, valid NSIS
+        # installer, and MSI tables carrying the product name, version, UpgradeCode and binary.
+        if: matrix.cross == 'windows'
+        run: >-
+          bash scripts/check-windows-packages.sh
+          "src-tauri/target/${{ matrix.target }}/release/ataraxia.exe"
+          "dist/ataraxia-${TAG}-${{ matrix.target }}-setup.exe"
+          "dist/ataraxia-${TAG}-${{ matrix.target }}.msi"
+          "${{ needs.version.outputs.version }}"
 
       - name: Sign the package the in-app updater installs
         # A rehearsal without the secret skips this; a tag without it was stopped by the version job.
