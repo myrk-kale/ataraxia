@@ -2,14 +2,10 @@
 //!
 //! Every CLI runs there, and its logins are the workspace's own. The sandbox has a home of its own
 //! in Ataraxia's data folder, one per workspace: each entry of the real home is a link to the real
-//! one (the shell's settings, the toolchains), except the credentials, which are the sandbox's.
-//! The developer logs in to a CLI once, in the workspace terminal, and the agents' commands in
-//! that workspace find the login there. The real home's credentials and the keychain stay
-//! unreadable.
-//!
-//! The real home is only read; what is written in the sandbox's home stays there. Git's settings,
-//! the caches and the shells' histories are the sandbox's own (`OWN`), and a file a tool saves in
-//! place of a link stays the sandbox's.
+//! one (the shell's settings, git's, the toolchains), except the credentials, which are the
+//! sandbox's. The developer logs in to a CLI once, in the workspace terminal, and the agents'
+//! commands in that workspace find the login there. The real home's credentials and the keychain
+//! stay unreadable.
 
 use std::ffi::OsString;
 use std::fs;
@@ -93,135 +89,29 @@ const LOGIN_SIGNS: &[&str] = &[
     "(401)",
 ];
 
-/// How the sandbox's home gets an entry of `OWN` it lacks.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Seed {
-    /// Its own git settings (see `git_config`).
-    GitConfig,
-    /// Nothing: a cache starts empty.
-    Empty,
-    /// A copy of the real home's, made once.
-    Copy,
-}
-
-/// What tools write in the home all the time, which the sandbox's home keeps as its own instead
-/// of a link to the real one: git's settings, the caches, and the shells' histories and state.
-const OWN: &[(&str, Seed)] = &[
-    (".gitconfig", Seed::GitConfig),
-    (".cache", Seed::Empty),
-    (".npm", Seed::Empty),
-    ("Library/Caches", Seed::Empty),
-    (".local/state", Seed::Copy),
-    (".local/share/fish", Seed::Copy),
-    (".config/fish/fish_variables", Seed::Copy),
-    (".zsh_history", Seed::Copy),
-    (".bash_history", Seed::Copy),
-    (".python_history", Seed::Copy),
-    (".node_repl_history", Seed::Copy),
-    (".lesshst", Seed::Copy),
-    (".viminfo", Seed::Copy),
-];
-
-/// What the sandbox's home does not take from the real one: the credentials and `OWN`. An entry
-/// whose name `looks_secret` is left out too (see `is_own`).
-fn not_mirrored() -> impl Iterator<Item = &'static str> {
+fn credentials() -> impl Iterator<Item = &'static str> {
     policy::CREDENTIAL_RULES
         .iter()
         .map(|(path, _)| *path)
         .chain(policy::ALWAYS_DENIED_SECRETS.iter().copied())
-        .chain(OWN.iter().map(|(path, _)| *path))
 }
 
-fn is_own(relative: &str) -> bool {
-    let (dir, name) = relative.rsplit_once('/').unwrap_or(("", relative));
-    not_mirrored().any(|path| path == relative)
-        || ((dir.is_empty() || policy::SETTINGS_DIRS.contains(&dir)) && policy::looks_secret(name))
+fn is_credential(relative: &str) -> bool {
+    credentials().any(|path| path == relative)
 }
 
-fn holds_own(relative: &str) -> bool {
-    not_mirrored().any(|path| {
+fn holds_credential(relative: &str) -> bool {
+    credentials().any(|path| {
         path.strip_prefix(relative)
             .is_some_and(|rest| rest.starts_with('/'))
     })
 }
 
-/// The sandbox's home mirrors the real one but for the credentials and `OWN`, which are its own,
-/// and keeps what tools save in it.
-const OWN_ENTRIES: Hidden = Hidden {
-    is: is_own,
-    holds: holds_own,
-    keeps_saved: true,
+/// The sandbox's home mirrors the real one but for the credentials, which are its own.
+const CREDENTIALS: Hidden = Hidden {
+    is: is_credential,
+    holds: holds_credential,
 };
-
-/// The sandbox's `~/.gitconfig`: the developer's own is read first, through an include, so it
-/// keeps up with their changes, and `git config --global` writes here. The keychain is closed to
-/// the sandbox, so git keeps the logins made in it in this home's `~/.git-credentials`.
-fn git_config(real_home: Option<&Path>) -> String {
-    let mut text = String::from(
-        "# Git settings of this workspace's sandbox. `git config --global` writes here; your own\n\
-         # ~/.gitconfig is read first and stays as it is.\n",
-    );
-    if let Some(real_home) = real_home {
-        let path = real_home.join(".gitconfig").to_string_lossy().into_owned();
-        let path = if cfg!(windows) {
-            path.replace('\\', "/")
-        } else {
-            path
-        };
-        let quoted = path.replace('\\', "\\\\").replace('"', "\\\"");
-        text.push_str(&format!("[include]\n\tpath = \"{quoted}\"\n"));
-    }
-    text.push_str(
-        "# The keychain stays closed to the sandbox: logins are kept in this home.\n\
-         [credential]\n\thelper =\n\thelper = store\n",
-    );
-    text
-}
-
-/// Gives the home what of `OWN` it lacks: its git settings and copies of the real home's
-/// histories and state.
-fn seed_own(home: &Path, real_home: Option<&Path>) -> std::io::Result<()> {
-    for (relative, seed) in OWN {
-        let at = home.join(relative);
-        if fs::symlink_metadata(&at).is_ok() {
-            continue;
-        }
-        match seed {
-            Seed::GitConfig => fs::write(&at, git_config(real_home))?,
-            Seed::Empty => {}
-            Seed::Copy => {
-                if let Some(source) = real_home.map(|real| real.join(relative))
-                    && source.exists()
-                {
-                    if let Some(parent) = at.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
-                    copy_tree(&source, &at)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Copies a file, or a folder with everything in it; links stay links.
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    let meta = fs::symlink_metadata(from)?;
-    if meta.file_type().is_symlink() {
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(fs::read_link(from)?, to)?;
-        return Ok(());
-    }
-    if !meta.is_dir() {
-        fs::copy(from, to)?;
-        return Ok(());
-    }
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)?.flatten() {
-        copy_tree(&entry.path(), &to.join(entry.file_name()))?;
-    }
-    Ok(())
-}
 
 /// The developer's own home, whose credentials the sandbox never reads.
 pub(crate) fn real_home() -> Option<PathBuf> {
@@ -244,19 +134,13 @@ fn prepare_home(home: &Path, real_home: Option<&Path>) -> Result<PathBuf> {
     if cfg!(unix)
         && let Some(real_home) = real_home
     {
-        mirror(real_home, home, "", &OWN_ENTRIES).map_err(|error| {
+        mirror(real_home, home, "", &CREDENTIALS).map_err(|error| {
             Error::new(
                 ErrorCode::Io,
                 format!("could not prepare {}: {error}", home.display()),
             )
         })?;
     }
-    seed_own(home, real_home).map_err(|error| {
-        Error::new(
-            ErrorCode::Io,
-            format!("could not prepare {}: {error}", home.display()),
-        )
-    })?;
     #[cfg(windows)]
     for sub in ["AppData\\Roaming", "AppData\\Local"] {
         fs::create_dir_all(home.join(sub)).map_err(|error| {
@@ -496,23 +380,11 @@ mod tests {
         fs::write(real.join(".config/fish/config.fish"), "set x 1").unwrap();
         fs::write(real.join(".gitconfig"), "[user]").unwrap();
         fs::write(real.join(".ssh/id_ed25519"), "key").unwrap();
-        fs::create_dir_all(real.join(".codex-pessoal")).unwrap();
-        fs::write(real.join(".codex-pessoal/auth.json"), "personal").unwrap();
-        fs::write(real.join(".copilot-cli-access-token"), "personal").unwrap();
-        fs::create_dir_all(real.join(".config/configstore")).unwrap();
 
         prepare_home(&home, Some(&real)).unwrap();
-        for secret in [
-            ".codex-pessoal",
-            ".copilot-cli-access-token",
-            ".config/configstore",
-        ] {
-            assert!(fs::symlink_metadata(home.join(secret)).is_err(), "{secret}");
-        }
-        assert!(
-            fs::read_to_string(home.join(".gitconfig"))
-                .unwrap()
-                .contains(&format!("path = \"{}\"", real.join(".gitconfig").display()))
+        assert_eq!(
+            fs::read_to_string(home.join(".gitconfig")).unwrap(),
+            "[user]"
         );
         assert!(home.join(".config/fish/config.fish").exists());
         assert!(home.join("Library/Preferences").exists());
@@ -531,120 +403,6 @@ mod tests {
         assert_eq!(
             fs::read_to_string(real.join(".config/gh/hosts.yml")).unwrap(),
             "personal"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn what_is_written_in_the_sandbox_home_stays_there_and_the_real_home_is_only_read() {
-        let root = tempfile::tempdir().unwrap();
-        let real = root.path().join("real");
-        let home = root.path().join("data/sandbox-homes/w1");
-        fs::create_dir_all(real.join(".cache/tool")).unwrap();
-        fs::write(real.join(".cache/tool/blob"), "real cache").unwrap();
-        fs::write(real.join(".zsh_history"), "ls\n").unwrap();
-        fs::create_dir_all(real.join(".local/share/fish")).unwrap();
-        fs::create_dir_all(real.join(".local/bin")).unwrap();
-        fs::write(real.join(".local/share/fish/fish_history"), "- cmd: ls\n").unwrap();
-        fs::create_dir_all(real.join(".config/fish")).unwrap();
-        fs::write(real.join(".config/fish/config.fish"), "set x 1").unwrap();
-        fs::write(real.join(".config/fish/fish_variables"), "SETUVAR x:1\n").unwrap();
-        fs::write(real.join(".zshrc"), "real rc").unwrap();
-        fs::write(
-            real.join(".gitconfig"),
-            "[user]\n\tname = Dev\n[credential]\n\thelper = osxkeychain\n",
-        )
-        .unwrap();
-        prepare_home(&home, Some(&real)).unwrap();
-
-        // Caches start empty and the histories are copies.
-        assert!(!home.join(".cache").exists());
-        let history = home.join(".zsh_history");
-        assert!(
-            !fs::symlink_metadata(&history)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-        fs::write(&history, "ls\ngit push\n").unwrap();
-        assert_eq!(
-            fs::read_to_string(real.join(".zsh_history")).unwrap(),
-            "ls\n"
-        );
-
-        // Fish keeps its history and universal variables here, beside the developer's settings.
-        let is_link = |path: &Path| fs::symlink_metadata(path).unwrap().file_type().is_symlink();
-        let fish = home.join(".local/share/fish");
-        assert!(!is_link(&fish));
-        fs::write(fish.join("fish_history.tmp"), "- cmd: git push\n").unwrap();
-        fs::rename(fish.join("fish_history.tmp"), fish.join("fish_history")).unwrap();
-        assert!(!is_link(&home.join(".config/fish/fish_variables")));
-        fs::write(
-            home.join(".config/fish/fish_variables.tmp"),
-            "SETUVAR x:2\n",
-        )
-        .unwrap();
-        assert!(is_link(&home.join(".config/fish/config.fish")));
-        assert!(is_link(&home.join(".local/bin")));
-        assert_eq!(
-            fs::read_to_string(real.join(".local/share/fish/fish_history")).unwrap(),
-            "- cmd: ls\n"
-        );
-
-        // Git reads the developer's settings, writes its own and keeps its logins in this home.
-        let git = |args: &[&str]| {
-            let output = std::process::Command::new("git")
-                .args(args)
-                .env("HOME", &home)
-                .current_dir(&home)
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .env_remove("XDG_CONFIG_HOME")
-                .env_remove("GIT_CONFIG_GLOBAL")
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8(output.stdout).unwrap()
-        };
-        assert_eq!(
-            git(&["config", "--global", "--includes", "user.name"]).trim(),
-            "Dev"
-        );
-        assert_eq!(
-            git(&[
-                "config",
-                "--global",
-                "--includes",
-                "--get-all",
-                "credential.helper"
-            ]),
-            "osxkeychain\n\nstore\n"
-        );
-        git(&["config", "--global", "user.email", "dev@example.com"]);
-        assert!(
-            fs::read_to_string(home.join(".gitconfig"))
-                .unwrap()
-                .contains("dev@example.com")
-        );
-        assert!(
-            !fs::read_to_string(real.join(".gitconfig"))
-                .unwrap()
-                .contains("dev@example.com")
-        );
-
-        // A file a tool saved in place of a link stays, and so does what the sandbox wrote.
-        let rc = home.join(".zshrc");
-        fs::remove_file(&rc).unwrap();
-        fs::write(&rc, "sandbox rc").unwrap();
-        fs::create_dir_all(home.join(".cache")).unwrap();
-        prepare_home(&home, Some(&real)).unwrap();
-        assert_eq!(fs::read_to_string(&rc).unwrap(), "sandbox rc");
-        assert_eq!(fs::read_to_string(real.join(".zshrc")).unwrap(), "real rc");
-        assert_eq!(fs::read_to_string(&history).unwrap(), "ls\ngit push\n");
-        assert!(home.join(".cache").is_dir());
-        assert!(
-            fs::read_to_string(home.join(".gitconfig"))
-                .unwrap()
-                .contains("dev@example.com")
         );
     }
 

@@ -408,11 +408,6 @@ pub trait Git: Send + Sync {
         unsupported("list_remote_branches")
     }
 
-    /// Every URL each remote fetches from or pushes to, as `(remote, url)` pairs.
-    fn remote_urls(&self, _worktree: &Path) -> Result<Vec<(String, String)>> {
-        unsupported("remote_urls")
-    }
-
     /// Brings the branches of every remote up to date. Never asks for a password: one that is
     /// needed is an error.
     fn fetch(&self, _worktree: &Path) -> Result<()> {

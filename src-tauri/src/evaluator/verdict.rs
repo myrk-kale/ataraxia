@@ -29,13 +29,9 @@ pub struct Reasoned {
     pub reason: String,
 }
 
-/// Require one complete, unambiguous verdict for approval. Code fences around it and remarks after
-/// it are ignored; a second verdict is not.
+/// Require one complete, unambiguous verdict for approval.
 pub fn parse_reasoned(reply: &str) -> Option<Reasoned> {
-    let mut lines = reply.lines().filter(|line| {
-        let line = line.trim();
-        !line.is_empty() && !line.starts_with("```")
-    });
+    let mut lines = reply.lines().filter(|line| !line.trim().is_empty());
     let verdict = lines.find_map(|line| field(line, "verdict"))?;
     let allow = match verdict.as_str() {
         "ALLOW" => true,
@@ -56,7 +52,7 @@ pub fn parse_reasoned(reply: &str) -> Option<Reasoned> {
         None
     };
     let reason = field(next, "reason")?;
-    if reason.is_empty() || lines.any(|line| field(line, "verdict").is_some()) {
+    if reason.is_empty() || lines.next().is_some() {
         return None;
     }
     Some(Reasoned {
@@ -121,16 +117,6 @@ mod tests {
         assert!(!got.allow);
         assert_eq!(got.category.as_deref(), Some("external-code"));
         assert_eq!(got.reason, "Pipes a download into sh.");
-    }
-
-    #[test]
-    fn fences_and_remarks_after_the_reason_do_not_hide_a_verdict() {
-        let got = parse_reasoned(
-            "```\nVERDICT: ALLOW\nCATEGORY: none\nREASON: Pushes the branch to its own origin.\n```\nThe developer asked for it.",
-        )
-        .unwrap();
-        assert!(got.allow);
-        assert_eq!(got.reason, "Pushes the branch to its own origin.");
     }
 
     #[test]
