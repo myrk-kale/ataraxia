@@ -93,16 +93,6 @@ impl Git for GitCli {
             .collect())
     }
 
-    fn remote_urls(&self, worktree: &Path) -> Result<Vec<(String, String)>> {
-        // `--get-regexp` exits 1 when nothing matches: a repository without remotes.
-        let listing = git_output(
-            &["config", "--get-regexp", r"^remote\..*\.(url|pushurl)$"],
-            Some(worktree),
-        )
-        .unwrap_or_default();
-        Ok(parse_remote_urls(&listing))
-    }
-
     fn fetch(&self, worktree: &Path) -> Result<()> {
         // A prompt for credentials would wait on a terminal that is not there; a stalled
         // connection is given up on after a while instead of holding the app.
@@ -147,60 +137,30 @@ impl Git for GitCli {
         {
             return Err(Error::new(ErrorCode::Invalid, "invalid branch name"));
         }
-        let worktrees_dir = crate::app::worktrees::ensure_worktrees_root(source)?;
-        let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
-        let slug = crate::app::worktrees::slug(name);
-        let destination = worktrees_dir.join(format!("{slug}-{short}"));
-        let shim = (!cfg!(test))
-            .then(super::worktrees::shim_path)
-            .flatten()
-            .filter(|path| path.exists());
-        let mut command = match shim {
-            Some(shim) => {
-                let mut cmd = Command::new(shim);
-                cmd.arg("add").arg(&destination);
-                match start {
-                    Some(base) => cmd.args(["--new-branch", name, base]),
-                    None => cmd.args(["--branch", name]),
-                };
-                cmd
-            }
+        let parent = source
+            .parent()
+            .ok_or_else(|| Error::new(ErrorCode::Invalid, "no parent for worktree"))?;
+        let destination = parent.join(format!("ataraxia-chat-{}", uuid::Uuid::new_v4()));
+        let mut command = match super::worktrees::shim_path() {
+            Some(shim) => Command::new(shim),
             None => {
-                if cfg!(windows) || cfg!(test) {
-                    let mut git = Command::new("git");
-                    git.args(["worktree", "add"]);
-                    match start {
-                        Some(base) => {
-                            git.args(["-b", name]).arg(&destination).arg(base);
-                        }
-                        None => {
-                            git.arg(&destination).arg(name);
-                        }
-                    }
-                    git
-                } else {
-                    let mut git = Command::new("git");
-                    git.arg("parhel").arg("add").arg(&destination);
-                    match start {
-                        Some(base) => git.args(["--new-branch", name, base]),
-                        None => git.args(["--branch", name]),
-                    };
-                    git
-                }
+                let mut git = Command::new("git");
+                git.arg("parhel");
+                git
             }
         };
+        command.current_dir(source).arg("add").arg(&destination);
+        match start {
+            Some(base) => command.args(["--new-branch", name, base]),
+            None => command.args(["--branch", name]),
+        };
         let output = command
-            .current_dir(source)
-            .env("PATH", super::agents::process::enriched_path())
             .output()
             .map_err(|e| Error::new(ErrorCode::Io, e.to_string()))?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-            let raw = if stderr.is_empty() { stdout } else { stderr };
             return Err(Error::new(
                 ErrorCode::Invalid,
-                crate::app::worktrees::explain(&raw),
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
             ));
         }
         Ok(destination.canonicalize().unwrap_or(destination))
@@ -821,29 +781,6 @@ fn parse_worktree_porcelain(input: &str) -> Result<Vec<WorktreeInfo>> {
     Ok(worktrees)
 }
 
-/// `remote.<name>.url <url>` lines, as `git config --get-regexp` prints them. A remote's name
-/// may itself contain dots.
-fn parse_remote_urls(input: &str) -> Vec<(String, String)> {
-    let mut urls: Vec<(String, String)> = Vec::new();
-    for line in input.lines() {
-        let Some((key, url)) = line.trim().split_once(' ') else {
-            continue;
-        };
-        let name = key.strip_prefix("remote.").and_then(|rest| {
-            rest.strip_suffix(".pushurl")
-                .or_else(|| rest.strip_suffix(".url"))
-        });
-        let (Some(name), url) = (name, url.trim()) else {
-            continue;
-        };
-        let pair = (name.to_string(), url.to_string());
-        if !url.is_empty() && !urls.contains(&pair) {
-            urls.push(pair);
-        }
-    }
-    urls
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1151,46 +1088,5 @@ detached
         assert_eq!(parsed[1].branch.as_deref(), Some("feature"));
         assert_eq!(parsed[2].branch, None);
         assert_eq!(parsed[2].head.as_deref(), Some("deadbeef"));
-    }
-
-    #[test]
-    fn parses_every_fetch_and_push_url_of_each_remote() {
-        let input = "\
-remote.origin.url https://github.com/acme/app.git
-remote.origin.pushurl git@github.com:acme/app.git
-remote.origin.pushurl git@github.com:acme/mirror.git
-remote.my.fork.url git@github.com:me/app.git
-remote.origin.url https://github.com/acme/app.git
-";
-        assert_eq!(
-            parse_remote_urls(input),
-            [
-                ("origin".into(), "https://github.com/acme/app.git".into()),
-                ("origin".into(), "git@github.com:acme/app.git".into()),
-                ("origin".into(), "git@github.com:acme/mirror.git".into()),
-                ("my.fork".into(), "git@github.com:me/app.git".into()),
-            ]
-        );
-        assert!(parse_remote_urls("").is_empty());
-    }
-
-    #[test]
-    fn reads_the_remote_urls_of_a_repository() {
-        let repo = temp_repo();
-        assert!(GitCli.remote_urls(&repo).unwrap().is_empty());
-        git_output(
-            &[
-                "remote",
-                "add",
-                "origin",
-                "https://example.com/acme/app.git",
-            ],
-            Some(&repo),
-        )
-        .unwrap();
-        assert_eq!(
-            GitCli.remote_urls(&repo).unwrap(),
-            [("origin".into(), "https://example.com/acme/app.git".into())]
-        );
     }
 }

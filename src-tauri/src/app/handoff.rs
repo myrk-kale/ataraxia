@@ -180,7 +180,6 @@ mod tests {
 
     fn message(role: ChatRole, text: &str) -> ChatItem {
         ChatItem::Message(ChatMessage {
-            developer_authored: false,
             id: text.into(),
             role,
             text: text.into(),

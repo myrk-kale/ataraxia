@@ -13,17 +13,7 @@ pub mod shell;
 pub mod tiers;
 pub mod verdict;
 
-/// Sent with every refusal. A refusal is an answer, not the end of the turn: the agent goes on
-/// with the rest of the work and tells the developer at the end.
-pub(crate) const REFUSAL_GUIDANCE: &str = "Do not end your turn or escape the sandbox natively: try a safer way or carry on, and list refusals at the end of your reply.";
-
-/// What the developer sees and the agent is told when a command asked to leave the harness's own
-/// sandbox, which Ataraxia never allows: `run_outside_sandbox` is the way out.
-pub(crate) fn sandbox_escape_refusal(command: &str) -> String {
-    format!(
-        "Refused: `{command}` asked to run outside the sandbox. Only `run_outside_sandbox` (the `ataraxia` MCP server) runs commands outside it, after Ataraxia's review. {REFUSAL_GUIDANCE}"
-    )
-}
+pub(crate) const REFUSAL_GUIDANCE: &str = "Try a safer alternative or continue other work. Report refusals and unfinished work in your final reply.";
 
 /// Operations implemented by the app whose effects are fixed by their inputs and session scope.
 pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
@@ -55,28 +45,20 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "ask_user"
         | "browser_snapshot"
         | "browser_screenshot"
-        | "artifact_list"
-        | "artifact_get"
-        | "decision_list"
-        | "decision_get"
-        | "decision_record"
-        | "decision_message"
-        | "decision_link_commit"
-        | "review_comment"
-        | "review_priority"
-        | "schedule_list"
-        | "schedule_add"
-        | "schedule_cancel"
-        | "monitor_list"
-        | "monitor_cancel"
-        | "queue_pause"
-        | "file_share"
-        | "file_unshare"
-        | "worktree_list"
-        | "worktree_create"
-        | "worktree_switch"
-        | "task_list"
-        | "task_get" => true,
+        | "GET /v1"
+        | "GET /v1/artifacts"
+        | "GET /v1/artifacts/{artifact_id}"
+        | "GET /v1/decisions"
+        | "GET /v1/decisions/{decision_id}"
+        | "GET /v1/schedules"
+        | "GET /v1/monitors"
+        | "GET /v1/tasks"
+        | "GET /v1/tasks/{number}"
+        | "GET /v1/mcp/tools"
+        | "GET /v1/mcp/resources"
+        | "GET /v1/mcp/prompts"
+        | "POST /v1/questions"
+        | "POST /v1/queue/pause" => true,
         "browser_tabs" => args.get("action").is_none_or(|action| action == "list"),
         "browser_console" | "browser_network" | "browser_inspect" => args
             .get("reveal_secrets")
@@ -126,7 +108,6 @@ mod tests {
             "memory_delete",
             "mcp__typesense__change_cluster_data",
             "browser_act",
-            "monitor_add",
             "subagent_run",
             "workbench_spawn",
         ] {

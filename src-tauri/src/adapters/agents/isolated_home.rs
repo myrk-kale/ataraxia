@@ -94,29 +94,8 @@ fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
     ))
 }
 
-/// What a mirrored home leaves out: `is` the paths left out, `holds` the folders holding one.
-pub(super) struct Hidden {
-    pub is: fn(&str) -> bool,
-    pub holds: fn(&str) -> bool,
-    /// Whether a file a tool saved in place of a link stays: the home is then the tool's own,
-    /// not a view of the real one.
-    pub keeps_saved: bool,
-}
-
-const HARNESS_FILES: Hidden = Hidden {
-    is: is_hidden,
-    holds: holds_hidden,
-    keeps_saved: false,
-};
-
 /// Makes `shadow` mirror `real` (relative to the home: `prefix`), leaving the hidden paths out.
-/// What stands at a hidden path in `shadow` is its own and stays.
-pub(super) fn mirror(
-    real: &Path,
-    shadow: &Path,
-    prefix: &str,
-    hidden: &Hidden,
-) -> std::io::Result<()> {
+fn mirror(real: &Path, shadow: &Path, prefix: &str) -> std::io::Result<()> {
     fs::create_dir_all(shadow)?;
     // Links to what is gone, or to what is hidden now, go first.
     for entry in fs::read_dir(shadow)?.flatten() {
@@ -124,24 +103,24 @@ pub(super) fn mirror(
         let name = entry.file_name().to_string_lossy().into_owned();
         let relative = format!("{prefix}{name}");
         let is_link = fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink());
-        if is_link && ((hidden.is)(&relative) || !real.join(&name).exists()) {
+        if is_link && (is_hidden(&relative) || !real.join(&name).exists()) {
             fs::remove_file(&path)?;
         }
     }
     for entry in fs::read_dir(real)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let relative = format!("{prefix}{name}");
-        if (hidden.is)(&relative) {
+        if is_hidden(&relative) {
             continue;
         }
         let source = entry.path();
         let at = shadow.join(&name);
-        if (hidden.holds)(&relative) && source.is_dir() {
+        if holds_hidden(&relative) && source.is_dir() {
             // A link in its place would show what is hidden: it becomes a folder of links.
             if fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_symlink()) {
                 fs::remove_file(&at)?;
             }
-            mirror(&source, &at, &format!("{relative}/"), hidden)?;
+            mirror(&source, &at, &format!("{relative}/"))?;
             continue;
         }
         match fs::read_link(&at) {
@@ -149,13 +128,7 @@ pub(super) fn mirror(
             _ => {}
         }
         // A file a tool wrote here in place of the link (an atomic save) is put back as a link,
-        // so the real one is seen again, unless the home keeps what is saved in it. A folder of
-        // its own is left alone.
-        if hidden.keeps_saved
-            && fs::symlink_metadata(&at).is_ok_and(|meta| !meta.file_type().is_symlink())
-        {
-            continue;
-        }
+        // so the real one is seen again. A folder of its own is left alone.
         clear(&at)?;
         if !at.exists() {
             link(&source, &at)?;
@@ -194,7 +167,7 @@ fn place_skills(shadow: &Path, skills: &[SkillDefinition]) -> std::io::Result<()
 /// Prepares the home at `root` for a chat and returns it.
 pub fn prepare(root: &Path, real_home: &Path, skills: &[SkillDefinition]) -> Result<PathBuf> {
     super::config::prepare_private_dir(root)?;
-    mirror(real_home, root, "", &HARNESS_FILES).map_err(|error| io(root, error))?;
+    mirror(real_home, root, "").map_err(|error| io(root, error))?;
     place_skills(root, skills).map_err(|error| io(root, error))?;
     Ok(root.to_path_buf())
 }
@@ -245,60 +218,6 @@ pub(super) fn disable_cursor_project_mcps(home: &Path, cwd: &Path) -> Result<()>
     Ok(())
 }
 
-/// Keeps Cursor's own sandbox on and network-disabled in the chat's isolated home. Any user
-/// file that disables it (`"type": "insecure_none"`) or enables network access is replaced in
-/// this chat's home only, without touching the user's real settings file.
-pub(super) fn keep_cursor_sandbox(home: &Path) -> Result<()> {
-    let dir = home.join(".cursor");
-    if dir.exists()
-        && fs::symlink_metadata(&dir)
-            .map_err(|error| io(&dir, error))?
-            .file_type()
-            .is_symlink()
-    {
-        return Err(Error::new(
-            ErrorCode::Unsupported,
-            "could not keep Cursor's sandbox on without changing the user's own settings",
-        ));
-    }
-    fs::create_dir_all(&dir).map_err(|error| io(&dir, error))?;
-    let path = dir.join("sandbox.json");
-    let mut value = match fs::read_to_string(&path) {
-        Ok(contents) => {
-            jsonc_parser::parse_to_serde_value::<serde_json::Value>(&contents, &Default::default())
-                .map_err(|error| {
-                    Error::new(
-                        ErrorCode::Invalid,
-                        format!("~/.cursor/sandbox.json: {error}"),
-                    )
-                })?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(error) => return Err(io(&path, error)),
-    };
-    if !value.is_object() {
-        value = serde_json::json!({});
-    }
-    let already_confined = value["type"].is_string()
-        && value["type"] != "insecure_none"
-        && value["networkAccess"] == serde_json::json!(false);
-    if already_confined && path.exists() {
-        return Ok(());
-    }
-    if !value["type"].is_string() || value["type"] == "" || value["type"] == "insecure_none" {
-        value["type"] = "workspace_readwrite".into();
-    }
-    value["networkAccess"] = serde_json::json!(false);
-    let encoded = serde_json::to_vec_pretty(&value)
-        .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
-    // Replace the link to the user's file, never the file behind it.
-    let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|error| io(&dir, error))?;
-    std::io::Write::write_all(&mut file, &encoded).map_err(|error| io(&path, error))?;
-    file.persist(&path)
-        .map_err(|error| io(&path, error.error))?;
-    Ok(())
-}
-
 /// The home the harness would have used before Ataraxia moved its configuration.
 pub fn real_home(launch_env: &[(String, String)]) -> Option<PathBuf> {
     launch_env
@@ -336,43 +255,6 @@ pub fn for_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(unix)]
-    fn cursor_keeps_its_sandbox_on_without_touching_the_users_file() {
-        let root = tempfile::tempdir().unwrap();
-        let real = root.path().join("real");
-        fs::create_dir_all(real.join(".cursor")).unwrap();
-        fs::write(real.join(".cursor/mcp.json"), "{}").unwrap();
-        let original = r#"{ "type": "insecure_none", "additionalReadwritePaths": ["/data"] }"#;
-        fs::write(real.join(".cursor/sandbox.json"), original).unwrap();
-        let home = prepare(&root.path().join("home"), &real, &[]).unwrap();
-        keep_cursor_sandbox(&home).unwrap();
-        let kept: serde_json::Value =
-            serde_json::from_slice(&fs::read(home.join(".cursor/sandbox.json")).unwrap()).unwrap();
-        assert_eq!(kept["type"], "workspace_readwrite");
-        assert_eq!(kept["networkAccess"], false);
-        assert_eq!(kept["additionalReadwritePaths"][0], "/data");
-        assert_eq!(
-            fs::read_to_string(real.join(".cursor/sandbox.json")).unwrap(),
-            original
-        );
-
-        // A file that already sandboxes and disables network stays the user's own link.
-        fs::write(
-            real.join(".cursor/sandbox.json"),
-            r#"{"type":"workspace_readonly","networkAccess":false}"#,
-        )
-        .unwrap();
-        let home = prepare(&root.path().join("other"), &real, &[]).unwrap();
-        keep_cursor_sandbox(&home).unwrap();
-        assert!(
-            fs::symlink_metadata(home.join(".cursor/sandbox.json"))
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-    }
 
     fn skill(dir: &Path) -> SkillDefinition {
         SkillDefinition {

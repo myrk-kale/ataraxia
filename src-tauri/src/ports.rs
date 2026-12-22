@@ -34,30 +34,22 @@ impl std::fmt::Debug for ApiAccess {
     }
 }
 
-/// What Ataraxia's contextual evaluator decided for an action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReviewOutcome {
-    /// Safe to run without asking the developer.
-    Allow,
-    /// Refused by a deny rule or by the classifier, with the reason.
-    Block(String),
-    /// Needs the developer (an ask rule, no verdict, or reviewer unavailable).
-    Ask(String),
-}
-
-/// Evaluates an agent action when the harness has no native evaluator for it (Cursor/Grok Build
-/// and OpenCode commands outside the sandbox, and external MCP calls for Antigravity, Cursor and
-/// OpenCode).
+/// Decides a permission request the rules could not settle, for a harness with no reviewer of
+/// its own. It may only vouch for a request: anything else goes to the person.
 pub trait PermissionReviewer: Send + Sync {
+    /// Whether the request is safe to allow without asking. Blocks until it has an answer.
+    fn review(&self, session_id: SessionId, request: &str) -> bool;
     fn review_action(
         &self,
-        session_id: SessionId,
-        action: &crate::evaluator::action::Action,
-        cwd: Option<&std::path::Path>,
-    ) -> ReviewOutcome;
-    /// Gets the reviewer helper of a chat ready, so its first request does not pay startup time.
+        _session_id: SessionId,
+        _action: &crate::evaluator::action::Action,
+        _cwd: Option<&std::path::Path>,
+    ) -> std::result::Result<(), String> {
+        Err("The contextual reviewer is unavailable.".into())
+    }
+    /// Gets the reviewer of a chat ready, so its first request is not the one that waits for it.
     fn warm(&self, _session_id: SessionId) {}
-    /// The chat's agent is gone: the reviewer helper of that chat goes with it.
+    /// The chat's agent is gone: the reviewer of that chat goes with it.
     fn close(&self, _session_id: SessionId) {}
 }
 
@@ -116,23 +108,6 @@ pub trait ApiGateway: Send + Sync {
 pub trait AgentRuntime: Send + Sync {
     fn providers(&self) -> Vec<ProviderDescriptor>;
     fn capabilities(&self, provider: ProviderKind) -> Result<CapabilityMatrix>;
-
-    fn run_outside_sandbox(
-        &self,
-        _session: SessionId,
-        _command: &str,
-        _directory: &Path,
-    ) -> Result<serde_json::Value> {
-        Err(Error::new(
-            ErrorCode::Unsupported,
-            "Sandbox command unavailable",
-        ))
-    }
-
-    /// Ataraxia's own data/config folder, kept unreadable inside sandboxed commands.
-    fn config_dir(&self) -> Option<PathBuf> {
-        None
-    }
 
     /// Local and remote MCP servers attached to live agent processes.
     fn mcp_processes(&self) -> Result<Vec<McpProcessInfo>> {
@@ -408,26 +383,10 @@ pub trait Git: Send + Sync {
         unsupported("list_remote_branches")
     }
 
-    /// Every URL each remote fetches from or pushes to, as `(remote, url)` pairs.
-    fn remote_urls(&self, _worktree: &Path) -> Result<Vec<(String, String)>> {
-        unsupported("remote_urls")
-    }
-
     /// Brings the branches of every remote up to date. Never asks for a password: one that is
     /// needed is an error.
     fn fetch(&self, _worktree: &Path) -> Result<()> {
         unsupported("fetch")
-    }
-
-    /// The repository's default branch (`main`, `master`, or the first local branch).
-    fn default_branch(&self, worktree: &Path) -> Option<String> {
-        let branches = self.list_branches(worktree).ok()?;
-        for preferred in ["main", "master"] {
-            if branches.iter().any(|b| b.name == preferred) {
-                return Some(preferred.to_string());
-            }
-        }
-        branches.into_iter().next().map(|b| b.name)
     }
 
     /// Open an existing branch, or create one at start, in a separate checkout.
@@ -655,14 +614,6 @@ pub trait Store: Send + Sync {
     fn list_sessions(&self, repository_id: RepositoryId) -> Result<Vec<ChatSession>>;
     fn get_session(&self, id: SessionId) -> Result<Option<ChatSession>>;
     fn touch_session(&self, id: SessionId, opened_at: &str) -> Result<()>;
-    /// Moves a chat to another worktree (and repository when switching across workspace members).
-    fn update_session_worktree(
-        &self,
-        id: SessionId,
-        repository_id: RepositoryId,
-        worktree_id: WorktreeId,
-        updated_at: &str,
-    ) -> Result<()>;
     /// Renames a chat.
     fn update_session_title(&self, id: SessionId, title: &str) -> Result<()>;
     /// Removes a chat with its messages, subagents, checkpoints, decisions, diagrams and the
@@ -1055,13 +1006,10 @@ pub trait InsightStore: Send + Sync {
 #[serde(rename_all = "camelCase")]
 pub struct PtySpawnRequest {
     pub tab: u32,
-    pub workspace_id: WorkspaceId,
     pub worktree_id: WorktreeId,
     pub cwd: PathBuf,
     pub cols: u16,
     pub rows: u16,
-    /// The terminal is the workspace's: its shell runs in the workspace sandbox.
-    pub sandbox: WorkspaceSandbox,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1099,7 +1047,7 @@ mod base64_bytes {
 /// Native PTY host: one shell per tab in a workspace checkout.
 pub trait PtyHost: Send + Sync {
     fn supported(&self) -> bool;
-    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32>;
+    fn tabs(&self, worktree: WorktreeId) -> Vec<u32>;
     fn ensure_session(&self, req: PtySpawnRequest) -> Result<PtyEnsureResponse>;
     fn write(&self, id: &PtySessionId, bytes: &[u8]) -> Result<()>;
     fn resize(&self, id: &PtySessionId, cols: u16, rows: u16) -> Result<()>;
@@ -1196,31 +1144,10 @@ pub trait EngineEvents: Send + Sync {
     fn popup(&self, from: crate::domain::browser::TabId, url: &str);
 }
 
-/// The workspace sandbox, where `run_outside_sandbox`, the monitors and the workspace terminal
-/// run: the folders it writes, its own home, which keeps the CLI logins made in the workspace
-/// terminal, and what stays unreadable in it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceSandbox {
-    pub folders: Vec<PathBuf>,
-    pub home: PathBuf,
-    pub denied_read: Vec<PathBuf>,
-}
-
 /// Runs shell commands outside the agents, for the monitors.
 pub trait Shell: Send + Sync {
     /// Starts `command` in `cwd` and returns at once.
     fn spawn(&self, command: &str, cwd: &std::path::Path) -> Result<Box<dyn ShellJob>>;
-
-    /// Starts `command` in the workspace sandbox `sandbox`.
-    fn spawn_confined(
-        &self,
-        command: &str,
-        cwd: &std::path::Path,
-        _sandbox: &WorkspaceSandbox,
-    ) -> Result<Box<dyn ShellJob>> {
-        self.spawn(command, cwd)
-    }
 }
 
 /// A command that is running, or has run.

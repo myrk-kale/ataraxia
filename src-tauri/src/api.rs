@@ -378,14 +378,6 @@ pub trait McpServers: Send + Sync {
     ) -> std::result::Result<Value, String>;
 }
 
-/// Lets a chat's agent list, create (via parhel) and switch its own active worktree/branch,
-/// enforcing per-chat isolation and never working in the main worktree.
-pub trait WorktreeControl: Send + Sync {
-    fn list(&self, session: SessionId, args: &Value) -> Result<Value>;
-    fn create(&self, session: SessionId, args: &Value) -> Result<Value>;
-    fn switch(&self, session: SessionId, args: &Value) -> Result<Value>;
-}
-
 /// Files an agent can put on offer on the local file server.
 pub trait FileSharing: Send + Sync {
     /// Offers a file. The path is already vetted: canonical, a file, and one the chat may publish.
@@ -420,7 +412,6 @@ pub struct ApiService {
     workbench: Option<Arc<dyn Workbench>>,
     plan_execute: Option<Arc<dyn PlanExecute>>,
     subagents: Option<Arc<dyn Subagents>>,
-    worktrees: Option<Arc<dyn WorktreeControl>>,
     files: Option<Arc<dyn FileSharing>>,
     browser: Option<Arc<dyn Browsing>>,
     mcp_servers: Option<Arc<dyn McpServers>>,
@@ -445,7 +436,6 @@ impl ApiService {
             workbench: None,
             plan_execute: None,
             subagents: None,
-            worktrees: None,
             files: None,
             browser: None,
             mcp_servers: None,
@@ -492,9 +482,8 @@ impl ApiService {
             .ok_or_else(|| ApiError::forbidden("The contextual reviewer is unavailable."))?;
         let action = crate::evaluator::action::Action::from_tool_call(tool, args.clone());
         match reviewer.review_action(self.scope, &action, None) {
-            crate::ports::ReviewOutcome::Allow => Ok(()),
-            crate::ports::ReviewOutcome::Block(reason)
-            | crate::ports::ReviewOutcome::Ask(reason) => Err(ApiError::forbidden(format!(
+            Ok(()) => Ok(()),
+            Err(reason) => Err(ApiError::forbidden(format!(
                 "Action refused by Ataraxia's evaluator: {reason}\n{}",
                 crate::evaluator::REFUSAL_GUIDANCE,
             ))),
@@ -615,11 +604,6 @@ impl ApiService {
 
     pub fn with_files(mut self, files: Option<Arc<dyn FileSharing>>) -> Self {
         self.files = files;
-        self
-    }
-
-    pub fn with_worktrees(mut self, worktrees: Option<Arc<dyn WorktreeControl>>) -> Self {
-        self.worktrees = worktrees;
         self
     }
 
@@ -782,18 +766,6 @@ impl ApiService {
         }
     }
 
-    fn host_shell_available(&self) -> bool {
-        self.allow_write
-            && !self.gateway
-            && self.runtime.as_ref().and_then(Weak::upgrade).is_some()
-            && self
-                .db
-                .get_session(self.scope)
-                .ok()
-                .flatten()
-                .is_some_and(|chat| chat.kind == crate::domain::SessionKind::Chat)
-    }
-
     fn run_app_tool(&self, name: &str, args: &Value, write: bool) -> ApiResult<Value> {
         if write {
             self.require_write()?;
@@ -801,32 +773,6 @@ impl ApiService {
         self.session_arg(args)?;
         let now = now_rfc3339()?;
         match name {
-            "run_outside_sandbox" => {
-                if !self.host_shell_available() {
-                    return Err(ApiError::forbidden(
-                        "Sandbox command unavailable for this chat.",
-                    ));
-                }
-                if !args.as_object().is_some_and(|fields| fields.len() == 2) {
-                    return Err(ApiError::invalid(
-                        "Only command and directory are accepted.",
-                    ));
-                }
-                let runtime = self
-                    .runtime
-                    .as_ref()
-                    .and_then(Weak::upgrade)
-                    .ok_or_else(|| ApiError::forbidden("Chat is no longer running."))?;
-                runtime
-                    .run_outside_sandbox(
-                        self.scope,
-                        required_text(args, "command")?,
-                        std::path::Path::new(required_text(args, "directory")?),
-                    )
-                    .map_err(|e| {
-                        ApiError::forbidden(format!("{e}\n{}", crate::evaluator::REFUSAL_GUIDANCE))
-                    })
-            }
             "artifact_list" => {
                 let session = self.session_arg(args)?;
                 let kind = match args.get("kind").and_then(Value::as_str) {
@@ -1436,7 +1382,6 @@ struct ServerInner {
     workbench: std::sync::OnceLock<Arc<dyn Workbench>>,
     plan_execute: std::sync::OnceLock<Arc<dyn PlanExecute>>,
     subagents: std::sync::OnceLock<Arc<dyn Subagents>>,
-    worktrees: std::sync::OnceLock<Arc<dyn WorktreeControl>>,
     files: std::sync::OnceLock<Arc<dyn FileSharing>>,
     browser: std::sync::OnceLock<Arc<dyn Browsing>>,
     runtime: std::sync::OnceLock<Weak<dyn AgentRuntime>>,
@@ -1501,7 +1446,6 @@ impl ApiServer {
             workbench: std::sync::OnceLock::new(),
             plan_execute: std::sync::OnceLock::new(),
             subagents: std::sync::OnceLock::new(),
-            worktrees: std::sync::OnceLock::new(),
             files: std::sync::OnceLock::new(),
             browser: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
@@ -1553,11 +1497,6 @@ impl ApiServer {
     /// Lets a chat's agent call on agents of other harnesses.
     pub fn set_subagents(&self, subagents: Arc<dyn Subagents>) {
         let _ = self.inner.subagents.set(subagents);
-    }
-
-    /// Lets a chat's agent list, create (via parhel) and switch its own worktree/branch.
-    pub fn set_worktrees(&self, worktrees: Arc<dyn WorktreeControl>) {
-        let _ = self.inner.worktrees.set(worktrees);
     }
 
     /// Lets agents drive the built-in browser.
@@ -1923,7 +1862,6 @@ fn respond(
         .with_workbench(inner.workbench.get().cloned())
         .with_plan_execute(inner.plan_execute.get().cloned())
         .with_subagents(inner.subagents.get().cloned())
-        .with_worktrees(inner.worktrees.get().cloned())
         .with_files(inner.files.get().cloned())
         .with_browser(inner.browser.get().cloned())
         .with_mcp_servers(inner.mcp_hub.get().cloned())
@@ -3620,49 +3558,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn host_shell_is_scoped_to_writable_opencode_chats_and_needs_a_live_turn() {
-        struct Events;
-        impl crate::ports::EventSink for Events {
-            fn emit_agent(&self, _: crate::domain::AgentEvent) {}
-        }
-        let (db, a, ..) = seeded();
-        let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
-        let (helper, _) = chat_in_workspace(&db, a, SessionKind::Analysis, None);
-        for id in [chat, helper] {
-            db.update_session_provider(id, ProviderKind::OpenCode, "2026-12-18T00:00:00Z")
-                .unwrap();
-        }
-        let server = start(&db);
-        let runtime: Arc<dyn AgentRuntime> = Arc::new(crate::adapters::agents::AgentHost::new(
-            db.clone(),
-            Arc::new(Events),
-        ));
-        server.set_runtime(&runtime);
-        for (id, write, expected) in [
-            (chat, true, true),
-            (chat, false, false),
-            (helper, true, false),
-            (a, true, true),
-        ] {
-            let token = server.issue_token(id, write).token;
-            let answer = rpc(&server, &token, 1, "tools/list", json!({}));
-            let listed = answer.body["result"]["tools"].as_array().unwrap();
-            assert_eq!(
-                listed.iter().any(|t| t["name"] == "run_outside_sandbox"),
-                expected
-            );
-            assert!(!listed.iter().any(|t| t["name"] == "list_allowed_clis"));
-            let (_, failed) = tool_call(
-                &server,
-                &token,
-                "run_outside_sandbox",
-                json!({"command":"whoami","directory":std::env::temp_dir()}),
-            );
-            assert!(failed);
-        }
-    }
-
-    #[test]
     fn cursor_can_ask_through_mcp_and_http_and_receive_the_chat_answer() {
         use crate::adapters::agents::{AgentHost, CursorBackend};
         use crate::domain::{AgentEvent, PermissionDecision};
@@ -4004,14 +3899,17 @@ pub(crate) mod tests {
         #[derive(Default)]
         struct Reviewer(Mutex<Vec<Action>>);
         impl crate::ports::PermissionReviewer for Reviewer {
+            fn review(&self, _: SessionId, _: &str) -> bool {
+                false
+            }
             fn review_action(
                 &self,
                 _: SessionId,
                 action: &Action,
                 _: Option<&std::path::Path>,
-            ) -> crate::ports::ReviewOutcome {
+            ) -> std::result::Result<(), String> {
                 self.0.lock().push(action.clone());
-                crate::ports::ReviewOutcome::Block("outside the approved scope".into())
+                Err("outside the approved scope".into())
             }
         }
         let (db, other, ..) = seeded();
@@ -5058,7 +4956,6 @@ pub(crate) mod tests {
             a,
             &[crate::domain::ChatItem::Message(
                 crate::domain::ChatMessage {
-                    developer_authored: false,
                     id: "request".into(),
                     role: crate::domain::ChatRole::User,
                     text: "Generate decisions".into(),

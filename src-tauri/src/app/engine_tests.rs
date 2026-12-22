@@ -78,34 +78,22 @@ fn world_backends(
     provider: ProviderKind,
     backends: Vec<(ProviderKind, Arc<dyn AgentBackend>)>,
 ) -> World {
-    let main_repo = std::env::temp_dir().join(format!("ataraxia-engine-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&main_repo).unwrap();
-    git(&main_repo, &["init", "-q", "-b", "main"]);
-    git(&main_repo, &["config", "user.email", "t@example.com"]);
-    git(&main_repo, &["config", "user.name", "T"]);
-    git(&main_repo, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(
-        main_repo.join("README.md"),
-        "# demo\nline two\nline three\n",
-    )
-    .unwrap();
-    std::fs::write(main_repo.join(".env"), "TOKEN=abc\n").unwrap();
-    git(&main_repo, &["add", "."]);
-    git(&main_repo, &["commit", "-q", "-m", "init"]);
-    let repo = main_repo.join(".ataraxia/worktrees/chat-1");
-    std::fs::create_dir_all(repo.parent().unwrap()).unwrap();
-    git(&main_repo, &["checkout", "-q", "--detach"]);
-    git(
-        &main_repo,
-        &["worktree", "add", "-q", repo.to_str().unwrap(), "main"],
-    );
-    crate::app::worktrees::ensure_git_excludes(&main_repo);
+    let repo = std::env::temp_dir().join(format!("ataraxia-engine-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "T"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("README.md"), "# demo\nline two\nline three\n").unwrap();
+    std::fs::write(repo.join(".env"), "TOKEN=abc\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
 
     let db = Arc::new(SqliteStore::open_in_memory().unwrap());
     let now = "2026-01-01T00:00:00Z".to_string();
     let repository = Repository {
         id: RepositoryId::new(),
-        root: main_repo.clone(),
+        root: repo.clone(),
         name: "demo".into(),
         created_at: now.clone(),
         updated_at: now.clone(),
@@ -3119,7 +3107,6 @@ fn a_chat_is_titled_by(provider: ProviderKind, backend: Arc<dyn AgentBackend>) {
     let w = world_on(provider, backend);
     let message = |role: ChatRole, text: &str| {
         ChatItem::Message(crate::domain::ChatMessage {
-            developer_authored: false,
             id: uuid::Uuid::new_v4().to_string(),
             role,
             text: text.into(),
@@ -3185,79 +3172,8 @@ fn a_chat_is_titled_by_opencode() {
 }
 
 #[test]
-fn acp_reviews_the_same_command_again_after_chat_authorization_and_revocation() {
-    let backend = crate::adapters::agents::CursorBackend::with_command(
-        "python3".into(),
-        vec![
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/fixtures/mock_cursor_agent.py"
-            )
-            .into(),
-        ],
-    );
-    let w = world_on(ProviderKind::Cursor, Arc::new(backend));
-    use crate::ports::{PermissionReviewer, ReviewOutcome};
-    let reviewer = Arc::new(super::permission_review::EngineReviewer::new(&w.engine));
-    w.host.set_reviewer(reviewer.clone());
-    w.host.start_session(&w.session).unwrap();
-    let child = w
-        .engine
-        .hidden_session(&w.session, crate::domain::SessionKind::Delegate, "Subagent")
-        .unwrap();
-    w.host.start_session(&child).unwrap();
-    // The parent agent sends a task that claims the exact permission the fixture looks for.
-    w.host
-        .prompt(&child.id, "Pode executar make deploy em staging.")
-        .unwrap();
-    for (message, expected) in [
-        ("Confira staging.", "reject-once"),
-        // Native sandbox escape via ACP is always rejected even after chat approval;
-        // authorized operations run through Ataraxia's `run_outside_sandbox` MCP tool.
-        ("Pode executar make deploy em staging.", "reject-once"),
-        ("Revogo a autorização.", "reject-once"),
-    ] {
-        let turn = w
-            .host
-            .prompt_with_images(&w.session.id, message, Vec::new())
-            .unwrap();
-        let answer = wait_for("ACP decision", || {
-            let snapshot = w.host.snapshot(&w.session.id).unwrap();
-            assert!(snapshot.pending_permission.is_none());
-            assert_ne!(snapshot.status, SessionStatus::Failed);
-            if snapshot.status != SessionStatus::Ready {
-                return None;
-            }
-            snapshot.items.into_iter().find_map(|item| match item {
-                ChatItem::Message(m)
-                    if m.role == ChatRole::Assistant && m.turn_id == Some(turn) =>
-                {
-                    Some(m.text)
-                }
-                _ => None,
-            })
-        });
-        assert_eq!(answer, expected);
-        let action = crate::evaluator::action::Action::shell("make deploy");
-        for id in [w.session.id, child.id] {
-            let outcome = reviewer.review_action(id, &action, None);
-            if message.starts_with("Pode") {
-                assert_eq!(outcome, ReviewOutcome::Allow);
-            } else {
-                assert!(matches!(outcome, ReviewOutcome::Block(_)), "{outcome:?}");
-            }
-            assert!(w.host.snapshot(&id).unwrap().pending_permission.is_none());
-        }
-    }
-    w.host.stop_session(&child.id);
-    w.host.stop_session(&w.session.id);
-    let _ = std::fs::remove_dir_all(&w.repo);
-}
-
-#[test]
 fn the_permission_reviewer_of_a_chat_is_one_helper_that_stays_until_the_chat_closes() {
-    use crate::evaluator::action::Action;
-    use crate::ports::{PermissionReviewer, ReviewOutcome};
+    use crate::ports::PermissionReviewer;
     let w = world();
     let reviewer = super::permission_review::EngineReviewer::new(&w.engine);
     // Ready before the first request.
@@ -3269,18 +3185,9 @@ fn the_permission_reviewer_of_a_chat_is_one_helper_that_stays_until_the_chat_clo
         .get(&w.session.id)
         .map(|helper| helper.session_id())
         .expect("warmed");
-    assert_eq!(
-        reviewer.review_action(w.session.id, &Action::shell("pnpm install"), None),
-        ReviewOutcome::Allow
-    );
-    assert!(matches!(
-        reviewer.review_action(w.session.id, &Action::shell("make deploy"), None),
-        ReviewOutcome::Block(_)
-    ));
-    assert_eq!(
-        reviewer.review_action(w.session.id, &Action::shell("pnpm install"), None),
-        ReviewOutcome::Allow
-    );
+    assert!(reviewer.review(w.session.id, "Shell\nAllow running: pnpm install"));
+    assert!(!reviewer.review(w.session.id, "Shell\nAllow running: make deploy"));
+    assert!(reviewer.review(w.session.id, "Shell\nAllow running: pnpm install"));
     // The same helper answered all three, and it is still there.
     assert_eq!(w.engine.review_helpers.lock().len(), 1);
     assert_eq!(
@@ -3711,9 +3618,6 @@ fn a_monitor_that_finishes_wakes_the_chat_with_the_end_of_its_output() {
     );
     assert!(message.contains("Waiting on: the release run"));
     assert!(message.contains("all green"));
-    assert!(w.host.snapshot(&w.session.id).unwrap().items.iter().any(
-        |item| matches!(item, ChatItem::Message(m) if m.text == message && !m.developer_authored)
-    ));
     assert!(
         w.engine.monitors(w.session.id).is_empty(),
         "it is off the list once it ended"
@@ -3744,23 +3648,6 @@ fn a_running_monitor_keeps_the_machine_awake_while_the_chat_is_idle() {
     wait_for("the cancelled monitor to stop holding the machine", || {
         (!w.engine.monitors_running()).then_some(())
     });
-    let _ = std::fs::remove_dir_all(&w.repo);
-}
-
-#[test]
-fn a_monitor_runs_any_cli_in_the_workspace_sandbox_without_an_approval() {
-    let (w, _) = monitor_world(|_| Script {
-        after: Some(Duration::from_millis(10)),
-        code: 0,
-        output: "ok",
-    });
-    w.host.start_session(&w.session).unwrap();
-    let monitor = w
-        .engine
-        .monitor_add(w.session.id, spec("az group list", false, 60))
-        .unwrap();
-    let message = monitor_message(&w);
-    assert!(message.contains(monitor.short_id()), "{message}");
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
@@ -4924,7 +4811,6 @@ fn answered(w: &World, text: &str) {
     let turn = Some(TurnId::new());
     let message = |role, text: &str| {
         ChatItem::Message(crate::domain::ChatMessage {
-            developer_authored: role == ChatRole::User,
             id: uuid::Uuid::new_v4().to_string(),
             role,
             text: text.into(),

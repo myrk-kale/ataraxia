@@ -1,4 +1,4 @@
-//! Commands for the automation rules the developer edits in Settings.
+//! Commands for the automation rules the developer writes in Settings.
 
 use serde_json::Value;
 

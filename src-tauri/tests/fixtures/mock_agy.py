@@ -19,7 +19,6 @@ SESSION = "agy-mock-session"
 STATE = {"model": "gemini-4-hydrogen", "thought_level": "high", "mode": "default", "mcp": []}
 NO_PLAN = "--no-plan" in sys.argv
 NO_AUTO = "--no-auto" in sys.argv
-NO_ACCEPT_EDITS = "--no-accept-edits" in sys.argv
 SIGNED_OUT = "--signed-out" in sys.argv
 
 
@@ -31,9 +30,8 @@ def send(frame):
 
 def config_options():
     modes = [{"value": "default", "name": "Default",
-              "description": "Ask before edits and commands, per your permission settings."}]
-    if not NO_ACCEPT_EDITS:
-        modes.append({"value": "accept-edits", "name": "Accept edits"})
+              "description": "Ask before edits and commands, per your permission settings."},
+             {"value": "accept-edits", "name": "Accept edits"}]
     if not NO_AUTO:
         modes.append({"value": "auto", "name": "Auto"})
     if not NO_PLAN:
@@ -106,8 +104,6 @@ def main():
                      {"serverName": "ataraxia", "toolName": "memory_search", "arguments": {}}),
                     (None, "other", "MCP Tool memory_search", {"query": "probe"}),
                     ("run_command", "execute", "printf probe", {"CommandLine": "printf probe"}),
-                    ("run_command", "execute", "gh pr create",
-                     {"CommandLine": "gh pr create", "BypassSandbox": True}),
                 ]
                 for index, (name, kind, title, args) in enumerate(cases):
                     tool_call = {"toolCallId": str(index), "kind": kind, "title": title, "rawInput": args}

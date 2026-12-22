@@ -12,7 +12,6 @@ A prompt addressed to the child session answers under the child's own session id
 """
 import datetime
 import json
-import os
 import sys
 
 SESSION = "ses_mock"
@@ -171,18 +170,6 @@ def main():
                 update({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Consider "}})
                 update({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "this"}})
                 chunk("Answer")
-                send({"id": frame["id"], "result": {"stopReason": "end_turn"}})
-            elif text == "native shell":
-                config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
-                assert {"action": "shell", "resource": "*", "effect": "deny"} in config["permissions"]
-                send({"id": 100, "method": "session/request_permission", "params": {
-                    "sessionId": SESSION,
-                    "toolCall": {"toolCallId": "shell_1", "title": "shell", "kind": "execute",
-                                 "rawInput": {"command": "git status", "sandbox": True}},
-                    "options": [{"optionId": "once", "kind": "allow_once"},
-                                {"optionId": "reject", "kind": "reject_once"}]}})
-                answer = wait_for(lambda f: f.get("id") == 100 and "method" not in f)
-                chunk(answer["result"]["outcome"]["optionId"])
                 send({"id": frame["id"], "result": {"stopReason": "end_turn"}})
             elif text.startswith("tool"):
                 run_tool(frame["id"])

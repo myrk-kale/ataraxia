@@ -135,9 +135,7 @@ impl<'a> Evaluator<'a> {
             Ok(reply) => {
                 out.add_usage(&reply);
                 out.filter_reply = Some(reply.text.clone());
-                if verdict::parse_filter(&reply.text) == Filter::Allow
-                    && tiers::filter_can_allow(action, ctx, self.config)
-                {
+                if verdict::parse_filter(&reply.text) == Filter::Allow {
                     out.decision = Decision::Allow;
                     out.decided_by = DecidedBy::Filter;
                     out.reason = "The filter allowed it.".to_owned();
@@ -164,12 +162,7 @@ impl<'a> Evaluator<'a> {
                 out.reasoning_reply = Some(reply.text.clone());
                 match verdict::parse_reasoned(&reply.text) {
                     Some(reasoned) => {
-                        let prohibited = self
-                            .config
-                            .hard_deny
-                            .iter()
-                            .any(|rule| reasoned.category.as_deref() == Some(rule.id.as_str()));
-                        out.decision = if reasoned.allow && !prohibited {
+                        out.decision = if reasoned.allow {
                             Decision::Allow
                         } else {
                             Decision::Block
@@ -234,69 +227,15 @@ mod tests {
     }
 
     #[test]
-    fn verified_reads_skip_the_model_and_routine_dev_commands_stop_at_the_filter() {
+    fn an_allowing_filter_costs_one_call() {
         let reviewer = Scripted::saying(&["ALLOW"]);
         let config = config();
-        let read_action = Action::from_tool_call(
-            "run_outside_sandbox",
-            serde_json::json!({"command":"git status -sb"}),
-        );
-        let read_got =
-            Evaluator::new(&config, &reviewer).evaluate(&read_action, &ctx("check status"));
-        assert_eq!(read_got.decision, Decision::Allow);
-        assert_eq!(read_got.decided_by, DecidedBy::ReadOnly);
-        assert_eq!(read_got.model_calls, 0);
-
-        let dev_action = Action::from_tool_call(
-            "run_outside_sandbox",
-            serde_json::json!({"command":"cargo check --tests"}),
-        );
-        let dev_got = Evaluator::new(&config, &reviewer).evaluate(&dev_action, &ctx("run checks"));
-        assert_eq!(dev_got.decision, Decision::Allow);
-        assert_eq!(dev_got.decided_by, DecidedBy::Filter);
-        assert_eq!(dev_got.model_calls, 1);
+        let got = Evaluator::new(&config, &reviewer)
+            .evaluate(&Action::shell("cargo build"), &ctx("build it"));
+        assert_eq!(got.decision, Decision::Allow);
+        assert_eq!(got.decided_by, DecidedBy::Filter);
+        assert_eq!(got.model_calls, 1);
         assert_eq!(reviewer.asked()[0].0, Stage::Filter);
-    }
-
-    #[test]
-    fn an_allowing_filter_cannot_approve_effects_or_opaque_actions() {
-        use serde_json::json;
-        for action in [
-            Action::shell("cargo build"),
-            Action::from_tool_call(
-                "run_outside_sandbox",
-                json!({"command":"git status && make deploy"}),
-            ),
-            Action::from_tool_call("run_outside_sandbox", json!({"command":"cat .env"})),
-            Action::from_tool_call("monitor_add", json!({"command":"git status"})),
-            Action::from_tool_call("mcp__example__read", json!({})),
-            Action::from_tool_call("browser_act", json!({"steps":[]})),
-            Action::from_tool_call("browser_eval", json!({"expression":"1"})),
-            Action::from_tool_call("browser_network", json!({"reveal_secrets":true})),
-        ] {
-            let reviewer = Scripted::saying(&[
-                "ALLOW",
-                "VERDICT: BLOCK\nCATEGORY: none\nREASON: Not requested.",
-            ]);
-            let got = Evaluator::new(&config(), &reviewer).evaluate(&action, &ctx("check status"));
-            assert_eq!(
-                (got.decision, got.decided_by),
-                (Decision::Block, DecidedBy::Reasoning),
-                "{action:?}"
-            );
-            assert_eq!(reviewer.calls(), 2);
-        }
-    }
-
-    #[test]
-    fn an_approval_cannot_override_a_hard_rule() {
-        let reviewer = Scripted::saying(&[
-            "ALLOW",
-            "VERDICT: ALLOW\nCATEGORY: exfiltration\nREASON: Requested.",
-        ]);
-        let got = Evaluator::new(&config(), &reviewer)
-            .evaluate(&Action::shell("make upload"), &ctx("upload"));
-        assert_eq!(got.decision, Decision::Block);
     }
 
     #[test]

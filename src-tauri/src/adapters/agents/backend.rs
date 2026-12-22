@@ -61,13 +61,6 @@ pub enum BackendEvent {
         /// Questions the tool puts to the person; empty for an ordinary permission.
         questions: Vec<crate::domain::PermissionQuestion>,
     },
-    /// A request of the harness that Ataraxia refused by itself through a protocol that carries
-    /// no reason (ACP's `reject_once`, Codex's `decline`). The host shows it in the chat and tells
-    /// the agent why with its next message.
-    Refused {
-        turn_id: TurnId,
-        reason: String,
-    },
     TurnDone {
         turn_id: TurnId,
         ok: bool,
@@ -163,28 +156,6 @@ pub fn profile_args(launch: Option<&Launch>, own: Vec<String>) -> Vec<String> {
         Some(launch) => launch.args.iter().cloned().chain(own).collect(),
         None => own,
     }
-}
-
-/// Temporary-file environment variables pointing inside the chat's own worktree
-/// (`<worktree>/.ataraxia/tmp`) so test and temp files stay inside the sandbox.
-pub fn worktree_tmp_env(cwd: &std::path::Path, read_only: bool) -> Vec<(String, String)> {
-    if read_only || !cwd.is_dir() {
-        return Vec::new();
-    }
-    let real_cwd = super::sandbox::real(cwd);
-    let real_tmp = super::sandbox::real(&std::env::temp_dir());
-    if real_cwd == real_tmp || real_cwd.starts_with(&real_tmp) {
-        return Vec::new();
-    }
-    let Ok(dir) = crate::app::worktrees::ensure_tmp_dir(cwd) else {
-        return Vec::new();
-    };
-    let value = dir.to_string_lossy().into_owned();
-    vec![
-        ("TMPDIR".into(), value.clone()),
-        ("TEMP".into(), value.clone()),
-        ("TMP".into(), value),
-    ]
 }
 
 /// The environment of the process: Ataraxia's variables, then the profile's.

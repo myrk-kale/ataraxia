@@ -8,7 +8,7 @@ import type { SearchRequest, SearchResult } from "../lib/search";
 
 export {};
 
-const terminals = new Map<string, { workspace: unknown; tree: unknown; tab: number }>();
+const terminals = new Map<string, { tree: unknown; tab: number }>();
 const now = new Date().toISOString();
 const repo = { id: "r1", root: "/Users/dev/archipelago-backend", name: "archipelago-backend", created_at: now, updated_at: now };
 const worktrees = [
@@ -396,35 +396,11 @@ function emit(event: string, payload: unknown) {
 let devJobs: Job[] = [];
 let devSessionCounter = sessions.length;
 let devRemoteEnabled = false;
-const devCliPolicy: { defaults: string[]; global: string[]; workspace: Record<string, string[]> } = {
-  defaults: ["git", "cargo", "pnpm", "node"],
-  global: ["gh"],
-  workspace: { ws1: ["pytest"] },
-};
 let devAutocomplete = { enabled: true, languages: ["en"], learn: true, symbols: true, phrases: true };
 
 function handle(cmd: string, args?: Record<string, unknown>): unknown {
   switch (cmd) {
     case "window_label": return "main";
-    case "command_policy": {
-      const ws = (args?.workspaceId as string | null) ?? null;
-      return { defaults: devCliPolicy.defaults, global: devCliPolicy.global, workspace: ws ? (devCliPolicy.workspace[ws] ?? []) : [] };
-    }
-    case "command_policy_save": {
-      const clis = ((args?.clis as string[]) ?? []).map((item) => item.trim()).filter(Boolean);
-      if (args?.scope === "workspace" && args?.workspaceId) {
-        devCliPolicy.workspace[String(args.workspaceId)] = clis;
-      } else {
-        devCliPolicy.global = clis;
-      }
-      return clis;
-    }
-    case "command_policy_check": {
-      const command = String(args?.command ?? "").trim();
-      const first = command.split(/\s+/)[0] ?? "";
-      const allowed = new Set([...devCliPolicy.defaults, ...((args?.clis as string[]) ?? [])]);
-      return !first ? "Enter a command to check." : allowed.has(first) ? `Allowed. \`${first}\` is in the allowed CLI list.` : `Blocked. \`${first}\` is not in the allowed CLI list.`;
-    }
     case "autocomplete_settings": return devAutocomplete;
     case "autocomplete_set_settings": devAutocomplete = { ...devAutocomplete, ...(args?.settings as typeof devAutocomplete) }; return devAutocomplete;
     case "autocomplete_languages": return [{ code: "en", name: "English" }, { code: "pt", name: "Português" }, { code: "es", name: "Español" }];
@@ -1067,13 +1043,13 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "agent_stop_mcp_process": return null;
     case "terminal_tabs":
       return [...terminals.values()]
-        .filter(({ workspace, tree }) => workspace === args?.workspaceId && tree === args?.worktreeId)
+        .filter(({ tree }) => tree === args?.worktreeId)
         .map(({ tab }) => tab);
     case "terminal_ensure": {
       const tab = Number(args?.tab);
-      const sessionId = [args?.workspaceId, args?.worktreeId, tab].join(":");
+      const sessionId = [args?.worktreeId, tab].join(":");
       const created = !terminals.has(sessionId);
-      terminals.set(sessionId, { workspace: args?.workspaceId, tree: args?.worktreeId, tab });
+      terminals.set(sessionId, { tree: args?.worktreeId, tab });
       return { sessionId, created, replay: "", sequence: 0 };
     }
     case "terminal_kill":

@@ -18,16 +18,6 @@ fn started_as_git_parhel(program: Option<&std::ffi::OsStr>) -> bool {
 }
 
 fn main() -> ExitCode {
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--ataraxia-sandbox")) {
-        match ataraxia_lib::adapters::agents::run_windows_sandbox() {
-            Ok(code) => std::process::exit(code),
-            Err(error) => {
-                eprintln!("{error}");
-                return ExitCode::FAILURE;
-            }
-        }
-    }
     // Answered before anything starts the app or opens a window.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     if started_as_git_parhel(std::env::args_os().next().as_deref()) {

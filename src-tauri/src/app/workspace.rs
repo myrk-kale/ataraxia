@@ -879,148 +879,11 @@ impl<'a> WorkspaceService<'a> {
         Ok(worktree_id)
     }
 
-    /// Switches the active worktree of `session_id` to `worktree_id` (and selects it in the
-    /// window). Enforces per-chat isolation: a linked worktree already bound to another chat is
-    /// refused, and when `allow_main` is false (agent MCP calls) the main worktree is refused too.
-    pub fn switch_session_worktree(
-        &self,
-        session_id: SessionId,
-        worktree_id: WorktreeId,
-        allow_main: bool,
-    ) -> Result<WorkspaceSnapshot> {
-        let session = self
-            .store
-            .get_session(session_id)?
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
-        let (repository, worktree) = self.worktree_of(worktree_id)?;
-        let is_git = repository.root.join(".git").exists();
-        let is_main =
-            is_git && crate::app::worktrees::is_main_worktree(&repository.root, &worktree.path);
-        if is_main && !allow_main {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "agents never work in the main worktree; create or switch to a parhel worktree instead",
-            ));
-        }
-        if !is_main
-            && let Some(other) =
-                self.other_chat_using_worktree(&repository, worktree.id, Some(session_id))?
-        {
-            return Err(Error::new(
-                ErrorCode::Conflict,
-                format!("that worktree is already used by chat \"{}\"", other.title),
-            ));
-        }
-        let now = now_rfc3339()?;
-        if session.repository_id == repository.id {
-            self.store
-                .update_session_worktree(session.id, repository.id, worktree.id, &now)?;
-        } else {
-            // Secondary repository of a multi-repo workspace: update its slot in `session_worktrees`.
-            let mut others = self.store.session_worktrees(session.id)?;
-            others.retain(|id| {
-                self.store
-                    .get_worktree(*id)
-                    .ok()
-                    .flatten()
-                    .is_none_or(|wt| wt.repository_id != repository.id)
-            });
-            others.push(worktree.id);
-            self.store.set_session_worktrees(session.id, &others)?;
-        }
-        self.select_worktree(worktree.id)
-    }
-
-    /// Ensures a writable chat runs in an isolated linked worktree created with `git parhel`,
-    /// never in the main worktree and never colliding with another chat. Returns `(session,
-    /// worktree, changed)`.
-    pub fn ensure_isolated_worktree(
-        &self,
-        session_id: SessionId,
-    ) -> Result<(ChatSession, Worktree, bool)> {
-        let session = self
-            .store
-            .get_session(session_id)?
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
-        if session.kind.read_only() {
-            let (_, wt) = self.worktree_of(session.worktree_id)?;
-            return Ok((session, wt, false));
-        }
-        let (repository, current) = self.worktree_of(session.worktree_id)?;
-        if !repository.root.join(".git").exists() {
-            return Ok((session, current, false));
-        }
-        let is_main = crate::app::worktrees::is_main_worktree(&repository.root, &current.path);
-        let missing = !current.path.is_dir();
-        let conflict = !is_main
-            && self
-                .other_chat_using_worktree(&repository, current.id, Some(session.id))?
-                .is_some();
-        if !is_main && !missing && !conflict {
-            return Ok((session, current, false));
-        }
-        let source_path = if missing {
-            repository.root.clone()
-        } else {
-            current.path.clone()
-        };
-        let base = if missing {
-            self.git
-                .default_branch(&repository.root)
-                .unwrap_or_else(|| "HEAD".to_string())
-        } else {
-            current
-                .branch
-                .clone()
-                .or_else(|| self.git.default_branch(&source_path))
-                .unwrap_or_else(|| "HEAD".to_string())
-        };
-        let short = &session.id.0.simple().to_string()[..8];
-        let mut branch = format!("chat/{short}");
-        let existing_branches = self.git.list_branches(&source_path).unwrap_or_default();
-        if existing_branches.iter().any(|b| b.name == branch) {
-            let suffix = &uuid::Uuid::new_v4().simple().to_string()[..6];
-            branch = format!("chat/{short}-{suffix}");
-        }
-        let path = self
-            .git
-            .branch_worktree(&source_path, &branch, Some(&base))?;
-        let now = now_rfc3339()?;
-        self.sync_worktrees(repository.id, &repository.root, &now)?;
-        let created = self
-            .store
-            .find_worktree_by_path(repository.id, &path)?
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorCode::NotFound,
-                    format!("worktree not found at {}", path.display()),
-                )
-            })?;
-        self.store
-            .update_session_worktree(session.id, repository.id, created.id, &now)?;
-        self.remember_worktree(&created)?;
-        let updated = self
-            .store
-            .get_session(session.id)?
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
-        Ok((updated, created, true))
-    }
-
     pub fn open_branch_worktree(
         &self,
         id: WorktreeId,
         name: &str,
         start: Option<&str>,
-    ) -> Result<WorkspaceSnapshot> {
-        self.open_branch_worktree_for(id, name, start, None)
-    }
-
-    pub fn open_branch_worktree_for(
-        &self,
-        id: WorktreeId,
-        name: &str,
-        start: Option<&str>,
-        session_id: Option<SessionId>,
     ) -> Result<WorkspaceSnapshot> {
         let (repository, source) = self.worktree_of(id)?;
         let path = self
@@ -1036,198 +899,7 @@ impl<'a> WorkspaceService<'a> {
                     format!("worktree not found at {}", path.display()),
                 )
             })?;
-        if let Some(sid) = session_id {
-            self.switch_session_worktree(sid, opened.id, false)
-        } else {
-            self.select_worktree(opened.id)
-        }
-    }
-
-    /// Checks out a branch of a remote for a specific chat (always creating a parhel worktree).
-    pub fn checkout_remote_branch_for(
-        &self,
-        worktree_id: WorktreeId,
-        remote: &str,
-        session_id: Option<SessionId>,
-    ) -> Result<WorkspaceSnapshot> {
-        let local = remote
-            .split_once('/')
-            .map(|(_, name)| name)
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorCode::Invalid,
-                    format!("`{remote}` is not a remote branch"),
-                )
-            })?;
-        let (_, worktree) = self.worktree_of(worktree_id)?;
-        let exists = self
-            .git
-            .list_branches(&worktree.path)?
-            .iter()
-            .any(|branch| branch.name == local);
-        if exists {
-            return self.select_branch_for(worktree_id, local, session_id, true);
-        }
-        self.create_branch_for(worktree_id, local, remote, session_id)
-    }
-
-    /// Goes to a branch by name, binding it to `session_id` when given.
-    pub fn go_to_branch_for(
-        &self,
-        worktree_id: WorktreeId,
-        name: &str,
-        repository: Option<&str>,
-        session_id: Option<SessionId>,
-    ) -> Result<WorkspaceSnapshot> {
-        let wanted = clean_branch_name(name)?;
-        let worktree_id = self.worktree_for_repository_named(worktree_id, repository)?;
-        let (_, worktree) = self.worktree_of(worktree_id)?;
-        let local_exists = |this: &Self| -> Result<bool> {
-            Ok(this
-                .git
-                .list_branches(&worktree.path)?
-                .iter()
-                .any(|branch| branch.name == wanted))
-        };
-        if local_exists(self)? {
-            return self.select_branch_for(worktree_id, &wanted, session_id, true);
-        }
-        let remote_of = |this: &Self| -> Option<String> {
-            let remotes = this.git.list_remote_branches(&worktree.path).ok()?;
-            remotes
-                .iter()
-                .find(|remote| **remote == wanted)
-                .or_else(|| {
-                    remotes.iter().find(|remote| {
-                        remote
-                            .split_once('/')
-                            .is_some_and(|(_, local)| local == wanted)
-                    })
-                })
-                .cloned()
-        };
-        if let Some(remote) = remote_of(self) {
-            return self.checkout_remote_branch_for(worktree_id, &remote, session_id);
-        }
-        let fetched = self.git.fetch(&worktree.path);
-        if local_exists(self)? {
-            return self.select_branch_for(worktree_id, &wanted, session_id, true);
-        }
-        if let Some(remote) = remote_of(self) {
-            return self.checkout_remote_branch_for(worktree_id, &remote, session_id);
-        }
-        Err(Error::new(
-            ErrorCode::NotFound,
-            match fetched {
-                Ok(()) => format!("there is no branch `{wanted}`, here or on the remote"),
-                Err(error) => format!(
-                    "there is no branch `{wanted}` here, and the remote could not be fetched: {}",
-                    error.message
-                ),
-            },
-        ))
-    }
-
-    /// Makes a branch that starts at `base` in a new parhel worktree and binds it to `session_id`.
-    pub fn create_branch_for(
-        &self,
-        worktree_id: WorktreeId,
-        name: &str,
-        base: &str,
-        session_id: Option<SessionId>,
-    ) -> Result<WorkspaceSnapshot> {
-        let (repository, worktree) = self.worktree_of(worktree_id)?;
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Error::new(ErrorCode::Invalid, "give the new branch a name"));
-        }
-        let base = base.trim();
-        if base.is_empty() {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                "choose what the new branch starts from",
-            ));
-        }
-        if self
-            .git
-            .list_branches(&worktree.path)?
-            .iter()
-            .any(|branch| branch.name == name)
-        {
-            return Err(Error::new(
-                ErrorCode::Invalid,
-                format!("there is already a branch `{name}`"),
-            ));
-        }
-        self.git.resolve_rev(&worktree.path, base)?;
-        if session_id.is_some() || self.chat_uses_worktree(&repository, worktree_id)? {
-            return self.open_branch_worktree_for(worktree_id, name, Some(base), session_id);
-        }
-        self.git
-            .create_branch(&worktree.path, name, base)
-            .map_err(|error| {
-                Error::new(
-                    ErrorCode::Invalid,
-                    format!("could not create `{name}`: {}", error.message),
-                )
-            })?;
-        self.sync_worktrees(repository.id, &repository.root, &now_rfc3339()?)?;
-        self.select_worktree(worktree_id)
-    }
-
-    /// Selects branch `name` for `session_id` (when given) without disturbing other chats or
-    /// mutating the main worktree.
-    pub fn select_branch_for(
-        &self,
-        worktree_id: WorktreeId,
-        name: &str,
-        session_id: Option<SessionId>,
-        allow_main: bool,
-    ) -> Result<WorkspaceSnapshot> {
-        let (repository, worktree) = self.worktree_of(worktree_id)?;
-        let now = now_rfc3339()?;
-        self.sync_worktrees(repository.id, &repository.root, &now)?;
-        let branch = self
-            .git
-            .list_branches(&worktree.path)?
-            .into_iter()
-            .find(|branch| branch.name == name)
-            .ok_or_else(|| {
-                Error::new(ErrorCode::NotFound, format!("there is no branch `{name}`"))
-            })?;
-        if branch.current {
-            return if let Some(sid) = session_id {
-                self.switch_session_worktree(sid, worktree_id, allow_main)
-            } else {
-                self.select_worktree(worktree_id)
-            };
-        }
-        if let Some(path) = &branch.worktree_path {
-            if let Some(open) = self.store.find_worktree_by_path(repository.id, path)? {
-                return if let Some(sid) = session_id {
-                    self.switch_session_worktree(sid, open.id, allow_main)
-                } else {
-                    self.select_worktree(open.id)
-                };
-            }
-        }
-        if session_id.is_some()
-            || self.chat_uses_worktree(&repository, worktree_id)?
-            || crate::app::worktrees::is_main_worktree(&repository.root, &worktree.path)
-        {
-            return self.open_branch_worktree_for(worktree_id, name, None, session_id);
-        }
-        self.git
-            .switch_branch(&worktree.path, name)
-            .map_err(|error| {
-                Error::new(
-                    ErrorCode::Invalid,
-                    format!("could not switch to `{name}`: {}", error.message),
-                )
-            })?;
-        self.sync_worktrees(repository.id, &repository.root, &now_rfc3339()?)?;
-        self.select_worktree(worktree_id)
+        self.select_worktree(opened.id)
     }
 
     /// Makes a branch that starts at `base` (a branch, remote branch, tag or commit) and moves
@@ -1328,12 +1000,7 @@ impl<'a> WorkspaceService<'a> {
         for repository in self.store.list_repositories()? {
             let worktrees = self.store.list_worktrees(repository.id)?;
             for worktree in &worktrees {
-                if !worktree.path.exists()
-                    && !crate::app::worktrees::is_main_worktree(&repository.root, &worktree.path)
-                {
-                    moved = true;
-                    continue;
-                }
+                // A worktree whose folder is gone or unreadable is left as it is.
                 if let Ok(marker) = self.git.head_marker(&worktree.path) {
                     if seen.insert(worktree.id, marker.clone()) != Some(marker) {
                         moved = true;
@@ -1411,33 +1078,19 @@ impl<'a> WorkspaceService<'a> {
         Ok(changed.then_some(worktree.id))
     }
 
-    fn other_chat_using_worktree(
-        &self,
-        repository: &Repository,
-        id: WorktreeId,
-        exclude: Option<SessionId>,
-    ) -> Result<Option<ChatSession>> {
+    fn chat_uses_worktree(&self, repository: &Repository, id: WorktreeId) -> Result<bool> {
         for workspace in self.store.list_workspaces()? {
             if workspace.repository_ids.contains(&repository.id) {
                 for chat in self.store.list_workspace_sessions(workspace.id)? {
-                    if Some(chat.id) == exclude {
-                        continue;
-                    }
                     if chat.worktree_id == id
                         || self.store.session_worktrees(chat.id)?.contains(&id)
                     {
-                        return Ok(Some(chat));
+                        return Ok(true);
                     }
                 }
             }
         }
-        Ok(None)
-    }
-
-    fn chat_uses_worktree(&self, repository: &Repository, id: WorktreeId) -> Result<bool> {
-        Ok(self
-            .other_chat_using_worktree(repository, id, None)?
-            .is_some())
+        Ok(false)
     }
 
     /// A saved model or effort; empty or unreadable means none.
@@ -1707,7 +1360,6 @@ impl<'a> WorkspaceService<'a> {
         repo_root: &Path,
         now: &str,
     ) -> Result<Vec<Worktree>> {
-        let before = self.store.list_worktrees(repository_id)?;
         let discovered = match self.git.list_worktrees(repo_root) {
             Ok(found) => found,
             // A folder without git is its own single checkout.
@@ -1720,134 +1372,29 @@ impl<'a> WorkspaceService<'a> {
             }
             Err(error) => return Err(error),
         };
-        let mut active_ids = Vec::new();
-        let mut detached_linked = Vec::new();
-        for info in &discovered {
+        for info in discovered {
             if let Some(mut existing) = self
                 .store
                 .find_worktree_by_path(repository_id, &info.path)?
             {
-                let lost_branch = existing.branch.is_some()
-                    && info.branch.is_none()
-                    && !crate::app::worktrees::is_main_worktree(repo_root, &existing.path);
-                existing.branch = info.branch.clone();
-                existing.head = info.head.clone();
+                existing.branch = info.branch;
+                existing.head = info.head;
                 existing.updated_at = now.to_string();
                 self.store.upsert_worktree(&existing)?;
-                active_ids.push(existing.id);
-                if lost_branch {
-                    detached_linked.push(existing.id);
-                }
             } else {
                 let worktree = Worktree {
                     id: WorktreeId::new(),
                     repository_id,
-                    path: info.path.clone(),
-                    branch: info.branch.clone(),
-                    head: info.head.clone(),
+                    path: info.path,
+                    branch: info.branch,
+                    head: info.head,
                     created_at: now.to_string(),
                     updated_at: now.to_string(),
                 };
                 self.store.upsert_worktree(&worktree)?;
-                active_ids.push(worktree.id);
-            }
-        }
-        let current = self.store.list_worktrees(repository_id)?;
-        let main_wt = current
-            .iter()
-            .find(|item| crate::app::worktrees::is_main_worktree(repo_root, &item.path))
-            .or_else(|| current.iter().find(|item| active_ids.contains(&item.id)))
-            .cloned();
-        let gone: Vec<Worktree> = before
-            .into_iter()
-            .filter(|item| {
-                !active_ids.contains(&item.id)
-                    && !crate::app::worktrees::is_main_worktree(repo_root, &item.path)
-            })
-            .collect();
-        let mut fell_back = false;
-        if let Some(main) = &main_wt {
-            for target_id in gone
-                .iter()
-                .map(|w| w.id)
-                .chain(detached_linked.iter().copied())
-            {
-                if target_id == main.id {
-                    continue;
-                }
-                if self.reassign_worktree(repository_id, target_id, main.id, now)? {
-                    fell_back = true;
-                }
-            }
-            for removed in &gone {
-                if removed.id != main.id {
-                    let _ = self.store.delete_worktree(removed.id);
-                }
-            }
-            if fell_back && repo_root.join(".git").exists() {
-                if let Some(default_branch) = self.git.default_branch(&main.path)
-                    && main.branch.as_deref() != Some(default_branch.as_str())
-                    && self.git.is_clean(&main.path).unwrap_or(false)
-                    && self.git.switch_branch(&main.path, &default_branch).is_ok()
-                {
-                    let mut updated_main = main.clone();
-                    updated_main.branch = Some(default_branch);
-                    updated_main.head = self.git.head_rev(&main.path).ok();
-                    updated_main.updated_at = now.to_string();
-                    let _ = self.store.upsert_worktree(&updated_main);
-                }
             }
         }
         self.store.list_worktrees(repository_id)
-    }
-
-    /// Reassigns sessions, secondary workspace worktrees and window preferences from `from_id` to
-    /// `to_id` (used when a worktree or its branch is deleted so everything falls back to `main`).
-    fn reassign_worktree(
-        &self,
-        repository_id: RepositoryId,
-        from_id: WorktreeId,
-        to_id: WorktreeId,
-        now: &str,
-    ) -> Result<bool> {
-        let mut changed = false;
-        for session in self.store.list_sessions(repository_id)? {
-            if session.worktree_id == from_id {
-                self.store
-                    .update_session_worktree(session.id, repository_id, to_id, now)?;
-                changed = true;
-            }
-        }
-        for workspace in self.store.list_workspaces()? {
-            if !workspace.repository_ids.contains(&repository_id) {
-                continue;
-            }
-            for chat in self.store.list_workspace_sessions(workspace.id)? {
-                let mut others = self.store.session_worktrees(chat.id)?;
-                if others.contains(&from_id) {
-                    for slot in &mut others {
-                        if *slot == from_id {
-                            *slot = to_id;
-                        }
-                    }
-                    others.dedup();
-                    self.store.set_session_worktrees(chat.id, &others)?;
-                    changed = true;
-                }
-            }
-        }
-        let from_str = from_id.0.to_string();
-        let to_str = to_id.0.to_string();
-        for key in [
-            PREF_SELECTED_WORKTREE.to_string(),
-            worktree_key(repository_id),
-        ] {
-            if self.preference_id(&key)?.as_deref() == Some(from_str.as_str()) {
-                self.set_pref(&key, &to_str)?;
-                changed = true;
-            }
-        }
-        Ok(changed)
     }
 
     /// The keys that make up what a window has on screen: the choices it made and, per workspace
@@ -1997,7 +1544,6 @@ mod tests {
         let parent = snapshot.selected_session_id.expect("parent");
         let message = |id: &str, role: ChatRole, text: &str| {
             ChatItem::Message(ChatMessage {
-                developer_authored: false,
                 id: id.into(),
                 role,
                 text: text.into(),
@@ -3463,149 +3009,6 @@ mod tests {
             let missing =
                 std::env::temp_dir().join(format!("ataraxia-gone-{}", uuid::Uuid::new_v4()));
             assert!(service.open_repository(&missing).is_err());
-        }
-
-        #[test]
-        fn deleted_worktree_falls_back_to_main_worktree_and_default_branch() {
-            let (root, _other, store) = setup();
-            let linked = root.join(".ataraxia/worktrees/feat-x");
-            std::fs::create_dir_all(linked.parent().unwrap()).unwrap();
-            git(
-                &root,
-                &["worktree", "add", "-b", "feat/x", linked.to_str().unwrap()],
-            );
-            let linked_canon = linked.canonicalize().unwrap();
-
-            let service = WorkspaceService {
-                window: None,
-                git: &GitCli,
-                store: &store,
-            };
-            let snap = service.open_repository(&root).unwrap();
-            let repo_id = snap.repositories[0].id;
-            let main_wt = snap
-                .worktrees
-                .iter()
-                .find(|w| crate::app::worktrees::is_main_worktree(&root, &w.path))
-                .unwrap()
-                .id;
-            let linked_wt = snap
-                .worktrees
-                .iter()
-                .find(|w| w.path == linked_canon)
-                .unwrap()
-                .id;
-
-            let snap = service
-                .create_session(
-                    repo_id,
-                    linked_wt,
-                    Some("Chat X".into()),
-                    ProviderKind::Fake,
-                )
-                .unwrap();
-            let chat_id = snap.selected_session_id.unwrap();
-            assert_eq!(snap.selected_worktree_id, Some(linked_wt));
-
-            // Remove the linked worktree and its branch outside the app.
-            git(
-                &root,
-                &[
-                    "worktree",
-                    "remove",
-                    "--force",
-                    linked_canon.to_str().unwrap(),
-                ],
-            );
-            git(&root, &["branch", "-D", "feat/x"]);
-
-            let after = service
-                .sync_worktrees(
-                    repo_id,
-                    &root.canonicalize().unwrap(),
-                    "2026-12-21T00:00:00Z",
-                )
-                .unwrap();
-            assert!(after.iter().all(|w| w.id != linked_wt));
-            let chat = store.get_session(chat_id).unwrap().expect("chat survives");
-            assert_eq!(chat.worktree_id, main_wt);
-            let boot = service.bootstrap().unwrap();
-            assert_eq!(boot.selected_worktree_id, Some(main_wt));
-            let main_after = boot.worktrees.iter().find(|w| w.id == main_wt).unwrap();
-            assert_eq!(main_after.branch.as_deref(), Some("main"));
-            let _ = std::fs::remove_dir_all(root.parent().unwrap());
-        }
-
-        #[test]
-        fn switch_session_worktree_isolates_chats_and_blocks_main_for_agents() {
-            let (root, _other, store) = setup();
-            let wt_a = root.join(".ataraxia/worktrees/a");
-            let wt_b = root.join(".ataraxia/worktrees/b");
-            std::fs::create_dir_all(wt_a.parent().unwrap()).unwrap();
-            git(
-                &root,
-                &["worktree", "add", "-b", "feat/a", wt_a.to_str().unwrap()],
-            );
-            git(
-                &root,
-                &["worktree", "add", "-b", "feat/b", wt_b.to_str().unwrap()],
-            );
-            let wt_a_canon = wt_a.canonicalize().unwrap();
-            let wt_b_canon = wt_b.canonicalize().unwrap();
-
-            let service = WorkspaceService {
-                window: None,
-                git: &GitCli,
-                store: &store,
-            };
-            let snap = service.open_repository(&root).unwrap();
-            let repo_id = snap.repositories[0].id;
-            let main_id = snap
-                .worktrees
-                .iter()
-                .find(|w| crate::app::worktrees::is_main_worktree(&root, &w.path))
-                .unwrap()
-                .id;
-            let id_a = snap
-                .worktrees
-                .iter()
-                .find(|w| w.path == wt_a_canon)
-                .unwrap()
-                .id;
-            let id_b = snap
-                .worktrees
-                .iter()
-                .find(|w| w.path == wt_b_canon)
-                .unwrap()
-                .id;
-
-            let snap1 = service
-                .create_session(repo_id, id_a, Some("Chat 1".into()), ProviderKind::Fake)
-                .unwrap();
-            let chat1 = snap1.selected_session_id.unwrap();
-            let snap2 = service
-                .create_session(repo_id, id_b, Some("Chat 2".into()), ProviderKind::Fake)
-                .unwrap();
-            let chat2 = snap2.selected_session_id.unwrap();
-
-            // Agents cannot switch to the main worktree.
-            assert!(
-                service
-                    .switch_session_worktree(chat1, main_id, false)
-                    .is_err()
-            );
-            // Chat 2 cannot steal Chat 1's worktree.
-            assert!(service.switch_session_worktree(chat2, id_a, false).is_err());
-            // UI can inspect the main worktree without stealing Chat 1's worktree.
-            let ui_main = service
-                .switch_session_worktree(chat2, main_id, true)
-                .unwrap();
-            assert_eq!(ui_main.selected_worktree_id, Some(main_id));
-            // Now id_b is free, so Chat 1 can switch to it without conflict.
-            let moved = service.switch_session_worktree(chat1, id_b, false).unwrap();
-            assert_eq!(moved.selected_worktree_id, Some(id_b));
-            assert_eq!(store.get_session(chat1).unwrap().unwrap().worktree_id, id_b);
-            let _ = std::fs::remove_dir_all(root.parent().unwrap());
         }
     }
 }

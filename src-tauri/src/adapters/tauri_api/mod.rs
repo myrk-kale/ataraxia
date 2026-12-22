@@ -214,11 +214,9 @@ pub fn workspace_select_worktree(
     state: tauri::State<'_, AppState>,
     window: WorkspaceWindow,
     worktree_id: WorktreeId,
-    session_id: Option<SessionId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
-    with_workspace(&state, &window.0, |workspace| match session_id {
-        Some(sid) => workspace.switch_session_worktree(sid, worktree_id, true),
-        None => workspace.select_worktree(worktree_id),
+    with_workspace(&state, &window.0, |workspace| {
+        workspace.select_worktree(worktree_id)
     })
 }
 
@@ -241,10 +239,9 @@ pub fn workspace_select_branch(
     window: WorkspaceWindow,
     worktree_id: WorktreeId,
     name: String,
-    session_id: Option<SessionId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
     with_workspace(&state, &window.0, |workspace| {
-        workspace.select_branch_for(worktree_id, &name, session_id, true)
+        workspace.select_branch(worktree_id, &name)
     })
 }
 
@@ -257,10 +254,9 @@ pub fn workspace_go_to_branch(
     worktree_id: WorktreeId,
     name: String,
     repository: Option<String>,
-    session_id: Option<SessionId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
     with_workspace(&state, &window.0, |workspace| {
-        workspace.go_to_branch_for(worktree_id, &name, repository.as_deref(), session_id)
+        workspace.go_to_branch(worktree_id, &name, repository.as_deref())
     })
 }
 
@@ -283,10 +279,9 @@ pub fn workspace_checkout_remote_branch(
     window: WorkspaceWindow,
     worktree_id: WorktreeId,
     remote: String,
-    session_id: Option<SessionId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
     with_workspace(&state, &window.0, |workspace| {
-        workspace.checkout_remote_branch_for(worktree_id, &remote, session_id)
+        workspace.checkout_remote_branch(worktree_id, &remote)
     })
 }
 
@@ -298,10 +293,9 @@ pub fn workspace_create_branch(
     worktree_id: WorktreeId,
     name: String,
     base: String,
-    session_id: Option<SessionId>,
 ) -> std::result::Result<WorkspaceSnapshot, String> {
     with_workspace(&state, &window.0, |workspace| {
-        workspace.open_branch_worktree_for(worktree_id, &name, Some(&base), session_id)
+        workspace.open_branch_worktree(worktree_id, &name, Some(&base))
     })
 }
 
@@ -377,55 +371,28 @@ pub fn workspace_delete_session(
 }
 
 #[tauri::command]
-pub fn terminal_tabs(
-    state: tauri::State<'_, AppState>,
-    workspace_id: WorkspaceId,
-    worktree_id: WorktreeId,
-) -> Vec<u32> {
-    state.pty_host().tabs(workspace_id, worktree_id)
+pub fn terminal_tabs(state: tauri::State<'_, AppState>, worktree_id: WorktreeId) -> Vec<u32> {
+    state.pty_host().tabs(worktree_id)
 }
 
-/// Opens a terminal tab, or finds it open. It is the workspace's: its shell runs in the
-/// workspace sandbox, where the developer logs in to the CLIs the agents' commands then use.
+/// Opens a terminal tab, or finds it open.
 #[tauri::command]
 pub fn terminal_ensure(
     tab: u32,
     state: tauri::State<'_, AppState>,
     worktree_id: WorktreeId,
-    workspace_id: WorkspaceId,
     cwd: String,
     cols: u16,
     rows: u16,
 ) -> std::result::Result<PtyEnsureResponse, String> {
-    use crate::ports::AgentRuntime as _;
-    let cwd = std::path::PathBuf::from(cwd);
-    let sandbox = crate::adapters::agents::workspace_sandbox::for_workspace(
-        state.store.as_ref(),
-        state.agents.config_dir().as_deref(),
-        workspace_id,
-    )
-    .map_err(map_error)?;
-    let real = crate::adapters::agents::sandbox::real;
-    if !sandbox
-        .folders
-        .iter()
-        .any(|folder| real(&cwd).starts_with(real(folder)))
-    {
-        return Err(map_error(Error::new(
-            crate::domain::ErrorCode::Invalid,
-            "that folder is not in this workspace",
-        )));
-    }
     state
         .pty_host()
         .ensure_session(PtySpawnRequest {
             tab,
-            workspace_id,
             worktree_id,
-            cwd,
+            cwd: cwd.into(),
             cols,
             rows,
-            sandbox,
         })
         .map_err(map_error)
 }
@@ -635,18 +602,9 @@ pub fn agent_trust_repository_mcp(
 
 #[tauri::command(async)]
 pub fn agent_start_session(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     session_id: SessionId,
 ) -> std::result::Result<(), String> {
-    use tauri::Emitter;
-    if state
-        .engine
-        .ensure_chat_worktree(session_id)
-        .map_err(map_error)?
-    {
-        let _ = app.emit(events::WORKSPACE_EVENT, ());
-    }
     let session = state
         .store
         .get_session(session_id)
@@ -777,23 +735,13 @@ pub fn agent_get_options(
 
 #[tauri::command(async)]
 pub fn agent_prompt(
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     session_id: SessionId,
     text: String,
     images: Option<Vec<ImageUpload>>,
 ) -> std::result::Result<TurnId, String> {
-    use tauri::Emitter;
-    if state
-        .engine
-        .ensure_chat_worktree(session_id)
-        .map_err(map_error)?
-    {
-        let _ = app.emit(events::WORKSPACE_EVENT, ());
-    }
     // A new manual message supersedes an automatic continuation.
     state.engine.cancel_rate_wait(session_id);
-    state.engine.reset_refusal_continuations(session_id);
     state.engine.checklist_developer_spoke(session_id);
     autocomplete::learn(&state, session_id, &text);
     // Marks where the working tree stands, so this turn's changes become a checkpoint.

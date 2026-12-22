@@ -9,20 +9,18 @@
 //! start, and the agent is told so it can check by hand.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use crate::adapters::agents::workspace_sandbox;
 use crate::domain::ids::SessionId;
 use crate::domain::monitor::{Notice, StoredMonitor};
 use crate::domain::{
     Error, ErrorCode, InsightEvent, Monitor, MonitorEnd, Result, SessionKind, SessionStatus,
 };
-use crate::ports::{Shell, ShellJob, WorkspaceSandbox};
+use crate::ports::{Shell, ShellJob};
 
 use super::engine::Engine;
 use super::schedule::unix_now;
@@ -161,28 +159,6 @@ impl Engine {
             .and_then(Weak::upgrade)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, "monitors are not available here"))?;
         let cwd = self.worktree_path(&session)?;
-        let workspace_id = match (session.workspace_id, session.parent_session_id) {
-            (Some(workspace_id), _) => Some(workspace_id),
-            (None, Some(parent_id)) => self
-                .db
-                .get_session(parent_id)?
-                .and_then(|parent| parent.workspace_id),
-            (None, None) => None,
-        };
-        let mut folders: Vec<PathBuf> =
-            crate::app::workspace::session_roots(self.db.as_ref(), &session)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(_, path)| path)
-                .collect();
-        if !folders.contains(&cwd) {
-            folders.insert(0, cwd.clone());
-        }
-        let sandbox = workspace_sandbox::for_folders(
-            self.runtime.config_dir().as_deref(),
-            workspace_id,
-            folders,
-        )?;
         let description = match spec.description.trim() {
             "" => command.chars().take(120).collect(),
             text => text.to_string(),
@@ -228,7 +204,7 @@ impl Engine {
         };
         let spawned = std::thread::Builder::new()
             .name("monitor".into())
-            .spawn(move || run(&engine, shell.as_ref(), &running, &cwd, &sandbox, &cancel));
+            .spawn(move || run(&engine, shell.as_ref(), &running, &cwd, &cancel));
         if let Err(error) = spawned {
             // It cannot run: it ends at once, and the chat is told.
             self.monitor_end(
@@ -441,7 +417,6 @@ fn run(
     shell: &dyn Shell,
     stored: &StoredMonitor,
     cwd: &std::path::Path,
-    sandbox: &WorkspaceSandbox,
     cancel: &AtomicBool,
 ) {
     let monitor = &stored.monitor;
@@ -449,7 +424,7 @@ fn run(
     let deadline = Instant::now() + Duration::from_secs(monitor.timeout_secs.max(1) as u64);
     let mut output = String::new();
     let end = loop {
-        let mut job = match shell.spawn_confined(&monitor.command, cwd, sandbox) {
+        let mut job = match shell.spawn(&monitor.command, cwd) {
             Ok(job) => job,
             Err(error) => {
                 break MonitorEnd::Lost(format!("It could not be started: {}.", error.message));

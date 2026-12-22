@@ -427,7 +427,6 @@ mod tests {
 
     fn said(text: &str) -> ChatItem {
         ChatItem::Message(crate::domain::ChatMessage {
-            developer_authored: false,
             id: text.into(),
             role: ChatRole::User,
             text: text.into(),

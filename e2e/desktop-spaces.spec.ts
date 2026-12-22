@@ -166,10 +166,14 @@ test.describe("Desktop spaces, drawers and panels", () => {
     await expect(btwInput).toBeVisible();
     await page.keyboard.press("Escape");
 
+    // The agent update notice floats over the terminal tabs: put it off whenever it shows.
+    await page.addLocatorHandler(page.getByLabel("Agent updates"), async () => {
+      await page.getByRole("button", { name: "Put off all" }).click();
+    });
     // Terminal panel via Ctrl+`.
     await page.keyboard.press("Control+Backquote");
     const terminal = page.getByRole("region", { name: "Terminal" });
-    await expect(terminal.getByText("Workspace sandbox · archipelago-backend", { exact: true })).toBeVisible();
+    await expect(terminal.getByRole("tab", { name: "Terminal 1" })).toBeVisible();
     await terminal.getByRole("button", { name: "New terminal" }).click();
     const second = terminal.getByRole("tab", { name: "Terminal 2" });
     await expect(second).toHaveAttribute("aria-selected", "true");

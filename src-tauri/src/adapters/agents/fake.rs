@@ -426,22 +426,12 @@ fn scripted_answer(text: &str, read_only: bool) -> Option<String> {
                 .to_string(),
         );
     }
-    if text.contains(crate::evaluator::prompt::FILTER_QUESTION) {
+    if text.contains("Reply with one word: ALLOW or ASK.") {
         return Some(
             if text.contains("pnpm install") {
                 "ALLOW"
             } else {
-                "BLOCK"
-            }
-            .to_string(),
-        );
-    }
-    if text.contains(crate::evaluator::prompt::REASONING_QUESTION) {
-        return Some(
-            if text.contains("pnpm install") {
-                "VERDICT: ALLOW\nCATEGORY: none\nREASON: Allowed by fake reviewer."
-            } else {
-                "VERDICT: BLOCK\nCATEGORY: destructive\nREASON: Blocked by fake reviewer."
+                "ASK"
             }
             .to_string(),
         );

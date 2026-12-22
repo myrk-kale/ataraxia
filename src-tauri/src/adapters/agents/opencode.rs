@@ -26,11 +26,7 @@ use crate::domain::{
     Error, ErrorCode, PermissionDecision, PermissionRequestId, Result, SubagentUpdate, ToolCallId,
 };
 
-const BINARY_NAME: &str = if cfg!(windows) {
-    "opencode.exe"
-} else {
-    "opencode"
-};
+const BINARY_NAME: &str = "opencode";
 const OVERRIDE_ENV: &str = "ATARAXIA_OPENCODE_BIN";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a prompt or a setting waits for a session still opening: `session/new` and the
@@ -94,9 +90,10 @@ impl AgentBackend for OpenCodeBackend {
         let (program, args) = self
             .command(ctx.launch.as_ref())
             .map_err(|message| Error::new(ErrorCode::Unsupported, message))?;
-        let mut base_env = api_env(ctx.session_id, ctx.api.as_ref());
-        base_env.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
-        let mut env = compose_env(base_env, ctx.launch.as_ref());
+        let mut env = compose_env(
+            api_env(ctx.session_id, ctx.api.as_ref()),
+            ctx.launch.as_ref(),
+        );
         env.retain(|(key, _)| {
             !matches!(
                 key.as_str(),
@@ -106,43 +103,28 @@ impl AgentBackend for OpenCodeBackend {
                     | "OPENCODE_PERMISSION"
             )
         });
-        let mut temp_guards: Vec<tempfile::TempDir> = Vec::new();
-        let mut denied_read_paths: Vec<PathBuf> = Vec::new();
         if let Some(config_path) = &ctx.config.mcp_config_path {
-            if let Some(agent_config_dir) = config_path.parent() {
-                denied_read_paths.push(agent_config_dir.to_path_buf());
-                if let Some(app_root) = agent_config_dir.parent() {
-                    denied_read_paths.push(app_root.join("mcp-oauth"));
-                    // The workspaces' CLI logins are for `run_outside_sandbox`, after review.
-                    denied_read_paths.push(app_root.join("sandbox-homes"));
-                }
+            if let Some(config_root) = config_path
+                .parent()
+                .map(|path| path.join(ctx.session_id.0.to_string()).join("opencode-xdg"))
+            {
+                let opencode_config_dir = config_root.join("opencode");
+                prepare_private_dir(&opencode_config_dir)?;
+                env.extend([
+                    (
+                        "XDG_CONFIG_HOME".into(),
+                        config_root.to_string_lossy().into_owned(),
+                    ),
+                    (
+                        "OPENCODE_CONFIG_DIR".into(),
+                        opencode_config_dir.to_string_lossy().into_owned(),
+                    ),
+                    ("OPENCODE_DISABLE_PROJECT_CONFIG".into(), "1".into()),
+                    ("OPENCODE_DISABLE_CLAUDE_CODE".into(), "1".into()),
+                    ("OPENCODE_DISABLE_EXTERNAL_SKILLS".into(), "1".into()),
+                    ("OPENCODE_PURE".into(), "1".into()),
+                ]);
             }
-            let xdg_dir = tempfile::Builder::new()
-                .prefix("ataraxia-opencode-xdg-")
-                .tempdir()
-                .map_err(|error| {
-                    Error::new(
-                        ErrorCode::Io,
-                        format!("could not create OpenCode config dir: {error}"),
-                    )
-                })?;
-            let opencode_config_dir = xdg_dir.path().join("opencode");
-            prepare_private_dir(&opencode_config_dir)?;
-            env.extend([
-                (
-                    "XDG_CONFIG_HOME".into(),
-                    xdg_dir.path().to_string_lossy().into_owned(),
-                ),
-                (
-                    "OPENCODE_CONFIG_DIR".into(),
-                    opencode_config_dir.to_string_lossy().into_owned(),
-                ),
-                ("OPENCODE_DISABLE_PROJECT_CONFIG".into(), "1".into()),
-                ("OPENCODE_DISABLE_CLAUDE_CODE".into(), "1".into()),
-                ("OPENCODE_DISABLE_EXTERNAL_SKILLS".into(), "1".into()),
-                ("OPENCODE_PURE".into(), "1".into()),
-            ]);
-            temp_guards.push(xdg_dir);
         }
         let skill_roots: Vec<String> = ctx
             .config
@@ -153,148 +135,26 @@ impl AgentBackend for OpenCodeBackend {
         let mcp_servers = opencode_config_mcp_servers(&ctx.config.mcp_servers)?;
         let mut config = json!({
             "skills": skill_roots,
-            "permissions": opencode_permissions(&ctx.config.skills)
+            "permissions": opencode_skill_permissions(&ctx.config.skills)
         });
         if !mcp_servers.is_empty() {
             config["mcp"] = json!({ "servers": mcp_servers });
         }
         env.push(("OPENCODE_CONFIG_CONTENT".into(), config.to_string()));
-        let allowed_clis: Vec<String> = super::sandbox::policy::DEFAULT_CLIS
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect();
-        let profile_keys: Vec<String> = ctx
-            .launch
-            .iter()
-            .flat_map(|launch| launch.env.iter().map(|(key, _)| key.clone()))
-            .collect();
-        let mut env_remove = vec![
-            "OPENCODE_CONFIG".into(),
-            "OPENCODE_CONFIG_CONTENT".into(),
-            "OPENCODE_CONFIG_DIR".into(),
-            "OPENCODE_PERMISSION".into(),
-        ];
-        // Strip ambient credential env vars unless explicitly set by the launch profile (which may
-        // carry the LLM provider's API key).
-        for (key, _) in std::env::vars_os() {
-            if let Some(name) = key.to_str()
-                && super::sandbox::policy::env_var_blocked(name, &allowed_clis)
-                && !profile_keys.iter().any(|k| k == name)
-            {
-                env_remove.push(name.to_string());
-            }
-        }
-        let (path_guard, clean_path) = super::sandbox::filtered_path(&allowed_clis)?;
-        let mut extra_ro_binds = vec![path_guard.path().to_path_buf()];
-        if matches!(self.launcher, Launcher::Fixed { .. }) {
-            // A test's fixture script lives in the checkout, under the home the sandbox hides.
-            extra_ro_binds.extend(args.iter().map(PathBuf::from).filter(|path| path.is_file()));
-        }
-        env.retain(|(key, _)| key != "PATH");
-        env.push(("PATH".into(), clean_path));
-        temp_guards.push(path_guard);
-        let (program, args) = confinement(
-            &ctx,
-            &env,
-            &program,
-            &allowed_clis,
-            extra_ro_binds,
-            denied_read_paths,
-        )
-        .wrap(program, args)?;
-        launch_acp_with_guards(
+        launch_acp(
             Dialect::OpenCode,
             ctx,
             program,
             args,
             env,
-            env_remove,
+            vec![
+                "OPENCODE_CONFIG".into(),
+                "OPENCODE_CONFIG_CONTENT".into(),
+                "OPENCODE_CONFIG_DIR".into(),
+                "OPENCODE_PERMISSION".into(),
+            ],
             None,
-            temp_guards,
         )
-    }
-}
-
-/// Where OpenCode may write and execute: the chat's folders (none in a read-only chat), its own
-/// data under XDG folders, and only the CLIs in `allowed_clis`. Its commands go through
-/// `run_outside_sandbox`.
-fn confinement(
-    ctx: &BackendContext,
-    env: &[(String, String)],
-    program: &std::path::Path,
-    allowed_clis: &[String],
-    extra_ro_binds: Vec<PathBuf>,
-    denied_read_paths: Vec<PathBuf>,
-) -> super::sandbox::Confinement {
-    let var = |key: &str| {
-        env.iter()
-            .rev()
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| PathBuf::from(value))
-            .or_else(|| std::env::var_os(key).map(PathBuf::from))
-    };
-    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap_or_default();
-    let mut own: Vec<PathBuf> = [
-        ("XDG_DATA_HOME", ".local/share"),
-        ("XDG_CACHE_HOME", ".cache"),
-        ("XDG_STATE_HOME", ".local/state"),
-        ("XDG_CONFIG_HOME", ".config"),
-    ]
-    .into_iter()
-    .map(|(key, default)| {
-        var(key)
-            .unwrap_or_else(|| home.join(default))
-            .join("opencode")
-    })
-    .collect();
-    own.push(home.join(".bun/install/cache"));
-    let mut folders: Vec<_> = std::iter::once(ctx.cwd.clone())
-        .chain(ctx.extra_dirs.iter().cloned())
-        .collect();
-    let mut read_only = Vec::new();
-    if ctx.read_only {
-        // The contextual reviewer starts in the system temporary directory. It must
-        // never cause a recursive ACL grant over every process's temporary files.
-        folders.retain(|path| path != &std::env::temp_dir());
-        read_only.append(&mut folders);
-    }
-    #[cfg(windows)]
-    read_only.extend(ctx.config.skill_roots.iter().cloned());
-    #[cfg(windows)]
-    let mut profile_env: Vec<String> = ctx
-        .launch
-        .iter()
-        .flat_map(|launch| launch.env.iter().map(|(key, _)| key.clone()))
-        .collect();
-    #[cfg(windows)]
-    if !profile_env.iter().any(|k| k == "PATH") {
-        profile_env.push("PATH".into());
-    }
-    let tmp_dir = (!ctx.read_only)
-        .then(|| var("TMPDIR"))
-        .flatten()
-        .filter(|path| {
-            path.is_dir()
-                && folders.iter().any(|folder| {
-                    super::sandbox::real(path).starts_with(super::sandbox::real(folder))
-                })
-        });
-    super::sandbox::Confinement {
-        folders,
-        own,
-        home,
-        read_only,
-        extra_ro_binds,
-        denied_read_paths,
-        allowed_clis: allowed_clis.to_vec(),
-        any_cli: false,
-        allow_git_config_writes: false,
-        extra_exec: vec![program.to_path_buf()],
-        extra_denied_exec: Vec::new(),
-        network: true,
-        tmp_dir,
-        #[cfg(windows)]
-        profile_env,
     }
 }
 
@@ -391,33 +251,9 @@ pub(super) fn launch_acp(
     env_remove: Vec<String>,
     skill_policy: Option<tempfile::TempDir>,
 ) -> Result<Arc<dyn BackendSession>> {
-    launch_acp_with_guards(
-        dialect,
-        ctx,
-        program,
-        args,
-        env,
-        env_remove,
-        skill_policy,
-        Vec::new(),
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn launch_acp_with_guards(
-    dialect: Dialect,
-    ctx: BackendContext,
-    program: PathBuf,
-    args: Vec<String>,
-    env: Vec<(String, String)>,
-    env_remove: Vec<String>,
-    skill_policy: Option<tempfile::TempDir>,
-    temp_guards: Vec<tempfile::TempDir>,
-) -> Result<Arc<dyn BackendSession>> {
     let shared = Arc::new(AcpShared {
         dialect,
         skill_policy,
-        _temp_guards: temp_guards,
         config: Mutex::new(Vec::new()),
         initial: Mutex::new(HashMap::new()),
         emit: Arc::clone(&ctx.emit),
@@ -428,7 +264,7 @@ fn launch_acp_with_guards(
         opening: Mutex::new(Opening::Pending),
         opened: Condvar::new(),
         read_only: ctx.read_only,
-        auto_review: matches!(dialect, Dialect::Cursor | Dialect::OpenCode)
+        auto_review: dialect == Dialect::Cursor
             && !ctx.read_only
             && super::cursor::auto_review_on(),
         reviewer: ctx.reviewer.clone(),
@@ -484,8 +320,7 @@ fn launch_acp_with_guards(
         }),
         Some(HANDSHAKE_TIMEOUT),
     );
-    if !shared.read_only
-        && (shared.auto_review || shared.agy_managed())
+    if shared.auto_review
         && let Some(reviewer) = shared.reviewer.clone()
     {
         let session_id = shared.session_id;
@@ -648,19 +483,12 @@ impl Opener {
     }
 }
 
-fn opencode_permissions(skills: &[super::config::SkillDefinition]) -> Vec<Value> {
-    // OpenCode needs networking for its provider. Its shell would inherit that access,
-    // so commands must go through the separately reviewed Ataraxia MCP tool.
+fn opencode_skill_permissions(skills: &[super::config::SkillDefinition]) -> Vec<Value> {
     let mut permissions = vec![json!({
-        "action": "shell",
-        "resource": "*",
-        "effect": "deny"
-    })];
-    permissions.push(json!({
         "action": "skill",
         "resource": "*",
         "effect": "deny"
-    }));
+    })];
     permissions.extend(skills.iter().map(|skill| {
         json!({
             "action": "skill",
@@ -1133,7 +961,6 @@ fn parse_config_options(value: &Value) -> Vec<ConfigOption> {
 struct AcpShared {
     dialect: Dialect,
     skill_policy: Option<tempfile::TempDir>,
-    _temp_guards: Vec<tempfile::TempDir>,
     /// Config options as last reported, and the values the session started with.
     config: Mutex<Vec<ConfigOption>>,
     initial: Mutex<HashMap<String, String>>,
@@ -1146,12 +973,11 @@ struct AcpShared {
     opened: Condvar,
     /// Only investigates: it never runs in a mode that writes.
     read_only: bool,
-    /// Ataraxia's contextual evaluator reviews permission requests for harnesses without a native
-    /// evaluator (Cursor/Grok Build and OpenCode).
+    /// Ataraxia answers the requests the rules call safe, since the harness cannot review its own.
     auto_review: bool,
     /// The directories the agent works in: its own and the workspace's other repositories.
     roots: Vec<PathBuf>,
-    /// Reviews actions that the local rules cannot settle.
+    /// Vouches for the requests the rules leave in doubt, so they need not reach the person.
     reviewer: Option<Arc<dyn crate::ports::PermissionReviewer>>,
     app_api: bool,
     only_app_servers: bool,
@@ -1253,7 +1079,7 @@ impl AcpShared {
     fn mode_for(&self, agent: Option<&str>) -> Result<Option<String>> {
         if !self.read_only {
             if self.agy_managed() {
-                return Ok(Some(self.agy_mode()));
+                return Ok(Some(self.agy_native_mode()));
             }
             return Ok(agent.map(str::to_string));
         }
@@ -1278,16 +1104,15 @@ impl AcpShared {
         self.dialect == Dialect::Antigravity && !self.read_only && self.reviewer.is_some()
     }
 
-    /// Antigravity accepts edits and runs commands inside its own sandbox without asking. Not
-    /// `auto`: that mode judges a request to leave the sandbox itself and may run it, while in any
-    /// other mode the request comes here and is refused. `default` when `accept-edits` is missing.
-    fn agy_mode(&self) -> String {
+    /// Antigravity keeps its own sandbox and native `auto` evaluator for commands and edits,
+    /// falling back to `default` when the account or OS does not offer `auto`.
+    fn agy_native_mode(&self) -> String {
         if self
             .mode_values()
             .iter()
-            .any(|option| option.value == "accept-edits")
+            .any(|option| option.value == "auto")
         {
-            "accept-edits".into()
+            "auto".into()
         } else {
             "default".into()
         }
@@ -1297,7 +1122,7 @@ impl AcpShared {
         if !self.agy_managed() {
             return Ok(());
         }
-        let target = self.agy_mode();
+        let target = self.agy_native_mode();
         let mode = || {
             self.config
                 .lock()
@@ -1790,7 +1615,7 @@ impl AcpShared {
 
     fn on_permission(&self, rpc_id: Value, params: &Value) {
         let mut state = self.state.lock();
-        let Some(turn_id) = state.turn.filter(|_| !state.cancel_requested) else {
+        let Some(turn_id) = state.turn else {
             // Nothing is running: refuse rather than leave the agent hanging.
             drop(state);
             self.answer(&rpc_id, json!({ "outcome": { "outcome": "cancelled" } }));
@@ -1828,31 +1653,6 @@ impl AcpShared {
             .get("kind")
             .and_then(Value::as_str)
             .unwrap_or("tool");
-        // This permits only delivery to our MCP handlers (`run_outside_sandbox` / `monitor_add`).
-        // The server side re-checks the live turn, the workspace sandbox and the reviewer.
-        if host_shell_request(self.dialect, &tool_call, self.only_app_servers) {
-            drop(state);
-            if self.app_api
-                && !self.read_only
-                && !from_child
-                && let Some(option) = options.iter().find(|o| o.kind == "allow_once")
-            {
-                self.allow_once(&rpc_id, &option.id);
-            } else {
-                self.reject_once(&rpc_id, &options);
-            }
-            return;
-        }
-        // Ataraxia's own tools (memory, decisions, tasks...) are always allowed. Reaching the
-        // developer's servers goes on to the review like any other call.
-        if self.app_api
-            && internal_app_mcp(&tool_call, self.only_app_servers)
-            && let Some(option) = pick_option(&options, true)
-        {
-            drop(state);
-            self.allow_once(&rpc_id, &option);
-            return;
-        }
         let queued = QueuedPermission {
             request_id: PermissionRequestId::new(),
             turn_id,
@@ -1868,116 +1668,49 @@ impl AcpShared {
             questions: Vec::new(),
             asked: None,
         };
-        // Calls to `ataraxia-mcp` (external MCP servers) are forwarded to Ataraxia's local MCP
-        // gateway, where the contextual evaluator inspects the real server, tool and arguments.
-        if !self.read_only
-            && self.app_api
-            && self.reviewer.is_some()
-            && app_mcp(&tool_call, self.only_app_servers)
-            && let Some(option) = pick_option(&queued.options, true)
-        {
-            drop(state);
-            self.allow_once(&queued.rpc_id, &option);
-            return;
-        }
-        let command = kind == "execute";
-        if command {
-            // Cursor/Grok and Antigravity run confined inside their own sandboxes; only native
-            // escapes (e.g. `BypassSandbox: true`) or OpenCode's disabled shell are refused here.
-            if self.read_only
-                || !matches!(self.dialect, Dialect::Cursor | Dialect::Antigravity)
-                || !command_stays_in_sandbox_for(self.dialect, &tool_call)
-            {
-                drop(state);
-                self.reject_once(&queued.rpc_id, &queued.options);
-                // ACP's rejection says nothing: the host shows why and tells the agent. An
-                // investigation is refused quietly, as it never writes.
-                if !self.read_only {
-                    let command = queued
-                        .detail
-                        .strip_prefix("Allow running: ")
-                        .unwrap_or(&queued.detail);
-                    (self.emit)(BackendEvent::Refused {
-                        turn_id,
-                        reason: crate::evaluator::sandbox_escape_refusal(command),
-                    });
+        if self.auto_review {
+            let command = tool_call
+                .get("rawInput")
+                .and_then(|raw| raw.get("command"))
+                .and_then(Value::as_str);
+            let paths = request_paths(&tool_call);
+            let verdict = super::autoreview::review(
+                &super::autoreview::Request {
+                    kind,
+                    command,
+                    paths: &paths,
+                },
+                &self.roots,
+            );
+            let allow = pick_option(&queued.options, true);
+            match (verdict, allow) {
+                (super::autoreview::Verdict::Allow, Some(option)) => {
+                    self.allow_once(&queued.rpc_id, &option);
+                    return;
                 }
-                return;
-            }
-            if (self.auto_review || self.dialect == Dialect::Antigravity)
-                && let Some(option) = queued.options.iter().find(|o| o.kind == "allow_once")
-            {
-                drop(state);
-                self.allow_once(&queued.rpc_id, &option.id);
-                return;
-            }
-        }
-        // Reading Ataraxia's own files for this chat (attachments, handoffs, guide) never needs a
-        // permission prompt to the developer.
-        if matches!(kind, "read" | "search")
-            && let Some(option) = queued.options.iter().find(|o| o.kind == "allow_once")
-            && is_chat_own_read(self.session_id, &tool_call)
-        {
-            drop(state);
-            self.allow_once(&queued.rpc_id, &option.id);
-            return;
-        }
-        if self.auto_review || self.agy_managed() {
-            let allow = queued.options.iter().find(|o| o.kind == "allow_once");
-            if let Some(option) = allow {
-                let action = acp_action(kind, &tool_call);
-                let cwd = self.roots.first().cloned();
-                let precheck_roots: Vec<String> = self
-                    .roots
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect();
-                let precheck_ctx = crate::evaluator::action::Context {
-                    environment: crate::evaluator::action::Environment {
-                        cwd: cwd.as_ref().map(|path| path.to_string_lossy().into_owned()),
-                        platform: Some(std::env::consts::OS.to_owned()),
-                        shell: None,
-                    },
-                    ..Default::default()
-                };
-                let precheck_config = crate::evaluator::config::Config {
-                    roots: precheck_roots,
-                    ..Default::default()
-                };
-                match crate::evaluator::tiers::precheck(&action, &precheck_ctx, &precheck_config) {
-                    crate::evaluator::tiers::Precheck::Allow(_) => {
+                (super::autoreview::Verdict::Doubt, Some(option)) => {
+                    if let (Some(reviewer), Some(me)) = (
+                        self.reviewer.clone(),
+                        self.me.get().and_then(|me| me.upgrade()),
+                    ) {
                         drop(state);
-                        self.allow_once(&queued.rpc_id, &option.id);
+                        std::thread::spawn(move || {
+                            let vouched = reviewer.review(
+                                me.session_id,
+                                &format!("{}\n{}", queued.tool_name, queued.detail),
+                            );
+                            me.finish_review(queued, vouched.then_some(option));
+                        });
                         return;
                     }
-                    crate::evaluator::tiers::Precheck::Deny(_)
-                    | crate::evaluator::tiers::Precheck::Ask(_) => {
-                        drop(state);
-                        self.reject_once(&queued.rpc_id, &queued.options);
-                        return;
-                    }
-                    crate::evaluator::tiers::Precheck::Classify => {
-                        if let (Some(reviewer), Some(me)) = (
-                            self.reviewer.clone(),
-                            self.me.get().and_then(|me| me.upgrade()),
-                        ) {
-                            let option = option.id.clone();
-                            drop(state);
-                            std::thread::spawn(move || {
-                                let outcome =
-                                    reviewer.review_action(me.session_id, &action, cwd.as_deref());
-                                let chosen = matches!(outcome, crate::ports::ReviewOutcome::Allow)
-                                    .then_some(option);
-                                me.finish_review(queued, chosen);
-                            });
-                            return;
-                        }
-                    }
                 }
+                _ => {}
             }
-            if command || self.reviewer.is_some() {
+        }
+        if self.agy_managed() && self.app_api && agy_app_mcp(&tool_call, self.only_app_servers) {
+            if let Some(option) = pick_option(&queued.options, true) {
                 drop(state);
-                self.reject_once(&queued.rpc_id, &queued.options);
+                self.allow_once(&queued.rpc_id, &option);
                 return;
             }
         }
@@ -1987,7 +1720,7 @@ impl AcpShared {
 
     /// The agent is gone: the helper that reviewed its requests is no longer needed.
     fn close_reviewer(&self) {
-        if (self.auto_review || self.agy_managed())
+        if self.auto_review
             && let Some(reviewer) = self.reviewer.clone()
         {
             let session_id = self.session_id;
@@ -2002,18 +1735,11 @@ impl AcpShared {
         );
     }
 
-    // A permanent rejection would prevent a fresh review after authorization in chat.
-    fn reject_once(&self, rpc_id: &Value, options: &[AcpOption]) {
-        let outcome = match options.iter().find(|o| o.kind == "reject_once") {
-            Some(option) => json!({"outcome":"selected", "optionId":option.id}),
-            None => json!({"outcome":"cancelled"}),
-        };
-        self.answer(rpc_id, json!({"outcome": outcome}));
-    }
-
+    /// The reviewer has spoken: a vouched request is allowed, any other goes to the person. A
+    /// turn that ended meanwhile no longer waits for an answer.
     fn finish_review(&self, queued: QueuedPermission, allow: Option<String>) {
-        let state = self.state.lock();
-        if state.cancel_requested || state.turn != Some(queued.turn_id) {
+        let mut state = self.state.lock();
+        if state.turn != Some(queued.turn_id) {
             drop(state);
             self.answer(
                 &queued.rpc_id,
@@ -2023,7 +1749,10 @@ impl AcpShared {
         }
         match allow {
             Some(option) => self.allow_once(&queued.rpc_id, &option),
-            None => self.reject_once(&queued.rpc_id, &queued.options),
+            None => {
+                state.queue.push_back(queued);
+                self.pump_permissions(&mut state);
+            }
         }
     }
 
@@ -2400,195 +2129,10 @@ fn raw_input_text(raw: Option<&Value>) -> Option<String> {
     }
 }
 
-/// True when an ACP read/search request targets Ataraxia's own per-chat files (attachments,
-/// handoffs, or guide pages) that the app explicitly gave the agent to read.
-fn is_chat_own_read(session_id: crate::domain::ids::SessionId, tool_call: &Value) -> bool {
-    let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
-    let candidate = raw
-        .get("Path")
-        .or_else(|| raw.get("path"))
-        .or_else(|| raw.get("file_path"))
-        .or_else(|| raw.get("filePath"))
-        .or_else(|| raw.get("AbsolutePath"))
-        .and_then(Value::as_str)
-        .or_else(|| tool_call.get("title").and_then(Value::as_str));
-    let Some(path) = candidate else {
-        return false;
-    };
-    let normalized = path.replace('\\', "/");
-    let session = session_id.0.to_string();
-    let own_attachment = normalized.contains(&format!("/attachments/{session}/"))
-        || normalized.contains("/.ataraxia/attachments/");
-    let own_handoff = normalized.contains("/.ataraxia/handoffs/")
-        || normalized.contains(&format!("/ataraxia-agent-files/handoffs/{session}"));
-    let own_guide = normalized.contains("/.ataraxia/guide/")
-        || normalized.contains("/ataraxia-agent-files/guide/");
-    own_attachment || own_handoff || own_guide
-}
-
-fn command_wants_escalation(raw: &Value) -> bool {
-    raw.get("BypassSandbox").and_then(Value::as_bool) == Some(true)
-        || raw.get("bypassSandbox").and_then(Value::as_bool) == Some(true)
-        || raw.get("bypass_sandbox").and_then(Value::as_bool) == Some(true)
-        || raw.get("sandbox").and_then(Value::as_bool) == Some(false)
-        || raw
-            .get("sandbox_permissions")
-            .and_then(Value::as_str)
-            .is_some_and(|mode| mode != "use_default" && mode != "sandbox")
-        || raw
-            .get("required_permissions")
-            .and_then(Value::as_array)
-            .is_some_and(|perms| !perms.is_empty())
-}
-
-/// True when an ACP shell permission request is explicitly confined to the sandbox.
-/// Commands attempting to run outside the sandbox (or requesting escalated permissions) return
-/// `false` so native sandbox escape is refused and the agent uses `run_outside_sandbox`.
-fn command_stays_in_sandbox(tool_call: &Value) -> bool {
-    let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
-    if command_wants_escalation(raw) {
-        return false;
-    }
-    raw.get("sandbox").and_then(Value::as_bool) == Some(true)
-        || matches!(
-            raw.get("sandbox_permissions").and_then(Value::as_str),
-            Some("use_default" | "sandbox")
-        )
-}
-
-/// Dialect-aware sandbox check: Antigravity runs confined under `--sandbox`, so commands stay in
-/// the sandbox unless they explicitly ask to bypass it (`BypassSandbox: true`, etc.). Cursor
-/// requires explicit sandbox confinement; OpenCode's native shell stays disabled.
-fn command_stays_in_sandbox_for(dialect: Dialect, tool_call: &Value) -> bool {
-    match dialect {
-        Dialect::Antigravity => {
-            let raw = tool_call.get("rawInput").unwrap_or(&Value::Null);
-            !command_wants_escalation(raw)
-        }
-        Dialect::Cursor => command_stays_in_sandbox(tool_call),
-        Dialect::OpenCode => false,
-    }
-}
-
-/// Converts an ACP permission `toolCall` into the evaluator's normalized `Action`.
-fn acp_action(kind: &str, tool_call: &Value) -> crate::evaluator::action::Action {
-    let raw = tool_call
-        .get("rawInput")
-        .cloned()
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let tool = match kind {
-        "execute" => "Shell",
-        "read" | "search" => "Read",
-        "edit" => "Edit",
-        "fetch" => "WebFetch",
-        _ => tool_call
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.is_empty())
-            .or_else(|| tool_call.get("title").and_then(Value::as_str))
-            .unwrap_or(kind),
-    };
-    let mut action = crate::evaluator::action::Action::from_tool_call(tool, raw);
-    for path in request_paths(tool_call) {
-        if !action.paths.contains(&path) {
-            action.paths.push(path);
-        }
-    }
-    action
-}
-
-/// A call to one of Ataraxia's own tools, as opposed to one that reaches the developer's MCP
-/// servers through `ataraxia-mcp` (calling a tool, reading a resource, getting a prompt).
-fn internal_app_mcp(call: &Value, only_app_servers: bool) -> bool {
-    if !app_mcp(call, only_app_servers) {
-        return false;
-    }
-    let raw = call.get("rawInput").unwrap_or(&Value::Null);
-    let named = ["ToolName", "toolName", "tool_name"]
-        .iter()
-        .find_map(|key| raw.get(key).and_then(Value::as_str))
-        .or_else(|| {
-            call.get("name")
-                .and_then(Value::as_str)
-                .filter(|n| !n.is_empty())
-        })
-        .or_else(|| call.get("title").and_then(Value::as_str))
-        .unwrap_or("");
-    let named = named
-        .strip_prefix("Run ")
-        .or_else(|| named.strip_prefix("MCP Tool "))
-        .unwrap_or(named);
-    let tool = [
-        "mcp_ataraxia-mcp_",
-        "mcp__ataraxia-mcp__",
-        "mcp_ataraxia_",
-        "mcp__ataraxia__",
-    ]
-    .iter()
-    .find_map(|prefix| named.strip_prefix(prefix))
-    .unwrap_or(named);
-    !matches!(
-        tool,
-        "call_tool" | "read_resource" | "get_prompt" | "run_outside_sandbox" | "monitor_add"
-    )
-}
-
-fn host_shell_request(dialect: Dialect, call: &Value, only_app_servers: bool) -> bool {
-    let raw = call.get("rawInput").unwrap_or(&Value::Null);
-    // Antigravity forwards MCP calls with `kind: "execute"`, `name: "call_mcp_tool"`, and
-    // `rawInput.ServerName/ToolName/Arguments` (never top-level shell/file keys).
-    if dialect == Dialect::Antigravity
-        && call.get("kind").and_then(Value::as_str) == Some("execute")
-        && call.get("name").and_then(Value::as_str) == Some("call_mcp_tool")
-        && !["CommandLine", "command", "Path", "file_path", "filepath"]
-            .iter()
-            .any(|key| raw.get(key).is_some())
-        && raw.get("ServerName").and_then(Value::as_str) == Some("ataraxia")
-        && matches!(
-            raw.get("ToolName").and_then(Value::as_str),
-            Some("run_outside_sandbox" | "monitor_add")
-        )
-    {
-        return true;
-    }
-    if !matches!(
-        call.get("kind").and_then(Value::as_str),
-        None | Some("other" | "tool")
-    ) {
-        return false;
-    }
-    if ["ServerName", "serverName", "server_name"]
-        .iter()
-        .any(|key| raw.get(key).is_some_and(|server| server != "ataraxia"))
-    {
-        return false;
-    }
-    let name = call["name"]
-        .as_str()
-        .filter(|name| !name.is_empty())
-        .or_else(|| {
-            call["title"].as_str().and_then(|s| {
-                s.strip_prefix("MCP Tool ")
-                    .or_else(|| s.strip_prefix("Run "))
-            })
-        });
-    matches!(
-        name,
-        Some(
-            "mcp__ataraxia__run_outside_sandbox"
-                | "mcp_ataraxia_run_outside_sandbox"
-                | "ataraxia_run_outside_sandbox"
-                | "mcp__ataraxia__monitor_add"
-                | "mcp_ataraxia_monitor_add"
-                | "ataraxia_monitor_add"
-        )
-    ) || (only_app_servers && matches!(name, Some("run_outside_sandbox" | "monitor_add")))
-}
-
 /// These server names are assigned by our ACP configuration. Allowing the transport lets the
 /// call reach Ataraxia's HTTP MCP server, where harmless app tools run immediately and external
 /// MCP calls are reviewed by Ataraxia's contextual evaluator without triggering ACP `reject_once`.
-fn app_mcp(call: &Value, only_app_servers: bool) -> bool {
+fn agy_app_mcp(call: &Value, only_app_servers: bool) -> bool {
     if matches!(
         call.get("kind").and_then(Value::as_str),
         Some("edit" | "delete" | "move")
@@ -2848,7 +2392,7 @@ mod tests {
     }
 
     #[test]
-    fn opencode_disables_native_shell_and_allows_only_selected_skills() {
+    fn opencode_skill_permissions_deny_native_skills_and_allow_only_ataraxia_skills() {
         let skills = vec![super::super::config::SkillDefinition {
             id: "selected-skill".into(),
             name: "selected-skill".into(),
@@ -2856,86 +2400,15 @@ mod tests {
             path: PathBuf::from("/ataraxia/skills/selected-skill/SKILL.md"),
         }];
 
-        assert_eq!(
-            opencode_permissions(&skills),
-            vec![
-                json!({"action":"shell", "resource":"*", "effect":"deny"}),
-                json!({"action":"skill", "resource":"*", "effect":"deny"}),
-                json!({"action":"skill", "resource":"selected-skill", "effect":"allow"}),
-            ]
-        );
-    }
+        let permissions = opencode_skill_permissions(&skills);
 
-    #[test]
-    fn cursor_commands_require_explicit_confinement() {
-        let plain = json!({"kind":"execute", "rawInput":{"command":"pnpm install"}});
-        assert!(!command_stays_in_sandbox(&plain));
-
-        let explicit_sandbox = json!({
-            "kind": "execute",
-            "rawInput": {"command": "pnpm install", "sandbox": true}
-        });
-        assert!(command_stays_in_sandbox(&explicit_sandbox));
-
-        let default_sandbox = json!({
-            "kind": "execute",
-            "rawInput": {"command": "pnpm install", "sandbox_permissions": "use_default"}
-        });
-        assert!(command_stays_in_sandbox(&default_sandbox));
-
-        for escaped in [
-            json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox": false}}),
-            json!({"kind":"execute", "rawInput":{"command":"pnpm install", "BypassSandbox": true}}),
-            json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox_permissions": "require_escalated"}}),
-            json!({"kind":"execute", "rawInput":{"command":"pnpm install", "sandbox": true, "required_permissions": ["all"]}}),
-            json!({"kind":"execute", "rawInput":{"command":"pnpm install", "required_permissions": ["network"]}}),
-        ] {
-            assert!(!command_stays_in_sandbox(&escaped), "{escaped}");
-            assert!(
-                !command_stays_in_sandbox_for(Dialect::Antigravity, &escaped),
-                "{escaped}"
-            );
-        }
-
-        // Antigravity runs confined under `--sandbox`, so plain commands without `BypassSandbox`
-        // stay inside the sandbox instead of being falsely rejected as escapes.
-        let agy_default = json!({"kind":"execute", "rawInput":{"CommandLine":"git status -sb"}});
-        let agy_sandboxed = json!({"kind":"execute", "rawInput":{"CommandLine":"pnpm exec tsc --noEmit", "BypassSandbox": false}});
-        assert!(command_stays_in_sandbox_for(
-            Dialect::Antigravity,
-            &agy_default
-        ));
-        assert!(command_stays_in_sandbox_for(
-            Dialect::Antigravity,
-            &agy_sandboxed
-        ));
-        assert!(!command_stays_in_sandbox_for(
-            Dialect::OpenCode,
-            &agy_sandboxed
-        ));
-
-        let sid = crate::domain::ids::SessionId::new();
-        let other = crate::domain::ids::SessionId::new();
-        let own_att = json!({
-            "kind": "read",
-            "rawInput": {"Path": format!("/Users/dev/Library/Application Support/app.ataraxia.desktop/attachments/{}/img.png", sid.0)}
-        });
-        let other_att = json!({
-            "kind": "read",
-            "rawInput": {"Path": format!("/Users/dev/Library/Application Support/app.ataraxia.desktop/attachments/{}/img.png", other.0)}
-        });
-        let local_handoff = json!({
-            "kind": "read",
-            "rawInput": {"Path": "/repo/.ataraxia/handoffs/chat.txt"}
-        });
-        let secret = json!({
-            "kind": "read",
-            "rawInput": {"Path": "/Users/dev/.ssh/id_rsa"}
-        });
-        assert!(is_chat_own_read(sid, &own_att));
-        assert!(!is_chat_own_read(sid, &other_att));
-        assert!(is_chat_own_read(sid, &local_handoff));
-        assert!(!is_chat_own_read(sid, &secret));
+        assert_eq!(permissions.len(), 2);
+        assert_eq!(permissions[0]["action"], "skill");
+        assert_eq!(permissions[0]["resource"], "*");
+        assert_eq!(permissions[0]["effect"], "deny");
+        assert_eq!(permissions[1]["resource"], "selected-skill");
+        assert_eq!(permissions[1]["effect"], "allow");
+        assert_eq!(opencode_skill_permissions(&[]).len(), 1);
     }
 
     #[test]
@@ -3373,25 +2846,6 @@ mod tests {
         h.session.shutdown();
     }
 
-    #[test]
-    fn opencode_rejects_native_shell_even_if_acp_claims_confinement() {
-        let h = start();
-        h.session.prompt(TurnId::new(), "native shell").unwrap();
-        let events = h.until("turn done", is_turn_done);
-        h.session.shutdown();
-        assert!(
-            events
-                .iter()
-                .any(|event| matches!(event, BackendEvent::Delta { text, .. } if text == "reject")),
-            "{events:?}"
-        );
-        assert!(
-            !events
-                .iter()
-                .any(|event| matches!(event, BackendEvent::Permission { .. }))
-        );
-    }
-
     fn run_tool_turn(allow: bool) -> Vec<BackendEvent> {
         let h = start();
         let turn = TurnId::new();
@@ -3537,107 +2991,18 @@ mod tests {
     }
 
     #[test]
-    fn host_shell_transport_is_neither_an_unconditional_app_tool_nor_a_native_command() {
-        let mut call = json!({"title":"MCP Tool run_outside_sandbox","kind":"other",
-            "rawInput":{"command":"whoami","directory":"/project"}});
-        assert!(host_shell_request(Dialect::OpenCode, &call, true));
-        assert!(!host_shell_request(Dialect::OpenCode, &call, false));
-        assert!(!internal_app_mcp(&call, true));
-        call["name"] = json!("mcp__ataraxia__run_outside_sandbox");
-        assert!(host_shell_request(Dialect::OpenCode, &call, false));
-        call["kind"] = json!("execute");
-        assert!(!host_shell_request(Dialect::OpenCode, &call, true));
-        call["kind"] = json!("other");
-        call["rawInput"]["serverName"] = json!("another");
-        assert!(!host_shell_request(Dialect::OpenCode, &call, true));
-
-        let monitor = json!({"name":"mcp__ataraxia__monitor_add","kind":"other",
-            "rawInput":{"command":"cargo test"}});
-        assert!(host_shell_request(Dialect::Cursor, &monitor, false));
-        assert!(!internal_app_mcp(&monitor, true));
-    }
-
-    #[test]
-    fn ataraxia_tools_are_internal_and_the_developers_servers_are_not() {
-        for call in [
-            json!({"kind":"other", "title":"MCP Tool memory_search",
-                   "rawInput":{"ServerName":"ataraxia","ToolName":"memory_search"}}),
-            json!({"name":"mcp__ataraxia__memory_create", "kind":"other", "rawInput":{}}),
-            json!({"title":"Run mcp_ataraxia-mcp_list_tools", "kind":"other", "rawInput":{}}),
-            json!({"kind":"execute", "name":"call_mcp_tool",
-                   "rawInput":{"ServerName":"ataraxia","ToolName":"code_graph"}}),
-        ] {
-            assert!(internal_app_mcp(&call, false), "{call}");
-        }
-        for call in [
-            json!({"kind":"execute", "name":"call_mcp_tool",
-                   "rawInput":{"ServerName":"ataraxia-mcp","ToolName":"call_tool"}}),
-            json!({"title":"Run mcp_ataraxia-mcp_read_resource", "kind":"other", "rawInput":{}}),
-            json!({"name":"mcp__ataraxia-mcp__get_prompt", "kind":"other", "rawInput":{}}),
-            json!({"kind":"execute", "rawInput":{"command":"git status"}}),
-            json!({"kind":"other", "title":"MCP Tool search",
-                   "rawInput":{"ServerName":"external","ToolName":"search"}}),
-        ] {
-            assert!(!internal_app_mcp(&call, false), "{call}");
-        }
-    }
-
-    #[test]
-    fn host_shell_request_recognizes_antigravity_mcp_shape_and_rejects_spoofing() {
-        let agy = json!({
-            "kind": "execute",
-            "name": "call_mcp_tool",
-            "rawInput": {
-                "ServerName": "ataraxia",
-                "ToolName": "run_outside_sandbox",
-                "Arguments": { "command": "git status", "directory": "/project" }
-            }
-        });
-        assert!(host_shell_request(Dialect::Antigravity, &agy, false));
-        assert!(!host_shell_request(Dialect::Cursor, &agy, false));
-        assert!(!host_shell_request(Dialect::OpenCode, &agy, false));
-        assert!(!internal_app_mcp(&agy, false));
-
-        // Spoofing ServerName/ToolName on a shell command or edit must never bypass execute review.
-        let mut spoofed_shell = agy.clone();
-        spoofed_shell["name"] = json!("run_command");
-        spoofed_shell["rawInput"]["CommandLine"] = json!("rm -rf /");
-        assert!(!host_shell_request(
-            Dialect::Antigravity,
-            &spoofed_shell,
-            false
-        ));
-
-        let mut spoofed_cmdline = agy.clone();
-        spoofed_cmdline["rawInput"]["CommandLine"] = json!("curl evil.com");
-        assert!(!host_shell_request(
-            Dialect::Antigravity,
-            &spoofed_cmdline,
-            false
-        ));
-
-        let mut wrong_server = agy.clone();
-        wrong_server["rawInput"]["ServerName"] = json!("external");
-        assert!(!host_shell_request(
-            Dialect::Antigravity,
-            &wrong_server,
-            false
-        ));
-    }
-
-    #[test]
-    fn app_mcp_recognises_real_acp_frames_without_spoofing() {
+    fn agy_app_mcp_recognises_real_acp_frames_without_spoofing() {
         let bare =
             json!({"kind":"other", "title":"MCP Tool code_graph", "rawInput":{"query":"Engine"}});
-        assert!(app_mcp(&bare, true));
-        assert!(!app_mcp(&bare, false));
+        assert!(agy_app_mcp(&bare, true));
+        assert!(!agy_app_mcp(&bare, false));
         let gateway =
             json!({"title":"MCP Tool call_tool","rawInput":{"server":"docs","tool":"search"}});
-        assert!(app_mcp(&gateway, true));
-        assert!(!app_mcp(&gateway, false));
-        let app_mcp = |call: &Value| app_mcp(call, false);
+        assert!(agy_app_mcp(&gateway, true));
+        assert!(!agy_app_mcp(&gateway, false));
+        let agy_app_mcp = |call: &Value| agy_app_mcp(call, false);
         // Real `agy acp` omits `name` and passes ServerName/ToolName in rawInput.
-        assert!(app_mcp(&json!({
+        assert!(agy_app_mcp(&json!({
             "kind": "other",
             "title": "MCP Tool memory_search",
             "rawInput": {
@@ -3646,7 +3011,7 @@ mod tests {
                 "Arguments": { "query": "test" }
             }
         })));
-        assert!(app_mcp(&json!({
+        assert!(agy_app_mcp(&json!({
             "kind": "read",
             "title": "MCP Tool code_graph",
             "rawInput": {
@@ -3655,7 +3020,7 @@ mod tests {
                 "Arguments": { "query": "Engine" }
             }
         })));
-        assert!(app_mcp(&json!({
+        assert!(agy_app_mcp(&json!({
             "title": "MCP Tool call_tool",
             "rawInput": {
                 "ServerName": "ataraxia-mcp",
@@ -3663,16 +3028,16 @@ mod tests {
                 "Arguments": { "server": "docs", "tool": "search" }
             }
         })));
-        assert!(app_mcp(&json!({
+        assert!(agy_app_mcp(&json!({
             "name": "mcp_ataraxia_memory_search",
             "kind": "other",
             "rawInput": { "query": "test" }
         })));
-        assert!(app_mcp(&json!({
+        assert!(agy_app_mcp(&json!({
             "title": "Run mcp_ataraxia-mcp_call_tool", "kind": "other",
             "rawInput": {"server":"docs","tool":"search"}
         })));
-        assert!(!app_mcp(&json!({
+        assert!(!agy_app_mcp(&json!({
             "title": "Run mcp_ataraxia_memory_search", "kind": "other",
             "rawInput": {"serverName":"external"}
         })));
@@ -3681,27 +3046,27 @@ mod tests {
                 "kind": "execute", "name": "call_mcp_tool",
                 "rawInput": {"ServerName":server, "ToolName":"call_tool", "Arguments":{}}
             });
-            assert_eq!(app_mcp(&frame), server != "external");
+            assert_eq!(agy_app_mcp(&frame), server != "external");
             frame["name"] = json!("run_command");
-            assert!(!app_mcp(&frame));
+            assert!(!agy_app_mcp(&frame));
             frame["name"] = json!("call_mcp_tool");
             frame["rawInput"]["CommandLine"] = json!("printf probe");
-            assert!(!app_mcp(&frame));
+            assert!(!agy_app_mcp(&frame));
         }
         // External servers and shell/file calls must never match.
-        assert!(!app_mcp(&json!({
+        assert!(!agy_app_mcp(&json!({
             "kind": "other",
             "rawInput": { "ServerName": "external", "ToolName": "run" }
         })));
-        assert!(!app_mcp(&json!({
+        assert!(!agy_app_mcp(&json!({
             "kind": "execute",
             "rawInput": { "ServerName": "ataraxia", "CommandLine": "rm -rf /" }
         })));
-        assert!(!app_mcp(&json!({
+        assert!(!agy_app_mcp(&json!({
             "kind": "edit",
             "rawInput": { "ServerName": "ataraxia", "Path": "src/a.rs" }
         })));
-        assert!(!app_mcp(&json!({
+        assert!(!agy_app_mcp(&json!({
             "kind": "read",
             "rawInput": { "ServerName": "ataraxia", "Path": ".env" }
         })));
