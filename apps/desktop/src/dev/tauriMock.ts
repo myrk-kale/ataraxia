@@ -8,7 +8,7 @@ import type { SearchRequest, SearchResult } from "../lib/search";
 
 export {};
 
-const terminals = new Map<string, { workspace: unknown; tree: unknown; tab: number }>();
+const terminals = new Map<string, { tree: unknown; tab: number }>();
 const now = new Date().toISOString();
 const repo = { id: "r1", root: "/Users/dev/archipelago-backend", name: "archipelago-backend", created_at: now, updated_at: now };
 const worktrees = [
@@ -1043,13 +1043,13 @@ function handle(cmd: string, args?: Record<string, unknown>): unknown {
     case "agent_stop_mcp_process": return null;
     case "terminal_tabs":
       return [...terminals.values()]
-        .filter(({ workspace, tree }) => workspace === args?.workspaceId && tree === args?.worktreeId)
+        .filter(({ tree }) => tree === args?.worktreeId)
         .map(({ tab }) => tab);
     case "terminal_ensure": {
       const tab = Number(args?.tab);
-      const sessionId = [args?.workspaceId, args?.worktreeId, tab].join(":");
+      const sessionId = [args?.worktreeId, tab].join(":");
       const created = !terminals.has(sessionId);
-      terminals.set(sessionId, { workspace: args?.workspaceId, tree: args?.worktreeId, tab });
+      terminals.set(sessionId, { tree: args?.worktreeId, tab });
       return { sessionId, created, replay: "", sequence: 0 };
     }
     case "terminal_kill":
