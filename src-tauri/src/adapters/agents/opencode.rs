@@ -2208,8 +2208,7 @@ fn agy_app_mcp(call: &Value, only_app_servers: bool) -> bool {
                 | "read_resource"
                 | "list_prompts"
                 | "get_prompt"
-        ) || (raw.get("server").is_none()
-            && crate::evaluator::app_action_allowed(tool, raw));
+        ) || (raw.get("server").is_none() && crate::evaluator::app_action_allowed(tool));
     }
     let nested = ["ToolName", "toolName", "tool_name"]
         .iter()
