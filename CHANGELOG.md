@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-22
+
 ### Added
 
 - Automation rules can send right away: tick **Send now** on a message, skill or MCP tool action and it
