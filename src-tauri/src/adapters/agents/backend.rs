@@ -61,13 +61,6 @@ pub enum BackendEvent {
         /// Questions the tool puts to the person; empty for an ordinary permission.
         questions: Vec<crate::domain::PermissionQuestion>,
     },
-    /// A request of the harness that Ataraxia refused by itself through a protocol that carries
-    /// no reason (ACP's `reject_once`, Codex's `decline`). The host shows it in the chat and tells
-    /// the agent why with its next message.
-    Refused {
-        turn_id: TurnId,
-        reason: String,
-    },
     TurnDone {
         turn_id: TurnId,
         ok: bool,
