@@ -113,10 +113,7 @@ impl Confinement {
             policy_jail = policy_jail.with_read_root(path).map_err(failure)?;
         }
         for dir in &self.folders {
-            let mut git = dir.join(".git");
-            if self.allow_git_config_writes && git.is_dir() {
-                git.push("hooks");
-            }
+            let git = dir.join(".git");
             if git.exists() {
                 policy_jail = policy_jail.with_write_deny(&git).map_err(failure)?;
             }
@@ -168,12 +165,7 @@ fn appcontainer_child() {
     )
     .unwrap();
     assert!(std::fs::write("../outside", "leak").is_err());
-    let config_write = std::fs::write(".git/config", "[core]");
-    assert_eq!(
-        config_write.is_ok(),
-        std::path::Path::new("terminal").exists()
-    );
-    assert!(std::fs::write(".git/hooks/pre-commit", "hook").is_err());
+    assert!(std::fs::write(".git/config", "hook").is_err());
     if std::path::Path::new("readonly").exists() {
         assert!(std::fs::write("edited", "forbidden").is_err());
     } else {
@@ -185,7 +177,7 @@ fn appcontainer_child() {
 fn appcontainer_confines_writes_and_keeps_loopback() {
     let root = tempfile::tempdir().unwrap();
     let project = root.path().join("project");
-    std::fs::create_dir_all(project.join(".git/hooks")).unwrap();
+    std::fs::create_dir_all(project.join(".git")).unwrap();
     std::fs::write(project.join("edited"), "old").unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     std::fs::write(
@@ -204,21 +196,13 @@ fn appcontainer_confines_writes_and_keeps_loopback() {
             .map(|s| (*s).into())
             .collect(),
         any_cli: false,
-        allow_git_config_writes: false,
         extra_exec: vec![],
         extra_denied_exec: vec![],
         network: true,
         profile_env: vec![],
         home: std::env::var_os("USERPROFILE").unwrap().into(),
     };
-    for (terminal, readonly) in [(false, false), (true, false), (false, true)] {
-        if terminal {
-            std::fs::write(project.join("terminal"), "").unwrap();
-        } else if project.join("terminal").exists() {
-            std::fs::remove_file(project.join("terminal")).unwrap();
-            std::fs::remove_file(project.join(".git/config")).unwrap();
-        }
-        policy_cfg.allow_git_config_writes = terminal;
+    for readonly in [false, true] {
         if readonly {
             std::fs::write(project.join("readonly"), "").unwrap();
             policy_cfg.read_only.append(&mut policy_cfg.folders);
@@ -239,7 +223,7 @@ fn appcontainer_confines_writes_and_keeps_loopback() {
             std::fs::read_to_string(project.join("edited")).unwrap(),
             "new"
         );
-        assert_eq!(project.join(".git/config").exists(), terminal);
+        assert!(!project.join(".git/config").exists());
         assert!(!root.path().join("outside").exists());
     }
 }

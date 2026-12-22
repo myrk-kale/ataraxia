@@ -265,7 +265,6 @@ pub(crate) fn confinement(
         denied_read_paths: sandbox.denied_read.clone(),
         allowed_clis: Vec::new(),
         any_cli: true,
-        allow_git_config_writes: false,
         extra_exec: Vec::new(),
         extra_denied_exec: Vec::new(),
         network: true,

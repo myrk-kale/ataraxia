@@ -198,17 +198,11 @@ impl Confinement {
                     let p = path_arg(&hooks)?;
                     wrapped.extend(["--tmpfs".into(), p.clone(), "--remount-ro".into(), p]);
                 }
-                if !self.allow_git_config_writes {
-                    let config = real(&git.join("config"));
-                    if config.exists() {
-                        bind(&mut wrapped, "--ro-bind", &config)?;
-                    } else {
-                        wrapped.extend([
-                            "--ro-bind".into(),
-                            "/dev/null".into(),
-                            path_arg(&config)?,
-                        ]);
-                    }
+                let config = real(&git.join("config"));
+                if config.exists() {
+                    bind(&mut wrapped, "--ro-bind", &config)?;
+                } else {
+                    wrapped.extend(["--ro-bind".into(), "/dev/null".into(), path_arg(&config)?]);
                 }
             }
         }
