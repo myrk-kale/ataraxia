@@ -1,17 +1,17 @@
 # Releasing Ataraxia
 
 Everything a release contains is built by GitHub Actions. Nothing is built or uploaded from a laptop, and
-no job runs on a Mac: Linux and Windows are built on their own platforms, and macOS is compiled on Linux (see
-"macOS without a Mac").
+no job runs on a Mac or on Windows: Linux is built natively on Ubuntu 22.04, while macOS and Windows are
+compiled on Linux (see "macOS without a Mac" and "Windows without Windows").
 
 ```text
 git tag vX.Y.Z  ──►  Release workflow
                       ├─ ci                CI workflow: lint, typecheck, tests, build, cargo fmt/test/check
                       ├─ version           Cargo.toml, tauri.conf.json, the tag and the CHANGELOG agree
                       ├─ build  (x4)       macOS universal · Linux x86_64 · Linux aarch64 · Windows x64
-                      │                    each smoke-tests the binary (`--version`, and on Linux that it
-                      │                    answers as `git-parhel`; the macOS one is inspected, not run),
-                      │                    signs the package the in-app updater installs, and attests its files
+                      │                    Linux smoke-tests the binary (`--version`, and that it answers as
+                      │                    `git-parhel`); macOS and Windows outputs are inspected, not run.
+                      │                    Each signs the package the in-app updater installs and attests its files
                       ├─ release           writes latest.json, checks the files and their checksums,
                       │                    creates the GitHub release
                       ├─ homebrew          installs the formula on Linux, checks the macOS app, then pushes to the tap
@@ -58,6 +58,35 @@ the app and its tests for Apple silicon, so a macOS-only change that does not co
 tests of macOS-only code are not run anywhere any more. `scripts/check-macos-app.sh` inspects the finished
 app (version, both architectures, the frameworks it is linked against, Metal among them, the signature) in
 the release and in the Homebrew workflow. Open the first release built this way on a Mac before trusting it.
+
+## Windows without Windows
+
+The Windows build runs on `ubuntu-24.04`, in `.github/actions/windows-cross` and `scripts/build-windows.sh`:
+
+- **`cargo-xwin` + Clang/LLD** compile and link `x86_64-pc-windows-msvc` against Microsoft's CRT and
+  Windows SDK headers and libraries, cached between runs in `~/xwin-cache`. We target `windows-msvc`
+  instead of `windows-gnu` (Zig's bundled MinGW) because Tauri links `WebView2LoaderStatic.lib`
+  statically only on MSVC (GNU falls back to shipping `WebView2Loader.dll`), and the in-app updater
+  and release assets keep the `x86_64-pc-windows-msvc` target naming.
+- **`XWIN_CROSS_COMPILER=clang`** switches `cargo-xwin` to the GNU-style Clang driver (`-imsvc`) so
+  `ring`, `whisper.cpp`, SQLite and tree-sitter build cleanly alongside `lld-link`, `llvm-ar` and
+  `llvm-rc` (`tauri-winres`). `GGML_NATIVE=OFF` stops whisper.cpp from tuning to the runner's CPU.
+- **NSIS (`-setup.exe`)** is built directly on Linux by `tauri build --runner cargo-xwin --bundles nsis`
+  using Ubuntu's `makensis`.
+- **MSI (`.msi`)** is built by `scripts/build-windows.sh` with `wixl` (the `wixl` package; `msiinfo`
+  and `msibuild` come from `msitools`), since Tauri's WiX bundler runs only on Windows. It keeps what
+  Tauri's MSI did: the same `UpgradeCode` and manufacturer, so an earlier MSI is replaced in place;
+  upgrades and downgrades; the previous install folder; the Start menu, desktop and uninstall
+  shortcuts; the notification identifier; and the WebView2 download when the machine has none. What it
+  does not have is the setup wizard: `msiexec` shows only a progress window (another folder is given
+  as `INSTALLDIR=…`), there is no "launch now" box, and an upgrade brings a deleted desktop shortcut
+  back.
+
+As with macOS, a Linux runner cannot execute Windows binaries. The pull request's `Compile on windows-latest`
+job (name kept to match `main`'s branch protection rule) compiles and links the app and its tests for
+`x86_64-pc-windows-msvc`, and `scripts/check-windows-packages.sh` inspects the PE binary, NSIS installer
+and MSI tables in the release workflow. Open the first release built this way on a real Windows machine,
+from both installers, before trusting it.
 
 ## Cutting a release
 
