@@ -19,8 +19,6 @@ import {
 } from "../lib/terminal";
 
 type TerminalViewProps = {
-  workspaceId: string;
-  workspaceName: string;
   worktreeId: string;
   cwd: string;
   tab: number;
@@ -28,10 +26,6 @@ type TerminalViewProps = {
   onReady: (id: PtySessionId | null) => void;
   onExit: () => void;
 };
-
-/** What the terminal is, said in its header and when its shell starts. */
-export const SANDBOX_NOTE =
-  "All tabs and agent commands in this workspace can use and update its CLI logins.";
 
 export const XTERM_THEMES = {
   light: {
@@ -49,7 +43,7 @@ export const XTERM_THEMES = {
 } as const;
 
 export function TerminalView({
-  workspaceId, workspaceName, worktreeId, cwd, tab, active, onReady, onExit,
+  worktreeId, cwd, tab, active, onReady, onExit,
 }: TerminalViewProps) {
   const ready = useEffectEvent(onReady);
   const exited = useEffectEvent(onExit);
@@ -135,14 +129,11 @@ export function TerminalView({
         });
         if (disposed) return unlistenExit();
 
-        const ensured = await terminalEnsure(worktreeId, workspaceId, cwd, term.cols, term.rows, tab);
+        const ensured = await terminalEnsure(worktreeId, cwd, term.cols, term.rows, tab);
         if (disposed) return;
         if (stopped.has(ensured.sessionId)) return exited();
         sessionRef.current = ensured.sessionId;
         sequence = ensured.sequence;
-        if (ensured.created) {
-          term.write(`\x1b[2m[Workspace sandbox · ${workspaceName}] ${SANDBOX_NOTE}\x1b[0m\r\n`);
-        }
         if (ensured.replay) term.write(decodeTerminalBytes(ensured.replay));
         pending.forEach(write);
         pending.length = 0;
@@ -195,7 +186,7 @@ export function TerminalView({
       fitRef.current = null;
       // Keep PTY alive on hide; do not kill here.
     };
-  }, [worktreeId, workspaceId, workspaceName, cwd, tab, fontReady]);
+  }, [worktreeId, cwd, tab, fontReady]);
 
   const paletteKey = JSON.stringify(palette);
   useEffect(() => {

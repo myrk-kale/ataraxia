@@ -5,9 +5,9 @@ import { ChatBranchesScene } from "./branches";
 import { RemoteDesktopScene } from "./remote-desktop";
 import { RemoteAgentScene, RemoteAwayScene } from "./release48";
 import { AgentUpdatesScene, CrewInChatScene } from "./release49";
-import { AgentChecksScene, ChatChecklistScene, CommandSandboxScene, ManagerDelegatesScene } from "./release50";
-import { WorkspaceSandboxScene } from "./release501";
-import { TerminalTabsScene, WorktreeIsolationScene } from "./release52";
+import { AgentChecksScene, ChatChecklistScene, ManagerDelegatesScene } from "./release50";
+import { HarnessPermissionsScene } from "./release53";
+import { TerminalTabsScene } from "./release52";
 import { PlanAndExecuteScene, VirtualPrsScene } from "./release51";
 import { ChatChangesScene, HandoffCommandScene, RemotePushScene, ThinkingLimitScene } from "./release47";
 import { RemotePhoneScene } from "./remote-phone";
@@ -17,7 +17,7 @@ import { ContextScene, FilesScene, HandoffScene, MantaScene, McpScene, McpToolsS
 import { ChatScene, WelcomeScene, WorkflowScene } from "./start";
 import { BtwScene, DecisionsScene, ReviewScene } from "./work";
 
-export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent" | "agent-updates" | "crew-in-chat" | "command-sandbox" | "agent-checks" | "chat-checklist" | "manager-delegates" | "workspace-sandbox" | "plan-and-execute" | "virtual-prs" | "terminal-tabs" | "worktree-isolation";
+export type SceneId = "welcome" | "workflow" | "chat" | "review" | "decisions" | "btw" | "browser" | "memory" | "yours" | "manta" | "windows" | "multitask" | "scheduled" | "rules" | "files" | "preview" | "context" | "monitors" | "mcp" | "handoff" | "mcptools" | "subagents" | "antigravity-review" | "antigravity-quotas" | "remote" | "chat-branches" | "remote-desktop" | "remote-phone" | "chat-changes" | "handoff-command" | "thinking-limit" | "remote-push" | "remote-away" | "remote-agent" | "agent-updates" | "crew-in-chat" | "agent-checks" | "chat-checklist" | "manager-delegates" | "harness-permissions" | "plan-and-execute" | "virtual-prs" | "terminal-tabs";
 
 const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still: number }> = {
   welcome: { component: WelcomeScene, seconds: 5, still: 110 },
@@ -56,13 +56,11 @@ const SCENES: Record<SceneId, { component: ComponentType; seconds: number; still
   "remote-agent": { component: RemoteAgentScene, seconds: 6, still: 120 },
   "agent-updates": { component: AgentUpdatesScene, seconds: 7, still: 170 },
   "crew-in-chat": { component: CrewInChatScene, seconds: 7, still: 150 },
-  "command-sandbox": { component: CommandSandboxScene, seconds: 7, still: 170 },
   "agent-checks": { component: AgentChecksScene, seconds: 7, still: 170 },
   "chat-checklist": { component: ChatChecklistScene, seconds: 7, still: 170 },
   "manager-delegates": { component: ManagerDelegatesScene, seconds: 7, still: 170 },
-  "workspace-sandbox": { component: WorkspaceSandboxScene, seconds: 7, still: 165 },
+  "harness-permissions": { component: HarnessPermissionsScene, seconds: 7, still: 165 },
   "terminal-tabs": { component: TerminalTabsScene, seconds: 7, still: 120 },
-  "worktree-isolation": { component: WorktreeIsolationScene, seconds: 7, still: 120 },
   "plan-and-execute": { component: PlanAndExecuteScene, seconds: 7, still: 160 },
   "virtual-prs": { component: VirtualPrsScene, seconds: 7, still: 160 },
 };

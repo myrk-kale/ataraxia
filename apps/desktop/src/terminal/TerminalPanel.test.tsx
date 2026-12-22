@@ -18,7 +18,7 @@ vi.mock("../lib/terminal", async (original) => ({
   ...await original<typeof import("../lib/terminal")>(),
   terminalTabs: async () => [...shells.keys()],
   terminalKill: (id: string) => kill(id),
-  terminalEnsure: async (worktreeId: string, _: string, __: string, cols: number, rows: number, tab: number) => {
+  terminalEnsure: async (worktreeId: string, _: string, cols: number, rows: number, tab: number) => {
     const sessionId = `shell-${tab}`;
     const created = !shells.has(tab);
     shells.set(tab, sessionId);
@@ -71,7 +71,7 @@ it("keeps shells across hide, deduplicates replay, and closes only the intended 
   document.body.append(container);
   const root = createRoot(container);
   const hide = vi.fn();
-  const panel = <TerminalPanel cwd="/repo" workspaceName="Sandbox" worktreeId="tree" workspaceId="ws" onClose={hide} />;
+  const panel = <TerminalPanel cwd="/repo" worktreeId="tree" onClose={hide} />;
   function button(label: string) {
     const el = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     if (!el) throw new Error(label);

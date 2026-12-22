@@ -44,24 +44,16 @@ pub struct Parsed {
 
 pub fn parse(source: &str) -> Parsed {
     let mut out = Parsed::default();
-    parse_into(source, 0, &mut out, false);
+    parse_into(source, 0, &mut out);
     out
 }
 
-/// Reject incomplete operators and unquoted bracket patterns when matching an allowlist.
-/// The evaluator's ordinary reader still extracts commands from partial input.
-pub fn parse_strict(source: &str) -> Parsed {
-    let mut out = Parsed::default();
-    parse_into(source, 0, &mut out, true);
-    out
-}
-
-fn parse_into(source: &str, depth: usize, out: &mut Parsed, strict: bool) {
+fn parse_into(source: &str, depth: usize, out: &mut Parsed) {
     if depth > MAX_DEPTH {
         out.complex = true;
         return;
     }
-    Scanner::new(source, depth, out, strict).run();
+    Scanner::new(source, depth, out).run();
 }
 
 const SHELLS: [&str; 6] = ["bash", "sh", "zsh", "dash", "ksh", "ash"];
@@ -248,7 +240,6 @@ struct Scanner<'a> {
     chars: Vec<char>,
     pos: usize,
     depth: usize,
-    strict: bool,
     out: &'a mut Parsed,
     cmd: Command,
     word: Option<WordBuilder>,
@@ -261,12 +252,11 @@ struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
-    fn new(source: &str, depth: usize, out: &'a mut Parsed, strict: bool) -> Self {
+    fn new(source: &str, depth: usize, out: &'a mut Parsed) -> Self {
         Self {
             chars: source.chars().collect(),
             pos: 0,
             depth,
-            strict,
             out,
             cmd: Command::default(),
             word: None,
@@ -278,7 +268,7 @@ impl<'a> Scanner<'a> {
 
     fn parse_nested(&mut self, source: &str) {
         let mut inner = Parsed::default();
-        parse_into(source, self.depth + 1, &mut inner, self.strict);
+        parse_into(source, self.depth + 1, &mut inner);
         self.out.complex |= inner.complex;
         self.nested.extend(inner.commands);
     }
@@ -290,27 +280,6 @@ impl<'a> Scanner<'a> {
     fn run(&mut self) {
         while self.pos < self.chars.len() {
             let c = self.chars[self.pos];
-            if self.strict {
-                match c {
-                    '[' => self.out.complex = true,
-                    ';' if matches!(self.peek(1), Some(';' | '&')) => self.out.complex = true,
-                    ';' | '|' | '&' if self.cmd.words.is_empty() && self.word.is_none() => {
-                        self.out.complex = true
-                    }
-                    '|' | '&' => {
-                        let double = self.peek(1) == Some(c);
-                        let next = self.chars[self.pos + 1 + usize::from(double)..]
-                            .iter()
-                            .find(|ch| !matches!(ch, ' ' | '\t'));
-                        if (c == '&' && !double)
-                            || matches!(next, None | Some('|' | '&' | ';' | '\n'))
-                        {
-                            self.out.complex = true;
-                        }
-                    }
-                    _ => {}
-                }
-            }
             match c {
                 ' ' | '\t' | '\r' => {
                     self.end_word();

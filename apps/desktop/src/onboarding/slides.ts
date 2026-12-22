@@ -16,6 +16,19 @@ export type Slide = {
   visual: Visual;
 };
 
+export const harnessRulesSlide: Slide = {
+  id: "harness-permissions",
+  eyebrow: "Agent permissions",
+  title: "Your agents keep their own permissions",
+  problem: "Ataraxia's sandbox got in the way of logins, keychains and the tools you already had set up.",
+  points: [
+    "Each agent runs with its own permissions and approval flow again, and your terminal is your normal shell",
+    "The workspace sandbox, run_outside_sandbox and the automatic worktree for each chat are gone",
+    "Ataraxia's features stay: its tools over MCP, terminal tabs, Plan & Execute, checks and Multitask",
+  ],
+  visual: { scene: "harness-permissions" },
+};
+
 export const terminalTabsSlide: Slide = {
   id: "terminal-tabs",
   eyebrow: "Workspace terminal",
@@ -27,19 +40,6 @@ export const terminalTabsSlide: Slide = {
     "On macOS, CLI sign-in links can open in your default browser",
   ],
   visual: { scene: "terminal-tabs" },
-};
-
-export const worktreeIsolationSlide: Slide = {
-  id: "worktree-isolation",
-  eyebrow: "Worktrees",
-  title: "Every chat works in its own Parhel worktree",
-  problem: "Editing in the main checkout or sharing temp folders caused branch conflicts and sandbox friction.",
-  points: [
-    "Agents never write to the main worktree; writable chats automatically start in an isolated worktree created with git parhel",
-    "Pick the chat's active worktree and branch from the header; deleted worktrees or branches fall back to main automatically",
-    "Worktrees, temp files, handoffs, guides and attachments stay inside .ataraxia/ within the sandbox",
-  ],
-  visual: { scene: "worktree-isolation" },
 };
 
 export const SLIDES: readonly Slide[] = [
@@ -290,20 +290,8 @@ export const SLIDES: readonly Slide[] = [
     ],
     visual: { scene: "remote-agent" },
   },
-  {
-    id: "command-sandbox",
-    eyebrow: "Safety",
-    title: "One sandbox per workspace",
-    problem: "An agent's shell could reach the network and the credentials of every CLI on your machine.",
-    points: [
-      "Claude Code, Codex, Cursor, Grok Build and Antigravity use their own sandbox; OpenCode runs in Ataraxia's",
-      "Commands needing network, a CLI login or outside paths go through run_outside_sandbox and are reviewed first",
-      "Log in to any CLI once in the Workspace terminal; those logins stay with that workspace while your personal ones stay hidden",
-    ],
-    visual: { scene: "workspace-sandbox" },
-  },
+  harnessRulesSlide,
   terminalTabsSlide,
-  worktreeIsolationSlide,
   {
     id: "agent-checks",
     eyebrow: "Checks",

@@ -155,10 +155,9 @@ export function workspaceForkSession(sessionId: SessionId, messageId: string) {
   return invoke<WorkspaceSnapshot>("workspace_fork_session", { sessionId, messageId });
 }
 
-export function workspaceSelectWorktree(worktreeId: WorktreeId, sessionId?: SessionId | null) {
+export function workspaceSelectWorktree(worktreeId: WorktreeId) {
   return invoke<WorkspaceSnapshot>("workspace_select_worktree", {
     worktreeId,
-    sessionId: sessionId ?? null,
   });
 }
 
@@ -207,30 +206,16 @@ export function workspaceListBranches(worktreeId: WorktreeId) {
 }
 
 /** Tries to move to a branch; when git refuses, the rejection says why and nothing changed. */
-export function workspaceSelectBranch(worktreeId: WorktreeId, name: string, sessionId?: SessionId | null) {
-  return invoke<WorkspaceSnapshot>("workspace_select_branch", {
-    worktreeId,
-    name,
-    sessionId: sessionId ?? null,
-  });
+export function workspaceSelectBranch(worktreeId: WorktreeId, name: string) {
+  return invoke<WorkspaceSnapshot>("workspace_select_branch", { worktreeId, name });
 }
 
 /**
  * Goes to a branch by name, wherever it is: local, on the remote, or new on the remote (fetched for).
  * `repository` names the member of the workspace it belongs to, when a link said so.
  */
-export function workspaceGoToBranch(
-  worktreeId: WorktreeId,
-  name: string,
-  repository: string | null = null,
-  sessionId?: SessionId | null,
-) {
-  return invoke<WorkspaceSnapshot>("workspace_go_to_branch", {
-    worktreeId,
-    name,
-    repository,
-    sessionId: sessionId ?? null,
-  });
+export function workspaceGoToBranch(worktreeId: WorktreeId, name: string, repository: string | null = null) {
+  return invoke<WorkspaceSnapshot>("workspace_go_to_branch", { worktreeId, name, repository });
 }
 
 /** Brings the remotes up to date and lists the branches again; a failure says what git said. */
@@ -239,31 +224,13 @@ export function workspaceFetchBranches(worktreeId: WorktreeId) {
 }
 
 /** Checks out a remote branch (`origin/feature`) as a local branch that tracks it. */
-export function workspaceCheckoutRemoteBranch(
-  worktreeId: WorktreeId,
-  remote: string,
-  sessionId?: SessionId | null,
-) {
-  return invoke<WorkspaceSnapshot>("workspace_checkout_remote_branch", {
-    worktreeId,
-    remote,
-    sessionId: sessionId ?? null,
-  });
+export function workspaceCheckoutRemoteBranch(worktreeId: WorktreeId, remote: string) {
+  return invoke<WorkspaceSnapshot>("workspace_checkout_remote_branch", { worktreeId, remote });
 }
 
 /** Makes a branch from another branch, a remote one, a tag or a commit, and moves to it. */
-export function workspaceCreateBranch(
-  worktreeId: WorktreeId,
-  name: string,
-  base: string,
-  sessionId?: SessionId | null,
-) {
-  return invoke<WorkspaceSnapshot>("workspace_create_branch", {
-    worktreeId,
-    name,
-    base,
-    sessionId: sessionId ?? null,
-  });
+export function workspaceCreateBranch(worktreeId: WorktreeId, name: string, base: string) {
+  return invoke<WorkspaceSnapshot>("workspace_create_branch", { worktreeId, name, base });
 }
 
 /**

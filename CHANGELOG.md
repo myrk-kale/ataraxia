@@ -6,36 +6,41 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-21
+
+### Changed
+
+- Claude Code, Codex, Cursor, Grok Build, Antigravity and OpenCode work with their own permissions and approval
+  flows again, as they did before 0.50.0. Ataraxia no longer forces a sandbox on them or refuses requests to
+  leave one, and OpenCode's own shell is back.
+- Ataraxia's evaluator is back to how it was before the sandbox.
+- Monitors and the workspace terminal run in your normal environment, with your home, your CLI logins and your
+  keychain. Terminal tabs stay.
+- Temporary files and worktrees are no longer redirected into `.ataraxia/` inside each worktree.
+- Ataraxia's own features stay available to agents as tools of the `ataraxia` MCP server.
+
+### Removed
+
+- The `run_outside_sandbox`, `request_cli_access` and `list_allowed_clis` tools, the workspace sandbox and its
+  separate home, the allowed-CLI list and the command filter.
+- The automatic worktree for each chat, the rule that kept agents out of the main worktree, the chat's worktree
+  and branch selectors and the `worktree_list`, `worktree_create` and `worktree_switch` tools.
+- The `$BROWSER`, `open` and `msedge` bridge of the workspace terminal, which only the sandbox needed.
+
+CLI logins made inside the old sandbox terminal stay in Ataraxia's data folder and are not used anymore: log in
+again in your normal shell where needed. On Linux, `bubblewrap` is no longer a dependency.
+
 ## [0.52.0] - 2026-12-21
 
 ### Added
 
 - Open multiple terminal tabs per worktree. Hide the panel to leave shells running, or close a tab to stop
   just that shell. Reopening the panel restores the running tabs and their recent output.
-- Per-chat worktree isolation powered by `git parhel`: writable chats automatically start in their own
-  worktree under `<repo>/.ataraxia/worktrees/`, agents are blocked from modifying the main worktree, and
-  chats can switch worktrees and branches independently via the new header selectors or the `worktree_list`,
-  `worktree_create`, and `worktree_switch` MCP tools. When a selected worktree or branch is removed, the
-  chat falls back to `main` on the main worktree.
-
-### Changed
-
-- Temporary files (`TMPDIR`/`TEMP`/`TMP`), worktrees, handoffs, guides, and mirrored chat attachments now
-  live inside `.ataraxia/` inside the active worktree (excluded via `.git/info/exclude` and `.parhelignore`)
-  so agents stay inside the sandbox without reaching system temp folders.
-- The contextual auto-review evaluator now uses a generic goal-aware policy: it receives the opening
-  message, all developer replies, and the latest agent message as reference context, allows honest workflow
-  steps implied by the developer's goal, and stays strict on destructive, irreversible, security-weakening,
-  or out-of-scope actions. Provably read-only `run_outside_sandbox` commands skip the model, and routine
-  project development commands stop at the fast filter.
 
 ### Fixed
 
 - On macOS, CLIs in the interactive workspace terminal can open web sign-in links in your default browser
   through `$BROWSER`, `open` or `msedge`, even without Edge installed.
-- Antigravity (`agy`) ACP now permits sandboxed shell commands (refusing only `BypassSandbox` escapes),
-  routes permission requests through Ataraxia's auto-reviewer instead of popping up interactive read prompts
-  for chat attachments, and automatically continues the turn loop when a refusal would otherwise stall it.
 
 ## [0.51.2] - 2026-12-21
 

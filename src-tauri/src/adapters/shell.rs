@@ -8,10 +8,8 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::adapters::agents::host_shell::shell_program;
-use crate::adapters::agents::workspace_sandbox;
 use crate::domain::{Error, ErrorCode, Result};
-use crate::ports::{Shell, ShellJob, WorkspaceSandbox};
+use crate::ports::{Shell, ShellJob};
 
 /// How much output is kept: the end of it.
 const KEEP: usize = 16 * 1024;
@@ -44,28 +42,6 @@ fn drain(
     })
 }
 
-fn finish_spawn(mut process: Command) -> Result<Box<dyn ShellJob>> {
-    let mut child = process
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| Error::new(ErrorCode::Io, format!("could not start it: {error}")))?;
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let mut readers = Vec::new();
-    if let Some(stdout) = child.stdout.take() {
-        readers.push(drain(stdout, Arc::clone(&output)));
-    }
-    if let Some(stderr) = child.stderr.take() {
-        readers.push(drain(stderr, Arc::clone(&output)));
-    }
-    Ok(Box::new(Job {
-        child,
-        output,
-        readers,
-    }))
-}
-
 impl Shell for StdShell {
     fn spawn(&self, command: &str, cwd: &Path) -> Result<Box<dyn ShellJob>> {
         #[cfg(unix)]
@@ -81,34 +57,27 @@ impl Shell for StdShell {
             process.args(["/C", command]);
             process
         };
-        process
+        let mut child = process
             .current_dir(cwd)
-            .env("PATH", super::agents::process::enriched_path());
-        finish_spawn(process)
-    }
-
-    fn spawn_confined(
-        &self,
-        command: &str,
-        cwd: &Path,
-        sandbox: &WorkspaceSandbox,
-    ) -> Result<Box<dyn ShellJob>> {
-        let (shell_bin, shell_args) = shell_program(command)?;
-        let env_vars = workspace_sandbox::environment_for(sandbox, Some(cwd));
-        let home = workspace_sandbox::real_home().unwrap_or_default();
-        let confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env_vars);
-        let (wrapped_program, wrapped_args) = confinement.wrap(shell_bin, shell_args)?;
-        let mut process = Command::new(&wrapped_program);
-        process.args(&wrapped_args).current_dir(cwd).env_clear();
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            process.process_group(0);
+            .env("PATH", super::agents::process::enriched_path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| Error::new(ErrorCode::Io, format!("could not start it: {error}")))?;
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let mut readers = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            readers.push(drain(stdout, Arc::clone(&output)));
         }
-        for (key, value) in &env_vars {
-            process.env(key, value);
+        if let Some(stderr) = child.stderr.take() {
+            readers.push(drain(stderr, Arc::clone(&output)));
         }
-        finish_spawn(process)
+        Ok(Box::new(Job {
+            child,
+            output,
+            readers,
+        }))
     }
 }
 
@@ -161,14 +130,7 @@ impl ShellJob for Job {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
     use std::time::{Duration, Instant};
-
-    fn outside_temp() -> PathBuf {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/sandbox-tests");
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     fn finish(job: &mut dyn ShellJob) -> Option<i32> {
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -202,60 +164,5 @@ mod tests {
         job.kill();
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(job.poll().unwrap().is_some());
-    }
-
-    #[test]
-    fn confined_monitor_job_blocks_writes_outside_workspace_and_denied_secrets() {
-        let root = tempfile::Builder::new()
-            .prefix("monitor-confined")
-            .tempdir_in(outside_temp())
-            .unwrap();
-        let root_path = root.path().canonicalize().unwrap();
-        let project = root_path.join("project");
-        let secret_dir = root_path.join("secret");
-        std::fs::create_dir_all(&project).unwrap();
-        std::fs::create_dir_all(&secret_dir).unwrap();
-        std::fs::write(secret_dir.join("token"), "top-secret").unwrap();
-        let sandbox_home = root_path.join("sandbox-home");
-        std::fs::create_dir_all(&sandbox_home).unwrap();
-        let sandbox = WorkspaceSandbox {
-            folders: vec![project.clone()],
-            home: sandbox_home,
-            denied_read: vec![secret_dir.clone()],
-        };
-
-        let mut ok_job = StdShell
-            .spawn_confined(
-                "echo monitor-ok > ran.txt && cat ran.txt",
-                &project,
-                &sandbox,
-            )
-            .unwrap();
-        assert_eq!(finish(ok_job.as_mut()), Some(0));
-        assert!(ok_job.output().contains("monitor-ok"));
-
-        let mut blocked_secret = StdShell
-            .spawn_confined(
-                &format!("cat {}/token", secret_dir.display()),
-                &project,
-                &sandbox,
-            )
-            .unwrap();
-        assert_ne!(finish(blocked_secret.as_mut()), Some(0));
-
-        let mut blocked_write = StdShell
-            .spawn_confined(
-                &format!("echo leak > {}/leak.txt", root_path.display()),
-                &project,
-                &sandbox,
-            )
-            .unwrap();
-        let write_outcome = finish(blocked_write.as_mut());
-        // Seatbelt refuses the write; bwrap lets it land on the sandbox's own tmpfs, which is gone
-        // with the process, so on Linux only the host matters.
-        #[cfg(target_os = "macos")]
-        assert_ne!(write_outcome, Some(0));
-        let _ = write_outcome;
-        assert!(!root_path.join("leak.txt").exists());
     }
 }

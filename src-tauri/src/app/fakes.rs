@@ -348,24 +348,6 @@ impl Store for FakeStore {
         Ok(())
     }
 
-    fn update_session_worktree(
-        &self,
-        id: SessionId,
-        repository_id: RepositoryId,
-        worktree_id: WorktreeId,
-        updated_at: &str,
-    ) -> Result<()> {
-        let mut sessions = self.sessions.lock().expect("sessions");
-        let session = sessions
-            .iter_mut()
-            .find(|item| item.id == id)
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
-        session.repository_id = repository_id;
-        session.worktree_id = worktree_id;
-        session.updated_at = updated_at.to_string();
-        Ok(())
-    }
-
     fn update_session_title(&self, id: SessionId, title: &str) -> Result<()> {
         let mut sessions = self.sessions.lock().expect("sessions");
         let session = sessions
@@ -554,7 +536,7 @@ impl Store for FakeStore {
 
 #[derive(Debug, Default)]
 pub struct FakePty {
-    sessions: Mutex<HashMap<(WorkspaceId, WorktreeId, u32), PtySessionId>>,
+    sessions: Mutex<HashMap<(WorktreeId, u32), PtySessionId>>,
     writers: Mutex<HashMap<PtySessionId, Vec<u8>>>,
 }
 
@@ -563,13 +545,13 @@ impl PtyHost for FakePty {
         true
     }
 
-    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32> {
+    fn tabs(&self, worktree: WorktreeId) -> Vec<u32> {
         let mut tabs: Vec<_> = self
             .sessions
             .lock()
             .expect("sessions")
             .keys()
-            .filter_map(|&(ws, tree, tab)| (ws == workspace && tree == worktree).then_some(tab))
+            .filter_map(|&(tree, tab)| (tree == worktree).then_some(tab))
             .collect();
         tabs.sort_unstable();
         tabs
@@ -580,7 +562,7 @@ impl PtyHost for FakePty {
         req: crate::ports::PtySpawnRequest,
     ) -> Result<crate::ports::PtyEnsureResponse> {
         let mut sessions = self.sessions.lock().expect("sessions");
-        let key = (req.workspace_id, req.worktree_id, req.tab);
+        let key = (req.worktree_id, req.tab);
         if let Some(existing) = sessions.get(&key) {
             return Ok(crate::ports::PtyEnsureResponse {
                 sequence: 0,

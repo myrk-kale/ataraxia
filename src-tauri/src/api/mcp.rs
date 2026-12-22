@@ -241,43 +241,6 @@ fn tools() -> Vec<Value> {
     ]
 }
 
-fn worktree_tools() -> Vec<Value> {
-    vec![
-        tool(
-            "worktree_list",
-            "List the repositories of this chat's workspace, the active worktree and branch of this chat, and all worktrees and branches (marking the main worktree and any worktree used by another chat).",
-            json!({
-                "repository": { "type": "string", "description": "Optional repository name in a multi-repository workspace." }
-            }),
-            &[],
-            true,
-        ),
-        tool(
-            "worktree_create",
-            "Create a new isolated git worktree with `git parhel` on a new branch inside `.ataraxia/worktrees/` (inside the sandbox) and, by default, switch this chat to it. Never touches the main worktree or other chats.",
-            json!({
-                "branch": { "type": "string", "description": "Name of the new branch to create." },
-                "base": { "type": "string", "description": "Optional base branch, tag or commit (defaults to the current branch or main)." },
-                "repository": { "type": "string", "description": "Optional repository name in a multi-repository workspace." },
-                "switch": { "type": "boolean", "description": "Switch this chat's active worktree to the new one (default true)." }
-            }),
-            &["branch"],
-            false,
-        ),
-        tool(
-            "worktree_switch",
-            "Switch this chat's active worktree or branch without affecting other chats. Refuses the main worktree and any worktree already used by another chat. When `branch` is not open in any worktree yet, creates an isolated parhel worktree for it.",
-            json!({
-                "worktree_id": { "type": "string", "description": "UUID of an existing non-main worktree (from worktree_list)." },
-                "branch": { "type": "string", "description": "Local branch name to switch this chat to." },
-                "repository": { "type": "string", "description": "Optional repository name in a multi-repository workspace." }
-            }),
-            &[],
-            false,
-        ),
-    ]
-}
-
 fn chat_tools() -> Vec<Value> {
     let chat = json!({
         "type": "string",
@@ -854,22 +817,6 @@ impl ApiService {
             };
         }
         let mut listed = Vec::new();
-        if self.host_shell_available() {
-            let mut shell = tool(
-                "run_outside_sandbox",
-                "Run a reviewed command or script in this workspace's sandbox: network access, any CLI, and the CLI logins the developer made in Ataraxia's terminal (the workspace sandbox terminal), never their personal ones. Use for all OpenCode shell commands, or when another harness needs network access, a CLI login, or paths outside the workspace. When a command fails for a missing login, ask the developer to log in to that CLI in Ataraxia's terminal.",
-                json!({
-                    "command": { "type": "string", "description": "Shell command or script invocation to execute." },
-                    "directory": { "type": "string", "description": "Absolute working directory inside the workspace or temp." }
-                }),
-                &["command", "directory"],
-                false,
-            );
-            shell["inputSchema"]["additionalProperties"] = json!(false);
-            shell["annotations"]["openWorldHint"] = json!(true);
-            shell["annotations"]["destructiveHint"] = json!(true);
-            listed.push(shell);
-        }
         if self.code_graph.is_some() {
             listed.push(code_graph_tool());
         }
@@ -919,13 +866,6 @@ impl ApiService {
                         Some("subagent_harnesses" | "subagent_check")
                     )
             }));
-        }
-        if self.worktrees.is_some() {
-            listed.extend(
-                worktree_tools()
-                    .into_iter()
-                    .filter(|tool| self.allow_write || tool["name"] == "worktree_list"),
-            );
         }
         if self.allow_write && self.runtime.is_some() {
             listed.push(tool(
@@ -1277,12 +1217,6 @@ impl ApiService {
         if name.starts_with("subagent_") {
             return self.call_subagent_tool(name, &args);
         }
-        if matches!(
-            name,
-            "worktree_list" | "worktree_create" | "worktree_switch"
-        ) {
-            return self.call_worktree_tool(name, &args);
-        }
         if name == "ask_user" {
             let outcome = self.ask_user(&args);
             self.audit("MCP ask_user", true, &outcome);
@@ -1337,38 +1271,6 @@ impl ApiService {
         if outcome.is_ok() {
             self.announce_tool(name, args);
         }
-        self.audit(&format!("MCP {name}"), write, &outcome);
-        match outcome {
-            Ok(value) => json!({
-                "content": [{ "type": "text", "text": value.to_string() }],
-                "isError": false
-            }),
-            Err(error) => json!({
-                "content": [{ "type": "text", "text": error.message }],
-                "isError": true
-            }),
-        }
-    }
-
-    /// Worktree tools: list, create (with parhel) and switch the active worktree/branch of this
-    /// chat while preserving per-chat isolation and keeping the main worktree untouched.
-    fn call_worktree_tool(&self, name: &str, args: &Value) -> Value {
-        let write = name != "worktree_list";
-        let outcome = (|| -> ApiResult<Value> {
-            let worktrees = self
-                .worktrees
-                .as_ref()
-                .ok_or_else(|| bad("worktree management is not available here"))?;
-            if write {
-                self.require_write()?;
-            }
-            Ok(match name {
-                "worktree_list" => worktrees.list(self.scope, args)?,
-                "worktree_create" => worktrees.create(self.scope, args)?,
-                "worktree_switch" => worktrees.switch(self.scope, args)?,
-                other => return Err(bad(format!("there is no tool {other}"))),
-            })
-        })();
         self.audit(&format!("MCP {name}"), write, &outcome);
         match outcome {
             Ok(value) => json!({
@@ -1774,8 +1676,7 @@ impl ApiService {
 fn is_app_tool(name: &str) -> bool {
     matches!(
         name,
-        "run_outside_sandbox"
-            | "artifact_list"
+        "artifact_list"
             | "artifact_get"
             | "decision_list"
             | "decision_get"
@@ -1799,8 +1700,8 @@ fn is_app_tool(name: &str) -> bool {
 }
 
 /// All internal `ataraxia` MCP tool names that Claude Code may call without prompting.
-/// Intentionally excludes `run_outside_sandbox` and `monitor_add` so Claude's own auto-mode
-/// classifier reviews every shell command before it reaches Ataraxia's sandbox.
+/// Intentionally excludes `monitor_add` so Claude's own auto-mode classifier reviews its
+/// shell command.
 pub(crate) fn auto_allowed_ataraxia_tools() -> Vec<String> {
     let mut names: Vec<String> = tools()
         .into_iter()
@@ -1813,9 +1714,6 @@ pub(crate) fn auto_allowed_ataraxia_tools() -> Vec<String> {
         [
             "code_graph",
             "ask_user",
-            "worktree_list",
-            "worktree_create",
-            "worktree_switch",
             "artifact_list",
             "artifact_get",
             "decision_list",
