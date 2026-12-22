@@ -151,11 +151,7 @@ impl Git for GitCli {
         let short = &uuid::Uuid::new_v4().simple().to_string()[..8];
         let slug = crate::app::worktrees::slug(name);
         let destination = worktrees_dir.join(format!("{slug}-{short}"));
-        let shim = (!cfg!(test))
-            .then(super::worktrees::shim_path)
-            .flatten()
-            .filter(|path| path.exists());
-        let mut command = match shim {
+        let mut command = match super::worktrees::shim_path() {
             Some(shim) => {
                 let mut cmd = Command::new(shim);
                 cmd.arg("add").arg(&destination);
