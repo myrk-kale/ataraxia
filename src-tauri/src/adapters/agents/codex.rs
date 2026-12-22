@@ -1179,18 +1179,9 @@ impl CodexShared {
         let reason = params.get("reason").and_then(Value::as_str);
         let (tool_name, subject, announce_input) = if method == COMMAND_APPROVAL {
             // Native sandbox escape is disabled: decline so Codex uses Ataraxia's
-            // `run_outside_sandbox` MCP tool instead of running unconfined on the host. Codex's
-            // `decline` says nothing, so the host shows why and tells the agent.
+            // `run_outside_sandbox` MCP tool instead of running unconfined on the host.
             drop(state);
             self.answer(&rpc_id, "decline");
-            let command = params
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or("a command");
-            (self.emit)(BackendEvent::Refused {
-                turn_id,
-                reason: crate::evaluator::sandbox_escape_refusal(command),
-            });
             return;
         } else {
             (

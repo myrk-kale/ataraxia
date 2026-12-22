@@ -17,14 +17,6 @@ pub mod verdict;
 /// with the rest of the work and tells the developer at the end.
 pub(crate) const REFUSAL_GUIDANCE: &str = "Do not end your turn or escape the sandbox natively: try a safer way or carry on, and list refusals at the end of your reply.";
 
-/// What the developer sees and the agent is told when a command asked to leave the harness's own
-/// sandbox, which Ataraxia never allows: `run_outside_sandbox` is the way out.
-pub(crate) fn sandbox_escape_refusal(command: &str) -> String {
-    format!(
-        "Refused: `{command}` asked to run outside the sandbox. Only `run_outside_sandbox` (the `ataraxia` MCP server) runs commands outside it, after Ataraxia's review. {REFUSAL_GUIDANCE}"
-    )
-}
-
 /// Operations implemented by the app whose effects are fixed by their inputs and session scope.
 pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
     match tool {

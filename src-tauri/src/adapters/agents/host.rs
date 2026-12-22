@@ -579,26 +579,6 @@ impl Inner {
         }
     }
 
-    /// A refusal the agent got without its reason: the developer sees it in the chat, and the agent
-    /// is told with its next message.
-    fn tell_refusal(
-        &self,
-        live: &mut Live,
-        session_id: SessionId,
-        turn_id: TurnId,
-        reason: String,
-    ) {
-        append_text(&mut live.transcript, ChatRole::System, turn_id, &reason);
-        self.sink.emit_agent(AgentEvent::Delta {
-            session_id,
-            turn_id,
-            role: ChatRole::System,
-            text: reason.clone(),
-            images: Vec::new(),
-        });
-        live.notices.push(reason);
-    }
-
     fn handle_event(&self, session_id: SessionId, event: BackendEvent) {
         let mut sessions = self.sessions.lock();
         let Some(live) = sessions.get_mut(&session_id) else {
@@ -775,7 +755,15 @@ impl Inner {
                             answers: Default::default(),
                         });
                     });
-                    self.tell_refusal(live, session_id, turn_id, reason);
+                    append_text(&mut live.transcript, ChatRole::System, turn_id, &reason);
+                    self.sink.emit_agent(AgentEvent::Delta {
+                        session_id,
+                        turn_id,
+                        role: ChatRole::System,
+                        text: reason.clone(),
+                        images: Vec::new(),
+                    });
+                    live.notices.push(reason);
                     return;
                 }
                 let pending = PendingPermission {
@@ -791,11 +779,6 @@ impl Inner {
                     live.deferred_permission = Some(pending);
                 } else {
                     self.show_permission(session_id, live, pending);
-                }
-            }
-            BackendEvent::Refused { turn_id, reason } => {
-                if live.active_turn == Some(turn_id) {
-                    self.tell_refusal(live, session_id, turn_id, reason);
                 }
             }
             BackendEvent::TurnDone { turn_id, ok } => {
@@ -4898,62 +4881,6 @@ mod tests {
         h.host.prompt(&h.session.id, "go on").expect("prompt");
         let sent = prompts.lock().clone();
         assert!(sent[0].contains("[Ataraxia] Refused:"), "{}", sent[0]);
-        assert!(sent[0].ends_with("go on"));
-    }
-
-    #[test]
-    fn a_refusal_the_harness_could_not_explain_is_shown_and_told_to_the_agent() {
-        let mut h = harness();
-        let prompts = Arc::new(Mutex::new(Vec::new()));
-        h.host
-            .backends
-            .insert(ProviderKind::Fake, Arc::new(Recorder(Arc::clone(&prompts))));
-        h.host.shutdown_all();
-        h.host.start_session(&h.session).expect("restart");
-        let turn = TurnId::new();
-        h.host
-            .inner
-            .sessions
-            .lock()
-            .get_mut(&h.session.id)
-            .unwrap()
-            .active_turn = Some(turn);
-        let reason = crate::evaluator::sandbox_escape_refusal("gh pr create");
-        h.host.inner.handle_event(
-            h.session.id,
-            BackendEvent::Refused {
-                turn_id: turn,
-                reason: reason.clone(),
-            },
-        );
-        // Not from the turn that is running: nothing.
-        h.host.inner.handle_event(
-            h.session.id,
-            BackendEvent::Refused {
-                turn_id: TurnId::new(),
-                reason: "stale".into(),
-            },
-        );
-        let shown = h.host.snapshot(&h.session.id).expect("snapshot");
-        assert!(shown.items.iter().any(|item| matches!(item,
-            ChatItem::Message(m) if m.role == ChatRole::System && m.text == reason)));
-        assert!(!shown.items.iter().any(|item| matches!(item,
-            ChatItem::Message(m) if m.text == "stale")));
-        h.host
-            .inner
-            .sessions
-            .lock()
-            .get_mut(&h.session.id)
-            .unwrap()
-            .active_turn = None;
-        h.host.prompt(&h.session.id, "go on").expect("prompt");
-        let sent = prompts.lock().clone();
-        assert!(
-            sent[0].contains("[Ataraxia] Refused: `gh pr create` asked to run outside the sandbox"),
-            "{}",
-            sent[0]
-        );
-        assert!(sent[0].contains("run_outside_sandbox"));
         assert!(sent[0].ends_with("go on"));
     }
 
