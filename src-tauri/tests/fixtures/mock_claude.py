@@ -104,7 +104,7 @@ def run_tool():
     else:
         send({"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "toolu_1",
-             "content": answer["response"]["response"]["message"], "is_error": True}]}})
+             "content": "The user denied permission for this tool call.", "is_error": True}]}})
         result(text="stopped")
 
 

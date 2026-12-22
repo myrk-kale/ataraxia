@@ -13,9 +13,7 @@ pub mod shell;
 pub mod tiers;
 pub mod verdict;
 
-/// Sent with every refusal. A refusal is an answer, not the end of the turn: the agent goes on
-/// with the rest of the work and tells the developer at the end.
-pub(crate) const REFUSAL_GUIDANCE: &str = "Do not end your turn or escape the sandbox natively: try a safer way or carry on, and list refusals at the end of your reply.";
+pub(crate) const REFUSAL_GUIDANCE: &str = "Treat a denial as a refusal; do not retry native sandbox escapes. Use `run_outside_sandbox` and `request_cli_access`, or try a safer alternative. Report refusals in your final reply.";
 
 /// Operations implemented by the app whose effects are fixed by their inputs and session scope.
 pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
