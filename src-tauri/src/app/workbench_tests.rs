@@ -376,10 +376,10 @@ fn the_manager_makes_each_worker_a_worktree_a_branch_and_a_chat_that_starts_with
     assert_eq!(made["workers"], 1);
     assert_eq!(made["dependencies_copied"], false);
 
-    // A worktree inside `.ataraxia/worktrees/`, on a new branch, known to git and to the app.
-    let folder = desk.main.join(".ataraxia/worktrees/redis-cache");
+    // A worktree next to the repository, on a new branch, known to git and to the app.
+    let folder = desk.main.parent().unwrap().join("app-redis-cache");
     assert!(folder.join("src/dispatcher.rs").is_file());
-    assert!(git(&desk.main, &["worktree", "list"]).contains("redis-cache"));
+    assert!(git(&desk.main, &["worktree", "list"]).contains("app-redis-cache"));
     assert!(
         git(&desk.main, &["branch", "--list", "multitask/redis-cache"])
             .contains("multitask/redis-cache")
