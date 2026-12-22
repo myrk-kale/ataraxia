@@ -94,25 +94,8 @@ fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
     ))
 }
 
-/// What a mirrored home leaves out: `is` the paths left out, `holds` the folders holding one.
-pub(super) struct Hidden {
-    pub is: fn(&str) -> bool,
-    pub holds: fn(&str) -> bool,
-}
-
-const HARNESS_FILES: Hidden = Hidden {
-    is: is_hidden,
-    holds: holds_hidden,
-};
-
 /// Makes `shadow` mirror `real` (relative to the home: `prefix`), leaving the hidden paths out.
-/// What stands at a hidden path in `shadow` is its own and stays.
-pub(super) fn mirror(
-    real: &Path,
-    shadow: &Path,
-    prefix: &str,
-    hidden: &Hidden,
-) -> std::io::Result<()> {
+fn mirror(real: &Path, shadow: &Path, prefix: &str) -> std::io::Result<()> {
     fs::create_dir_all(shadow)?;
     // Links to what is gone, or to what is hidden now, go first.
     for entry in fs::read_dir(shadow)?.flatten() {
@@ -120,24 +103,24 @@ pub(super) fn mirror(
         let name = entry.file_name().to_string_lossy().into_owned();
         let relative = format!("{prefix}{name}");
         let is_link = fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink());
-        if is_link && ((hidden.is)(&relative) || !real.join(&name).exists()) {
+        if is_link && (is_hidden(&relative) || !real.join(&name).exists()) {
             fs::remove_file(&path)?;
         }
     }
     for entry in fs::read_dir(real)?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let relative = format!("{prefix}{name}");
-        if (hidden.is)(&relative) {
+        if is_hidden(&relative) {
             continue;
         }
         let source = entry.path();
         let at = shadow.join(&name);
-        if (hidden.holds)(&relative) && source.is_dir() {
+        if holds_hidden(&relative) && source.is_dir() {
             // A link in its place would show what is hidden: it becomes a folder of links.
             if fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_symlink()) {
                 fs::remove_file(&at)?;
             }
-            mirror(&source, &at, &format!("{relative}/"), hidden)?;
+            mirror(&source, &at, &format!("{relative}/"))?;
             continue;
         }
         match fs::read_link(&at) {
@@ -184,7 +167,7 @@ fn place_skills(shadow: &Path, skills: &[SkillDefinition]) -> std::io::Result<()
 /// Prepares the home at `root` for a chat and returns it.
 pub fn prepare(root: &Path, real_home: &Path, skills: &[SkillDefinition]) -> Result<PathBuf> {
     super::config::prepare_private_dir(root)?;
-    mirror(real_home, root, "", &HARNESS_FILES).map_err(|error| io(root, error))?;
+    mirror(real_home, root, "").map_err(|error| io(root, error))?;
     place_skills(root, skills).map_err(|error| io(root, error))?;
     Ok(root.to_path_buf())
 }

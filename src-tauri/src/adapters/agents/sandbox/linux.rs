@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 const BWRAP: &str = "/usr/bin/bwrap";
 
 /// Third-party CLI directories on Linux hidden behind an empty tmpfs and selectively reopened
-/// for CLIs in `allowed_clis` (all of them open in the workspace sandbox).
+/// for CLIs in `allowed_clis`.
 const LINUX_THIRD_PARTY_DIRS: &[&str] = &[
     "/usr/local/bin",
     "/usr/local/sbin",
@@ -42,8 +42,8 @@ impl Confinement {
             return Err(failure("Sandbox requires an absolute home directory"));
         }
         let home = real(&self.home);
-        let (denied_creds, allowed_creds) = self.credentials(&home);
-        let resolved = self.resolved_clis();
+        let (denied_creds, allowed_creds) = policy::credential_paths(&home, &self.allowed_clis);
+        let resolved = policy::resolve_allowed_clis(&self.allowed_clis);
 
         let mut wrapped = vec![
             "--die-with-parent".into(),
@@ -87,12 +87,7 @@ impl Confinement {
         }
 
         // Hide third-party bin directories behind an empty tmpfs and re-bind only approved CLIs.
-        let third_party: &[&str] = if self.any_cli {
-            &[]
-        } else {
-            LINUX_THIRD_PARTY_DIRS
-        };
-        let hidden_dirs: BTreeSet<PathBuf> = third_party
+        let hidden_dirs: BTreeSet<PathBuf> = LINUX_THIRD_PARTY_DIRS
             .iter()
             .map(PathBuf::from)
             .chain(self.extra_denied_exec.iter().cloned())
@@ -136,29 +131,6 @@ impl Confinement {
         for cred in &allowed_creds {
             if cred.exists() {
                 mounts.push((real(cred), "--bind"));
-            }
-        }
-        // The workspace sandbox runs every CLI, so the toolchains and shell/git settings under the
-        // hidden home come back read-only (never credentials).
-        if self.any_cli {
-            const HOME_SETTINGS: &[&str] = &[
-                ".rustup",
-                ".gitconfig",
-                ".gitignore_global",
-                ".bashrc",
-                ".bash_profile",
-                ".profile",
-                ".zshrc",
-                ".zprofile",
-                ".zshenv",
-                ".config/git",
-                ".config/fish",
-            ];
-            for rel in super::HOME_BIN_DIRS.iter().chain(HOME_SETTINGS) {
-                let path = home.join(rel);
-                if path.exists() {
-                    mounts.push((real(&path), "--ro-bind"));
-                }
             }
         }
         // Re-expose BOTH original symlink paths (inside hidden_dirs/$HOME) AND canonical package
@@ -229,7 +201,7 @@ impl Confinement {
         let masked: BTreeSet<PathBuf> = policy::SENSITIVE_SYSTEM_BINARIES
             .iter()
             .chain(policy::LINUX_DISTRO_CLIS)
-            .filter(|bin| !self.runs_system_binary(bin))
+            .filter(|bin| !policy::is_allowed(&self.allowed_clis, bin))
             .flat_map(|bin| ["/usr/bin", "/bin"].map(|base| Path::new(base).join(bin)))
             .filter(|candidate| candidate.exists())
             .map(|candidate| real(&candidate))

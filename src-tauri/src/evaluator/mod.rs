@@ -43,6 +43,8 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "subagent_harnesses"
         | "subagent_check"
         | "ask_user"
+        | "list_allowed_clis"
+        | "request_cli_access"
         | "browser_snapshot"
         | "browser_screenshot"
         | "artifact_list"

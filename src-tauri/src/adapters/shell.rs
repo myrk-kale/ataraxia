@@ -2,16 +2,16 @@
 //! it started, with the end of their output kept.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use crate::adapters::agents::host_shell::shell_program;
-use crate::adapters::agents::workspace_sandbox;
+use crate::adapters::agents::host_shell::{sanitized_env, shell_program};
+use crate::adapters::agents::sandbox::{Confinement, filtered_path, real};
 use crate::domain::{Error, ErrorCode, Result};
-use crate::ports::{Shell, ShellJob, WorkspaceSandbox};
+use crate::ports::{Shell, ShellJob};
 
 /// How much output is kept: the end of it.
 const KEEP: usize = 16 * 1024;
@@ -22,6 +22,7 @@ struct Job {
     child: Child,
     output: Arc<Mutex<Vec<u8>>>,
     readers: Vec<std::thread::JoinHandle<()>>,
+    _path_guard: Option<tempfile::TempDir>,
 }
 
 fn drain(
@@ -44,7 +45,10 @@ fn drain(
     })
 }
 
-fn finish_spawn(mut process: Command) -> Result<Box<dyn ShellJob>> {
+fn finish_spawn(
+    mut process: Command,
+    path_guard: Option<tempfile::TempDir>,
+) -> Result<Box<dyn ShellJob>> {
     let mut child = process
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -63,6 +67,7 @@ fn finish_spawn(mut process: Command) -> Result<Box<dyn ShellJob>> {
         child,
         output,
         readers,
+        _path_guard: path_guard,
     }))
 }
 
@@ -84,19 +89,51 @@ impl Shell for StdShell {
         process
             .current_dir(cwd)
             .env("PATH", super::agents::process::enriched_path());
-        finish_spawn(process)
+        finish_spawn(process, None)
     }
 
     fn spawn_confined(
         &self,
         command: &str,
         cwd: &Path,
-        sandbox: &WorkspaceSandbox,
+        folders: &[PathBuf],
+        allowed_clis: &[String],
+        denied_read_paths: &[PathBuf],
     ) -> Result<Box<dyn ShellJob>> {
         let (shell_bin, shell_args) = shell_program(command)?;
-        let env_vars = workspace_sandbox::environment(sandbox);
-        let home = workspace_sandbox::real_home().unwrap_or_default();
-        let confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env_vars);
+        let (path_guard, clean_path) = filtered_path(allowed_clis)?;
+        let env_vars = sanitized_env(&clean_path, allowed_clis);
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let mut confinement_folders = folders.to_vec();
+        let cwd_real = real(cwd);
+        let tmp = real(&std::env::temp_dir());
+        if cwd_real.starts_with(&tmp)
+            && cwd_real != tmp
+            && !confinement_folders
+                .iter()
+                .any(|folder| real(folder) == cwd_real)
+        {
+            confinement_folders.push(cwd_real);
+        }
+        let confinement = Confinement {
+            folders: confinement_folders,
+            own: Vec::new(),
+            home,
+            read_only: Vec::new(),
+            extra_ro_binds: vec![path_guard.path().to_path_buf()],
+            denied_read_paths: denied_read_paths.to_vec(),
+            allowed_clis: allowed_clis.to_vec(),
+            extra_exec: Vec::new(),
+            extra_denied_exec: Vec::new(),
+            network: true,
+            #[cfg(windows)]
+            profile_env: env_vars
+                .iter()
+                .filter_map(|(k, _)| k.to_str().map(str::to_owned))
+                .collect(),
+        };
         let (wrapped_program, wrapped_args) = confinement.wrap(shell_bin, shell_args)?;
         let mut process = Command::new(&wrapped_program);
         process.args(&wrapped_args).current_dir(cwd).env_clear();
@@ -108,7 +145,7 @@ impl Shell for StdShell {
         for (key, value) in &env_vars {
             process.env(key, value);
         }
-        finish_spawn(process)
+        finish_spawn(process, Some(path_guard))
     }
 }
 
@@ -161,7 +198,7 @@ impl ShellJob for Job {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use crate::adapters::agents::sandbox::policy::DEFAULT_CLIS;
     use std::time::{Duration, Instant};
 
     fn outside_temp() -> PathBuf {
@@ -216,19 +253,15 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&secret_dir).unwrap();
         std::fs::write(secret_dir.join("token"), "top-secret").unwrap();
-        let sandbox_home = root_path.join("sandbox-home");
-        std::fs::create_dir_all(&sandbox_home).unwrap();
-        let sandbox = WorkspaceSandbox {
-            folders: vec![project.clone()],
-            home: sandbox_home,
-            denied_read: vec![secret_dir.clone()],
-        };
+        let allowed: Vec<String> = DEFAULT_CLIS.iter().map(|s| (*s).to_string()).collect();
 
         let mut ok_job = StdShell
             .spawn_confined(
                 "echo monitor-ok > ran.txt && cat ran.txt",
                 &project,
-                &sandbox,
+                std::slice::from_ref(&project),
+                &allowed,
+                std::slice::from_ref(&secret_dir),
             )
             .unwrap();
         assert_eq!(finish(ok_job.as_mut()), Some(0));
@@ -238,7 +271,9 @@ mod tests {
             .spawn_confined(
                 &format!("cat {}/token", secret_dir.display()),
                 &project,
-                &sandbox,
+                std::slice::from_ref(&project),
+                &allowed,
+                std::slice::from_ref(&secret_dir),
             )
             .unwrap();
         assert_ne!(finish(blocked_secret.as_mut()), Some(0));
@@ -247,7 +282,9 @@ mod tests {
             .spawn_confined(
                 &format!("echo leak > {}/leak.txt", root_path.display()),
                 &project,
-                &sandbox,
+                std::slice::from_ref(&project),
+                &allowed,
+                std::slice::from_ref(&secret_dir),
             )
             .unwrap();
         let write_outcome = finish(blocked_write.as_mut());

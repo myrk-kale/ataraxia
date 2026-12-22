@@ -812,6 +812,32 @@ impl ApiService {
                         ApiError::forbidden(format!("{e}\n{}", crate::evaluator::REFUSAL_GUIDANCE))
                     })
             }
+            "list_allowed_clis" => {
+                let runtime = self
+                    .runtime
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .ok_or_else(|| ApiError::forbidden("Chat is no longer running."))?;
+                Ok(runtime.list_allowed_clis(self.scope)?)
+            }
+            "request_cli_access" => {
+                if !self.host_shell_available() {
+                    return Err(ApiError::forbidden(
+                        "CLI access request unavailable for this chat.",
+                    ));
+                }
+                let runtime = self
+                    .runtime
+                    .as_ref()
+                    .and_then(Weak::upgrade)
+                    .ok_or_else(|| ApiError::forbidden("Chat is no longer running."))?;
+                let cli = required_text(args, "cli")?;
+                let reason = args
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                Ok(runtime.request_cli_access(self.scope, cli, reason)?)
+            }
             "artifact_list" => {
                 let session = self.session_arg(args)?;
                 let kind = match args.get("kind").and_then(Value::as_str) {
@@ -3628,7 +3654,11 @@ pub(crate) mod tests {
                 listed.iter().any(|t| t["name"] == "run_outside_sandbox"),
                 expected
             );
-            assert!(!listed.iter().any(|t| t["name"] == "list_allowed_clis"));
+            assert_eq!(
+                listed.iter().any(|t| t["name"] == "request_cli_access"),
+                expected
+            );
+            assert!(listed.iter().any(|t| t["name"] == "list_allowed_clis"));
             let (_, failed) = tool_call(
                 &server,
                 &token,
@@ -3637,6 +3667,16 @@ pub(crate) mod tests {
             );
             assert!(failed);
         }
+        let token = server.issue_token(chat, true).token;
+        let (listed_clis, failed) = tool_call(&server, &token, "list_allowed_clis", json!({}));
+        assert!(!failed);
+        assert!(
+            listed_clis["defaults"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "git")
+        );
     }
 
     #[test]

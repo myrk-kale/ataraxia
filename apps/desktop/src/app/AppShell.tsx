@@ -1265,7 +1265,7 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
                 { label: "Memory graph", hint: "Ctrl/⌘ Shift G", icon: <Network size={14} />, pressed: memoryOpen, onSelect: () => setMemoryOpen((open) => !open) },
               ],
               [
-                { label: "Workspace terminal", hint: "Ctrl `", icon: <TerminalSquare size={14} />, pressed: terminalOpen, disabled: !selectedWorktree, onSelect: () => setTerminalOpen((openPanel) => !openPanel) },
+                { label: "Terminal", hint: "Ctrl `", icon: <TerminalSquare size={14} />, pressed: terminalOpen, disabled: !selectedWorktree, onSelect: () => setTerminalOpen((openPanel) => !openPanel) },
                 { label: "MCP servers", icon: <Server size={14} />, onSelect: () => setMcpOpen(true) },
                 {
                   label: "Scheduled work",
@@ -1370,13 +1370,11 @@ export function AppShell({ remote = false }: { remote?: boolean }) {
         ) : null}
       </div>
 
-      {terminalOpen && selectedWorktree && inWorkspace ? (
+      {terminalOpen && selectedWorktree ? (
         <TerminalPanel
-          key={`${inWorkspace.workspace.id}:${selectedWorktree.id}`}
+          key={selectedWorktree.id}
           cwd={selectedWorktree.path}
           label={multi ? selectedRepository?.name : undefined}
-          workspaceId={inWorkspace.workspace.id}
-          workspaceName={inWorkspace.workspace.name}
           worktreeId={selectedWorktree.id}
           onClose={() => setTerminalOpen(false)}
         />

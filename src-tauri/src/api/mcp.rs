@@ -820,7 +820,7 @@ impl ApiService {
         if self.host_shell_available() {
             let mut shell = tool(
                 "run_outside_sandbox",
-                "Run a reviewed command or script in this workspace's sandbox: network access, any CLI, and the CLI logins the developer made in Ataraxia's terminal (the workspace sandbox terminal), never their personal ones. Use for all OpenCode shell commands, or when another harness needs network access, a CLI login, or paths outside the workspace. When a command fails for a missing login, ask the developer to log in to that CLI in Ataraxia's terminal.",
+                "Run a reviewed command or script in Ataraxia's sandbox with network access and the chat's allowed CLIs and credentials. Use for all OpenCode shell commands, or when another harness needs network access or an additional CLI. Check `list_allowed_clis` and call `request_cli_access` for missing CLIs.",
                 json!({
                     "command": { "type": "string", "description": "Shell command or script invocation to execute." },
                     "directory": { "type": "string", "description": "Absolute working directory inside the workspace or temp." }
@@ -832,6 +832,25 @@ impl ApiService {
             shell["annotations"]["openWorldHint"] = json!(true);
             shell["annotations"]["destructiveHint"] = json!(true);
             listed.push(shell);
+            listed.push(tool(
+                "request_cli_access",
+                "Ask the developer to add a CLI (such as `az`, `aws`, `gh`, `kubectl`, `docker`, `curl`, `ssh`) to the allowed list for this conversation, workspace, or globally. Call this before trying to run a CLI that is not in `list_allowed_clis`.",
+                json!({
+                    "cli": { "type": "string", "description": "Executable name (e.g. `az`, `gh`, `kubectl`)." },
+                    "reason": { "type": "string", "description": "Brief explanation of why this CLI is needed." }
+                }),
+                &["cli", "reason"],
+                false,
+            ));
+        }
+        if self.runtime.is_some() {
+            listed.push(tool(
+                "list_allowed_clis",
+                "List the CLIs currently allowed in Ataraxia's sandbox for this chat (defaults, global, workspace, and conversation scopes).",
+                json!({}),
+                &[],
+                true,
+            ));
         }
         if self.code_graph.is_some() {
             listed.push(code_graph_tool());
@@ -1274,7 +1293,8 @@ impl ApiService {
     fn call_app_tool(&self, name: &str, args: &Value) -> Value {
         let write = !matches!(
             name,
-            "artifact_list"
+            "list_allowed_clis"
+                | "artifact_list"
                 | "artifact_get"
                 | "decision_list"
                 | "decision_get"
@@ -1693,6 +1713,8 @@ fn is_app_tool(name: &str) -> bool {
     matches!(
         name,
         "run_outside_sandbox"
+            | "list_allowed_clis"
+            | "request_cli_access"
             | "artifact_list"
             | "artifact_get"
             | "decision_list"
@@ -1731,6 +1753,8 @@ pub(crate) fn auto_allowed_ataraxia_tools() -> Vec<String> {
         [
             "code_graph",
             "ask_user",
+            "list_allowed_clis",
+            "request_cli_access",
             "artifact_list",
             "artifact_get",
             "decision_list",
