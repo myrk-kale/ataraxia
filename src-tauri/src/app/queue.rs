@@ -216,15 +216,7 @@ impl Engine {
         human: bool,
         hidden: bool,
     ) -> Result<MessageQueue> {
-        let text = text.trim();
-        if text.is_empty() && images.is_empty() {
-            return Err(Error::new(ErrorCode::Invalid, "message is empty"));
-        }
-        // A picture that cannot be sent is refused now, not when its turn comes.
-        decode_uploads(&images)?;
-        if self.session(session_id)?.kind != SessionKind::Chat {
-            return Err(Error::new(ErrorCode::Invalid, "only chats have a queue"));
-        }
+        let text = self.checked_message(session_id, text, &images)?;
         let view = {
             let mut queues = self.queues.lock();
             let state = queues.entry(session_id).or_default();
@@ -242,6 +234,25 @@ impl Engine {
             self.queue_advance(session_id, true);
         }
         Ok(self.queue(session_id))
+    }
+
+    /// The text of a message that can be queued for this chat, or why it cannot.
+    fn checked_message<'a>(
+        &self,
+        session_id: SessionId,
+        text: &'a str,
+        images: &[ImageUpload],
+    ) -> Result<&'a str> {
+        let text = text.trim();
+        if text.is_empty() && images.is_empty() {
+            return Err(Error::new(ErrorCode::Invalid, "message is empty"));
+        }
+        // A picture that cannot be sent is refused now, not when its turn comes.
+        decode_uploads(images)?;
+        if self.session(session_id)?.kind != SessionKind::Chat {
+            return Err(Error::new(ErrorCode::Invalid, "only chats have a queue"));
+        }
+        Ok(text)
     }
 
     pub fn queue_remove(&self, session_id: SessionId, id: &str) -> MessageQueue {
@@ -425,43 +436,72 @@ impl Engine {
         Ok(self.queue(session_id))
     }
 
+    /// Sends a message at once instead of lining it up: a running turn is stopped and this one
+    /// goes next, ahead of the queue. What was queued, paused or held stays that way.
+    pub fn enqueue_now(
+        &self,
+        session_id: SessionId,
+        text: &str,
+        images: Vec<ImageUpload>,
+    ) -> Result<MessageQueue> {
+        let text = self.checked_message(session_id, text, &images)?;
+        self.send_first(session_id, text, images, true)?;
+        Ok(self.queue(session_id))
+    }
+
     /// Stops the running turn and sends `text` next, ahead of the queue, as the app's own message.
     /// Unlike "send now" the queue stays as the person had it: a queue they paused is still paused.
     pub(crate) fn interrupt_and_continue(&self, session_id: SessionId, text: &str) -> Result<()> {
+        self.send_first(session_id, text, Vec::new(), false)
+    }
+
+    /// Puts a message first, stops the running turn if there is one and sends it, leaving the
+    /// rest of the queue as it was.
+    fn send_first(
+        &self,
+        session_id: SessionId,
+        text: &str,
+        images: Vec<ImageUpload>,
+        human: bool,
+    ) -> Result<()> {
         let id = uuid::Uuid::new_v4().to_string();
         let view = {
             let mut queues = self.queues.lock();
             let state = queues.entry(session_id).or_default();
             if state.restore.is_none() {
-                state.restore = Some((state.paused, state.user_hold, state.reason.clone()));
+                let held = state.paused || state.hold;
+                state.restore = Some((held, state.user_hold, state.reason.clone()));
             }
             state.items.push_front(Entry {
                 id: id.clone(),
                 text: text.to_string(),
-                images: Vec::new(),
-                human: false,
+                images,
+                human,
                 hidden: false,
             });
             state.force = true;
             state.view()
         };
         self.emit_queue(session_id, view);
-        if let Err(error) = self.runtime.cancel(&session_id, None) {
-            let view = {
-                let mut queues = self.queues.lock();
-                queues.get_mut(&session_id).map(|state| {
-                    state.items.retain(|item| item.id != id);
-                    state.force = false;
-                    state.restore = None;
-                    state.view()
-                })
-            };
-            if let Some(view) = view {
-                self.emit_queue(session_id, view);
+        if self.is_working(session_id) {
+            if let Err(error) = self.runtime.cancel(&session_id, None) {
+                let view = {
+                    let mut queues = self.queues.lock();
+                    queues.get_mut(&session_id).map(|state| {
+                        state.items.retain(|item| item.id != id);
+                        state.force = false;
+                        state.restore = None;
+                        state.view()
+                    })
+                };
+                if let Some(view) = view {
+                    self.emit_queue(session_id, view);
+                }
+                return Err(error);
             }
-            return Err(error);
         }
-        // The turn may have ended between the check and the stop, and then no end is coming.
+        // Either nothing was running, or the turn ended between the check and the stop and no
+        // end is coming to wake the queue.
         if !self.is_working(session_id) {
             self.queue_send_next(session_id)?;
         }
@@ -546,8 +586,10 @@ impl Engine {
                     state.hold = false;
                     state.user_hold = false;
                     state.reason = None;
-                    if let Some((paused, user_hold, reason)) = restore {
-                        state.paused = paused;
+                    if let Some((held, user_hold, reason)) = restore {
+                        // Held again when the turn of the message just sent ends.
+                        state.paused = held;
+                        state.hold = held;
                         state.user_hold = user_hold;
                         state.reason = reason;
                     }

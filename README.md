@@ -190,7 +190,8 @@ key, and it stays in the local database.
 Settings > Rules lets you write IF/THEN rules. The conditions read your 5-hour and weekly limits, how
 full the conversation is, how many messages are queued, how long the agent has worked or sat idle and the time
 of day, joined with AND or OR. The actions send a message, run a skill, ask the agent to call an MCP tool, run
-a shell command, or stop all work and write a handoff. A rule acts once when its conditions start to hold and
+a shell command, or stop all work and write a handoff. A message, skill or MCP tool action waits in the
+chat's queue unless you tick Send now, which stops the running turn and puts it ahead. A rule acts once when its conditions start to hold and
 again only after they stopped holding, and a log says what ran or failed. A shell command runs only from the text
 of a rule you saved and enabled, in the chat's own folder.
 

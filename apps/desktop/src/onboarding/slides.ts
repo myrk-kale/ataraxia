@@ -42,6 +42,19 @@ export const terminalTabsSlide: Slide = {
   visual: { scene: "terminal-tabs" },
 };
 
+export const rulesSendNowSlide: Slide = {
+  id: "rules-send-now",
+  eyebrow: "Automation",
+  title: "A rule can skip the queue",
+  problem: "A /compact meant for right now waited behind every message you had lined up.",
+  points: [
+    "Tick Send now on a rule's message, skill or MCP tool call",
+    "The turn the agent is on stops and the rule's message goes ahead",
+    "What you had queued stays in the queue, and a held queue stays held",
+  ],
+  visual: { scene: "rules-send-now" },
+};
+
 export const SLIDES: readonly Slide[] = [
   {
     id: "welcome",
@@ -241,6 +254,7 @@ export const SLIDES: readonly Slide[] = [
     ],
     visual: { scene: "rules" },
   },
+  rulesSendNowSlide,
   {
     id: "monitors",
     eyebrow: "Waiting",

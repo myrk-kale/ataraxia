@@ -13,7 +13,7 @@ import { agentUsage } from "../lib/usage";
 import type { ChatSession } from "../lib/workspace";
 import { expandSkillMention } from "../chat/pickerChoices";
 import { stopAllAndHandoff } from "../lib/handoff";
-import { mcpPrompt, ruleTitle, type Action, type Rule } from "./model";
+import { mcpPrompt, ruleTitle, sendsNow, type Action, type Rule } from "./model";
 import { firedLine, RulesRunner, type Fired, type Performed, type RunnerChat } from "./runner";
 import { loadRules, logRuleRun, rulesSnapshot, useRules } from "./store";
 
@@ -41,17 +41,19 @@ function stopEverything(chats: readonly ChatSession[], rule: Rule): Promise<Perf
 /** What one action does for one chat. It rejects when it could not. */
 async function perform(action: Action, index: number, rule: Rule, chatId: string, chats: readonly ChatSession[]): Promise<Performed> {
   const ruleId = rule.id;
+  // Only the first message of a firing interrupts: a second would stop the turn the first began.
+  const now = sendsNow(action) && !rule.actions.slice(0, index).some(sendsNow);
   switch (action.type) {
     case "prompt":
-      await agentEnqueue(chatId, action.text);
+      await agentEnqueue(chatId, action.text, [], now);
       return { message: "Message sent" };
     case "skill": {
       const resources = await agentListComposerResources(chatId).catch(() => []);
-      await agentEnqueue(chatId, expandSkillMention(`/${action.name} ${action.args}`.trim(), resources));
+      await agentEnqueue(chatId, expandSkillMention(`/${action.name} ${action.args}`.trim(), resources), [], now);
       return { message: `Skill /${action.name} asked` };
     }
     case "mcp":
-      await agentEnqueue(chatId, mcpPrompt(action));
+      await agentEnqueue(chatId, mcpPrompt(action), [], now);
       return { message: `${action.server}: ${action.tool} asked of the agent` };
     case "shell": {
       const outcome = await rulesRunCommand(ruleId, index, chatId);
