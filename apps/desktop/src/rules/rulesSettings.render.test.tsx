@@ -141,3 +141,13 @@ it("creates a rule from the form and refuses one that cannot work", async () => 
   });
   expect(host.textContent).toContain("Send “Wrap up now”");
 });
+
+it("saves a message that skips the queue, and says so in the summary", async () => {
+  kept = [saved({ id: "r1", name: "Compact", actions: [{ type: "prompt", text: "/compact" }] })];
+  await render();
+  await act(async () => button("Edit Compact")?.click());
+  await act(async () => document.querySelector<HTMLInputElement>('input[aria-label="Send now"]')?.click());
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === "Save rule")?.click());
+  expect(savedCalls().at(-1)?.[0]?.actions).toEqual([{ type: "prompt", text: "/compact", now: true }]);
+  expect(host.textContent).toContain("Send “/compact” now");
+});

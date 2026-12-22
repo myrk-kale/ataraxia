@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { resourcesList, type ResourceContext, type ResourceItem } from "../lib/resources";
 import { Button } from "../ui/Button";
 import { Dialog, Segmented } from "../ui/Overlay";
@@ -119,6 +119,7 @@ function ActionRow({
   onRemove: () => void;
   removable: boolean;
 }) {
+  const hintId = useId();
   return (
     <li className="flex flex-col gap-2 rounded-cg-md border border-cg-line bg-cg-tint p-3">
       <div className="flex items-center justify-between gap-2">
@@ -200,6 +201,24 @@ function ActionRow({
             onChange={(event) => onChange({ ...action, args: event.target.value })}
           />
         </>
+      ) : null}
+      {action.type === "prompt" || action.type === "skill" || action.type === "mcp" ? (
+        <label className="flex cursor-pointer items-start gap-2.5 text-ui text-cg-ink">
+          <input
+            aria-describedby={hintId}
+            aria-label="Send now"
+            checked={action.now === true}
+            className="mt-[3px] h-3.5 w-3.5 flex-none accent-cg-accent"
+            type="checkbox"
+            onChange={(event) => onChange({ ...action, now: event.target.checked })}
+          />
+          <span>
+            <span className="block leading-5">Send now, skipping the queue</span>
+            <span className="block text-small leading-5 text-cg-muted-strong" id={hintId}>
+              Stops the turn the agent is on. Queued messages stay where they are.
+            </span>
+          </span>
+        </label>
       ) : null}
       {action.type === "handoff" ? (
         <p className="text-small leading-5 text-cg-muted-strong">

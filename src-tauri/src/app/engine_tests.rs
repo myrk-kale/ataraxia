@@ -2510,6 +2510,53 @@ fn send_now_stops_the_turn_and_puts_that_message_ahead_of_the_rest() {
     let _ = std::fs::remove_dir_all(&w.repo);
 }
 
+#[test]
+fn a_message_sent_now_stops_the_turn_and_goes_ahead_of_the_queue() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    w.host.prompt(&w.session.id, "first").unwrap();
+    let first = next_request(&w, None);
+    w.engine
+        .enqueue(w.session.id, "second", Vec::new())
+        .unwrap();
+
+    w.engine
+        .enqueue_now(w.session.id, "urgent", Vec::new())
+        .unwrap();
+    let forced = next_request(&w, Some(first));
+    assert_eq!(user_texts(&w), ["first", "urgent"]);
+    assert_eq!(queued_texts(&w), ["second"]);
+
+    approve(&w, forced);
+    next_request(&w, Some(forced));
+    assert_eq!(user_texts(&w), ["first", "urgent", "second"]);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
+#[test]
+fn a_message_sent_now_leaves_a_held_queue_held() {
+    let w = world();
+    w.host.start_session(&w.session).unwrap();
+    w.host.prompt(&w.session.id, "first").unwrap();
+    let first = next_request(&w, None);
+    w.engine.enqueue(w.session.id, "later", Vec::new()).unwrap();
+    w.engine
+        .queue_pause(w.session.id, Some("tests still fail"))
+        .unwrap();
+
+    w.engine
+        .enqueue_now(w.session.id, "urgent", Vec::new())
+        .unwrap();
+    let forced = next_request(&w, Some(first));
+    approve(&w, forced);
+    std::thread::sleep(Duration::from_millis(200));
+
+    assert_eq!(user_texts(&w), ["first", "urgent"]);
+    assert_eq!(queued_texts(&w), ["later"]);
+    assert!(w.engine.queue(w.session.id).paused);
+    let _ = std::fs::remove_dir_all(&w.repo);
+}
+
 /// Several ends of turn reaching the queue at once (and a forced message) must not send the same
 /// message twice.
 #[test]
