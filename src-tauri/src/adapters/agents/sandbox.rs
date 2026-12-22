@@ -100,24 +100,12 @@ fn failure(message: impl std::fmt::Display) -> Error {
 
 impl Confinement {
     /// The credential paths under `home`, as `(denied, allowed)`.
-    /// A folder the chat works in, or the sandbox's own, is never denied, whatever its name.
     pub(crate) fn credentials(&self, home: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let (mut denied, allowed) = if self.any_cli {
+        if self.any_cli {
             (policy::credential_paths(home, &[]).0, Vec::new())
         } else {
             policy::credential_paths(home, &self.allowed_clis)
-        };
-        let used: Vec<PathBuf> = self
-            .folders
-            .iter()
-            .chain(&self.own)
-            .map(|path| real(path))
-            .collect();
-        denied.retain(|secret| {
-            let secret = real(secret);
-            !used.iter().any(|path| path.starts_with(&secret))
-        });
-        (denied, allowed)
+        }
     }
 
     /// Where the CLIs of a confined harness are; nothing for the workspace sandbox, which runs all.
@@ -438,25 +426,6 @@ mod tests {
             extra_denied_exec: vec![],
             network: true,
         }
-    }
-
-    #[test]
-    fn the_real_homes_secrets_are_denied_but_never_a_folder_the_chat_works_in() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        for dir in [".codex-pessoal", "auth-service", ".cloudflared"] {
-            fs::create_dir_all(home.join(dir)).unwrap();
-        }
-        let mut confinement = base_confinement(
-            home.join("auth-service"),
-            root.path().join("sandbox-home"),
-            home.clone(),
-        );
-        confinement.any_cli = true;
-        let (denied, _) = confinement.credentials(&home);
-        assert!(denied.contains(&home.join(".codex-pessoal")));
-        assert!(denied.contains(&home.join(".cloudflared")));
-        assert!(!denied.contains(&home.join("auth-service")));
     }
 
     #[test]

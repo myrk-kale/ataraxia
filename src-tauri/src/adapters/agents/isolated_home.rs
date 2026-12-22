@@ -98,15 +98,11 @@ fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
 pub(super) struct Hidden {
     pub is: fn(&str) -> bool,
     pub holds: fn(&str) -> bool,
-    /// Whether a file a tool saved in place of a link stays: the home is then the tool's own,
-    /// not a view of the real one.
-    pub keeps_saved: bool,
 }
 
 const HARNESS_FILES: Hidden = Hidden {
     is: is_hidden,
     holds: holds_hidden,
-    keeps_saved: false,
 };
 
 /// Makes `shadow` mirror `real` (relative to the home: `prefix`), leaving the hidden paths out.
@@ -149,13 +145,7 @@ pub(super) fn mirror(
             _ => {}
         }
         // A file a tool wrote here in place of the link (an atomic save) is put back as a link,
-        // so the real one is seen again, unless the home keeps what is saved in it. A folder of
-        // its own is left alone.
-        if hidden.keeps_saved
-            && fs::symlink_metadata(&at).is_ok_and(|meta| !meta.file_type().is_symlink())
-        {
-            continue;
-        }
+        // so the real one is seen again. A folder of its own is left alone.
         clear(&at)?;
         if !at.exists() {
             link(&source, &at)?;
