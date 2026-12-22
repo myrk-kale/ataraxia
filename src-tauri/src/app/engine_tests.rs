@@ -78,34 +78,22 @@ fn world_backends(
     provider: ProviderKind,
     backends: Vec<(ProviderKind, Arc<dyn AgentBackend>)>,
 ) -> World {
-    let main_repo = std::env::temp_dir().join(format!("ataraxia-engine-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir_all(&main_repo).unwrap();
-    git(&main_repo, &["init", "-q", "-b", "main"]);
-    git(&main_repo, &["config", "user.email", "t@example.com"]);
-    git(&main_repo, &["config", "user.name", "T"]);
-    git(&main_repo, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(
-        main_repo.join("README.md"),
-        "# demo\nline two\nline three\n",
-    )
-    .unwrap();
-    std::fs::write(main_repo.join(".env"), "TOKEN=abc\n").unwrap();
-    git(&main_repo, &["add", "."]);
-    git(&main_repo, &["commit", "-q", "-m", "init"]);
-    let repo = main_repo.join(".ataraxia/worktrees/chat-1");
-    std::fs::create_dir_all(repo.parent().unwrap()).unwrap();
-    git(&main_repo, &["checkout", "-q", "--detach"]);
-    git(
-        &main_repo,
-        &["worktree", "add", "-q", repo.to_str().unwrap(), "main"],
-    );
-    crate::app::worktrees::ensure_git_excludes(&main_repo);
+    let repo = std::env::temp_dir().join(format!("ataraxia-engine-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "T"]);
+    git(&repo, &["config", "commit.gpgsign", "false"]);
+    std::fs::write(repo.join("README.md"), "# demo\nline two\nline three\n").unwrap();
+    std::fs::write(repo.join(".env"), "TOKEN=abc\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
 
     let db = Arc::new(SqliteStore::open_in_memory().unwrap());
     let now = "2026-01-01T00:00:00Z".to_string();
     let repository = Repository {
         id: RepositoryId::new(),
-        root: main_repo.clone(),
+        root: repo.clone(),
         name: "demo".into(),
         created_at: now.clone(),
         updated_at: now.clone(),
