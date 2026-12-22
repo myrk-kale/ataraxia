@@ -101,18 +101,6 @@ fn approvals_reviewer() -> Option<String> {
     }
 }
 
-/// The granular approval policy is an experimental field of the app-server protocol.
-fn initialize_params() -> Value {
-    json!({
-        "clientInfo": {
-            "name": "ataraxia",
-            "title": "Ataraxia",
-            "version": env!("CARGO_PKG_VERSION")
-        },
-        "capabilities": { "experimentalApi": true }
-    })
-}
-
 /// Keep sandbox escalation out of the reviewer's authority, even on resumed threads.
 fn thread_approval_params(reviewer: Option<&str>) -> Value {
     let mut params = json!({
@@ -277,7 +265,17 @@ impl CodexBackend {
 
         let mut resumed = false;
         let handshake = (|| -> Result<()> {
-            client.request("initialize", initialize_params(), Some(HANDSHAKE_TIMEOUT))?;
+            client.request(
+                "initialize",
+                json!({
+                    "clientInfo": {
+                        "name": "ataraxia",
+                        "title": "Ataraxia",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }),
+                Some(HANDSHAKE_TIMEOUT),
+            )?;
             client.notify_bare("initialized")?;
             if !ctx.config.skill_roots.is_empty() {
                 let roots: Vec<String> = ctx
@@ -2368,13 +2366,6 @@ mod tests {
         assert!(inherited.get("approvalsReviewer").is_none());
         assert!(inherited.get("model").is_none());
         assert_eq!(inherited["approvalPolicy"], params["approvalPolicy"]);
-    }
-
-    #[test]
-    fn the_handshake_opts_into_the_experimental_api_the_granular_policy_needs() {
-        let params = initialize_params();
-        assert_eq!(params["capabilities"]["experimentalApi"], json!(true));
-        assert_eq!(params["clientInfo"]["name"], "ataraxia");
     }
 
     #[test]
