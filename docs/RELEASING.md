@@ -68,9 +68,10 @@ The Windows build runs on `ubuntu-24.04`, in `.github/actions/windows-cross` and
   instead of `windows-gnu` (Zig's bundled MinGW) because Tauri links `WebView2LoaderStatic.lib`
   statically only on MSVC (GNU falls back to shipping `WebView2Loader.dll`), and the in-app updater
   and release assets keep the `x86_64-pc-windows-msvc` target naming.
-- **`XWIN_CROSS_COMPILER=clang`** switches `cargo-xwin` to the GNU-style Clang driver (`-imsvc`) so
-  `ring`, `whisper.cpp`, SQLite and tree-sitter build cleanly alongside `lld-link`, `llvm-ar` and
-  `llvm-rc` (`tauri-winres`). `GGML_NATIVE=OFF` stops whisper.cpp from tuning to the runner's CPU.
+- **`XWIN_CROSS_COMPILER=clang-cl`** compiles the C and C++ of `ring`, `whisper.cpp`, SQLite and
+  tree-sitter with Clang's MSVC-style driver, next to `lld-link`, `llvm-lib` and `llvm-rc`
+  (`tauri-winres`). The GNU-style `clang` driver does not work: the build scripts then pass `-fPIC`,
+  which an MSVC target refuses. `GGML_NATIVE=OFF` stops whisper.cpp from tuning to the runner's CPU.
 - **NSIS (`-setup.exe`)** is built directly on Linux by `tauri build --runner cargo-xwin --bundles nsis`
   using Ubuntu's `makensis`.
 - **MSI (`.msi`)** is built by `scripts/build-windows.sh` with `wixl` (the `wixl` package; `msiinfo`

@@ -27,10 +27,10 @@ runs:
           echo "XWIN_ARCH=x86_64"
           echo "XWIN_VARIANT=desktop"
           echo "XWIN_VERSION=17"
-          # Use the GNU-style Clang driver (`-imsvc`) instead of `clang-cl` (`/imsvc`) so crates
-          # with C and assembly build scripts (ring, whisper.cpp, SQLite, tree-sitter) work without
-          # MSVC flag translation issues.
-          echo "XWIN_CROSS_COMPILER=clang"
+          # The C and C++ of the dependencies (whisper.cpp, SQLite, tree-sitter, ring) is built
+          # with `clang-cl`, so their build scripts see an MSVC compiler. With the GNU-style
+          # `clang` driver they pass Unix flags (`-fPIC`), which an MSVC target refuses.
+          echo "XWIN_CROSS_COMPILER=clang-cl"
           echo "XWIN_ACCEPT_LICENSE=1"
           # whisper.cpp tunes itself to the machine that compiles it unless told not to. That
           # machine is the runner, not the Windows PC that will run the app.
