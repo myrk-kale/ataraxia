@@ -7,9 +7,6 @@ import { currentFocus, restoreFocus } from "./focus";
 
 type TerminalPanelProps = {
   worktreeId: string;
-  /** The workspace whose sandbox the shell runs in. */
-  workspaceId: string;
-  workspaceName: string;
   cwd: string;
   /** Which repository this terminal is in, when the workspace has more than one. */
   label?: string;
@@ -25,8 +22,6 @@ const control = "grid size-7 shrink-0 place-items-center rounded-cg-sm hover:bg-
 
 export function TerminalPanel({
   worktreeId,
-  workspaceId,
-  workspaceName,
   cwd,
   label,
   onClose,

@@ -129,6 +129,25 @@ pub trait AgentRuntime: Send + Sync {
         ))
     }
 
+    fn list_allowed_clis(&self, _session: SessionId) -> Result<serde_json::Value> {
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "CLI whitelist unavailable",
+        ))
+    }
+
+    fn request_cli_access(
+        &self,
+        _session: SessionId,
+        _cli: &str,
+        _reason: &str,
+    ) -> Result<serde_json::Value> {
+        Err(Error::new(
+            ErrorCode::Unsupported,
+            "CLI access request unavailable",
+        ))
+    }
+
     /// Ataraxia's own data/config folder, kept unreadable inside sandboxed commands.
     fn config_dir(&self) -> Option<PathBuf> {
         None
@@ -1036,8 +1055,6 @@ pub struct PtySpawnRequest {
     pub cwd: PathBuf,
     pub cols: u16,
     pub rows: u16,
-    /// The terminal is the workspace's: its shell runs in the workspace sandbox.
-    pub sandbox: WorkspaceSandbox,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1172,28 +1189,20 @@ pub trait EngineEvents: Send + Sync {
     fn popup(&self, from: crate::domain::browser::TabId, url: &str);
 }
 
-/// The workspace sandbox, where `run_outside_sandbox`, the monitors and the workspace terminal
-/// run: the folders it writes, its own home, which keeps the CLI logins made in the workspace
-/// terminal, and what stays unreadable in it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkspaceSandbox {
-    pub folders: Vec<PathBuf>,
-    pub home: PathBuf,
-    pub denied_read: Vec<PathBuf>,
-}
-
 /// Runs shell commands outside the agents, for the monitors.
 pub trait Shell: Send + Sync {
     /// Starts `command` in `cwd` and returns at once.
     fn spawn(&self, command: &str, cwd: &std::path::Path) -> Result<Box<dyn ShellJob>>;
 
-    /// Starts `command` in the workspace sandbox `sandbox`.
+    /// Starts `command` inside Ataraxia's OS sandbox with workspace write isolation, filtered
+    /// `PATH`, sanitized environment, and credentials limited to `allowed_clis`.
     fn spawn_confined(
         &self,
         command: &str,
         cwd: &std::path::Path,
-        _sandbox: &WorkspaceSandbox,
+        _folders: &[PathBuf],
+        _allowed_clis: &[String],
+        _denied_read_paths: &[PathBuf],
     ) -> Result<Box<dyn ShellJob>> {
         self.spawn(command, cwd)
     }

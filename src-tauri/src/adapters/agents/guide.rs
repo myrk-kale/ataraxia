@@ -75,8 +75,8 @@ pub fn restore(index: &Path) {
 pub fn preamble(index: &Path, memory: bool, parhel: Option<&Path>) -> String {
     let text = base_preamble(index);
     let mut extra = format!(
-        "- Use `run_outside_sandbox` for all OpenCode commands, otherwise for network or extra CLIs. Check `list_allowed_clis` before `request_cli_access`.\n\
-         - Evaluator refused a command or MCP call? {}\n",
+        "- Leave the sandbox only through `run_outside_sandbox`: network, CLIs needing a login, reads/writes outside the workspace, every OpenCode command; `list_allowed_clis` then `request_cli_access`.\n\
+         - Refused? {}\n",
         crate::evaluator::REFUSAL_GUIDANCE
     );
     if let Some(shim) = parhel {
@@ -403,6 +403,8 @@ mod tests {
             let text = preamble(Path::new("/data/guide/README.md"), memory, None);
             assert!(text.contains("refused a command or MCP call"));
             assert!(text.contains(crate::evaluator::REFUSAL_GUIDANCE));
+            assert!(text.contains("Do not end your turn"));
+            assert!(text.contains("CLIs needing a login, reads/writes outside the workspace"));
         }
     }
 

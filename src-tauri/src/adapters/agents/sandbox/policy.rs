@@ -1,13 +1,22 @@
-//! What Ataraxia's sandbox backends hide and allow: credentials, the environment variables that
-//! carry them, OS binaries that would leave the sandbox, and the CLIs of a confined harness.
+//! Live CLI whitelist (defaults + global + workspace + conversation) and credential mapping
+//! shared by Ataraxia's sandbox backends and MCP tools.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::adapters::agents::process::resolve_program;
+use serde::{Deserialize, Serialize};
 
-/// The CLIs a harness that runs inside Ataraxia's sandbox (OpenCode) may start itself. Commands
-/// run for the agents (`run_outside_sandbox`, monitors) and the workspace terminal run any CLI.
+use crate::adapters::agents::process::resolve_program;
+use crate::domain::ids::{SessionId, WorkspaceId};
+use crate::domain::{Error, ErrorCode, Result};
+use crate::ports::Store;
+
+const GLOBAL_KEY: &str = "agents.allowedClis";
+const WORKSPACE_KEY_PREFIX: &str = "agents.allowedClis.workspace.";
+const SESSION_KEY_PREFIX: &str = "agents.allowedClis.session.";
+
+/// Broad development defaults allowed inside Ataraxia's sandbox without prompting.
+/// Cloud, infrastructure, database, remote-access, and hosting CLIs stay off until approved.
 pub const DEFAULT_CLIS: &[&str] = &[
     // Shells and build orchestration
     "sh",
@@ -160,7 +169,6 @@ pub const CREDENTIAL_RULES: &[(&str, &[&str])] = &[
     (".config/heroku", &["heroku"]),
     (".config/op", &["op"]),
     (".config/supabase", &["supabase"]),
-    (".supabase", &["supabase"]),
     (".config/netlify", &["netlify"]),
     (".vault-token", &["vault"]),
     // Windows Roaming AppData equivalents under %USERPROFILE%.
@@ -232,6 +240,25 @@ const SENSITIVE_ENV_PREFIXES: &[(&str, &[&str])] = &[
     ("TF_VAR_", &["terraform", "tofu"]),
 ];
 
+/// A token a CLI keeps in the OS keychain, which sandboxed commands never read. When the CLI is
+/// allowed and none of `set_by` is in the environment, the host asks the CLI for its token before
+/// confining the command and passes it in `env`: the command gets that one token, not the keychain.
+pub struct KeychainToken {
+    pub cli: &'static str,
+    pub args: &'static [&'static str],
+    pub env: &'static str,
+    pub set_by: &'static [&'static str],
+}
+
+/// `gh auth login` stores the token in the keychain on macOS and keeps only the account in
+/// `~/.config/gh/hosts.yml`, so a sandboxed `gh` reads the account and fails with HTTP 401.
+pub const KEYCHAIN_TOKENS: &[KeychainToken] = &[KeychainToken {
+    cli: "gh",
+    args: &["auth", "token"],
+    env: "GH_TOKEN",
+    set_by: &["GH_TOKEN", "GITHUB_TOKEN"],
+}];
+
 /// Sensitive paths under the user's home that are never unlocked by any CLI approval (OS keychains
 /// and harness authentication stores).
 pub const ALWAYS_DENIED_SECRETS: &[&str] = &[
@@ -242,25 +269,7 @@ pub const ALWAYS_DENIED_SECRETS: &[&str] = &[
     ".gemini",
 ];
 
-/// OS binaries that would leave the sandbox (the keychain, AppleScript, launchd, privilege
-/// changes, the clipboard): denied in every sandbox, whatever else runs there.
-pub const ESCAPE_BINARIES: &[&str] = &[
-    "sudo",
-    "su",
-    "security",
-    "osascript",
-    "networksetup",
-    "dscl",
-    "open",
-    "launchctl",
-    "pbpaste",
-    "pbcopy",
-    "crontab",
-    "screencapture",
-];
-
-/// Sensitive OS-bundled binaries under `/usr/bin` (and `/bin`) that a confined harness cannot run
-/// unless they are among its CLIs: `ESCAPE_BINARIES` and the network and remote-access ones.
+/// Sensitive OS-bundled binaries under `/usr/bin` (and `/bin`) that are denied unless approved.
 pub const SENSITIVE_SYSTEM_BINARIES: &[&str] = &[
     "ssh",
     "scp",
@@ -314,6 +323,149 @@ pub const LINUX_DISTRO_CLIS: &[&str] = &[
     "flyctl",
     "stripe",
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliScope {
+    Global,
+    Workspace(WorkspaceId),
+    Session(SessionId),
+}
+
+impl CliScope {
+    fn preference_key(self) -> String {
+        match self {
+            Self::Global => GLOBAL_KEY.to_string(),
+            Self::Workspace(id) => format!("{WORKSPACE_KEY_PREFIX}{}", id.0),
+            Self::Session(id) => format!("{SESSION_KEY_PREFIX}{}", id.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllowedClis {
+    pub defaults: Vec<String>,
+    pub global: Vec<String>,
+    pub workspace: Vec<String>,
+    pub session: Vec<String>,
+}
+
+impl AllowedClis {
+    pub fn load(
+        store: &dyn Store,
+        workspace: Option<WorkspaceId>,
+        session: Option<SessionId>,
+    ) -> Result<Self> {
+        let global = load_scope(store, CliScope::Global)?;
+        let workspace = match workspace {
+            Some(id) => load_scope(store, CliScope::Workspace(id))?,
+            None => Vec::new(),
+        };
+        let session = match session {
+            Some(id) => load_scope(store, CliScope::Session(id))?,
+            None => Vec::new(),
+        };
+        Ok(Self {
+            defaults: DEFAULT_CLIS.iter().map(|s| (*s).to_string()).collect(),
+            global,
+            workspace,
+            session,
+        })
+    }
+
+    /// Deduplicated sorted union of defaults + global + workspace + session CLIs.
+    pub fn effective(&self) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        for name in self
+            .defaults
+            .iter()
+            .chain(&self.global)
+            .chain(&self.workspace)
+            .chain(&self.session)
+        {
+            set.insert(name.clone());
+        }
+        set.into_iter().collect()
+    }
+
+    pub fn contains(&self, cli: &str) -> bool {
+        let wanted = base_name(cli);
+        self.defaults
+            .iter()
+            .chain(&self.global)
+            .chain(&self.workspace)
+            .chain(&self.session)
+            .any(|name| cli_matches(name, wanted))
+    }
+}
+
+pub fn normalize_cli(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || trimmed.starts_with('-')
+        || trimmed.contains(['/', '\\'])
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+    {
+        return Err(Error::new(
+            ErrorCode::Invalid,
+            format!("Invalid CLI name: {raw}. Use a plain executable name such as `az` or `gh`."),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+pub fn normalize_list(items: &[String]) -> Result<Vec<String>> {
+    if items.len() > 256 {
+        return Err(Error::new(
+            ErrorCode::Invalid,
+            "Use at most 256 allowed CLIs per scope.",
+        ));
+    }
+    let mut set = BTreeSet::new();
+    for item in items {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        set.insert(normalize_cli(trimmed)?);
+    }
+    Ok(set.into_iter().collect())
+}
+
+pub fn load_scope(store: &dyn Store, scope: CliScope) -> Result<Vec<String>> {
+    let key = scope.preference_key();
+    match store.get_preference(&key)? {
+        None => Ok(Vec::new()),
+        Some(raw) => {
+            let list: Vec<String> = serde_json::from_str(&raw).map_err(|e| {
+                Error::new(
+                    ErrorCode::Invalid,
+                    format!("Invalid allowed CLIs list: {e}"),
+                )
+            })?;
+            normalize_list(&list)
+        }
+    }
+}
+
+pub fn save_scope(store: &dyn Store, scope: CliScope, items: &[String]) -> Result<Vec<String>> {
+    let normalized = normalize_list(items)?;
+    let encoded = serde_json::to_string(&normalized)
+        .map_err(|e| Error::new(ErrorCode::Invalid, e.to_string()))?;
+    store.set_preference(&scope.preference_key(), &encoded)?;
+    Ok(normalized)
+}
+
+pub fn grant(store: &dyn Store, scope: CliScope, cli: &str) -> Result<Vec<String>> {
+    let name = normalize_cli(cli)?;
+    let mut current = load_scope(store, scope)?;
+    if !current.iter().any(|existing| cli_matches(existing, &name)) {
+        current.push(name);
+    }
+    save_scope(store, scope, &current)
+}
 
 /// Strip `.exe` / `.cmd` / `.bat` suffix on Windows for matching, and drop any directory prefix.
 pub fn base_name(cli: &str) -> &str {
@@ -370,6 +522,22 @@ pub fn env_var_blocked(key: &str, allowed_clis: &[String]) -> bool {
         };
         if matches {
             return !owners.iter().any(|owner| is_allowed(allowed_clis, owner));
+        }
+    }
+    false
+}
+
+/// True when an environment variable specifically belongs to one of `allowed_clis`.
+pub fn env_var_for_allowed_cli(key: &str, allowed_clis: &[String]) -> bool {
+    let upper = key.to_ascii_uppercase();
+    for (prefix, owners) in SENSITIVE_ENV_PREFIXES {
+        let matches = if prefix.ends_with('_') {
+            upper.starts_with(prefix)
+        } else {
+            upper == *prefix
+        };
+        if matches {
+            return owners.iter().any(|owner| is_allowed(allowed_clis, owner));
         }
     }
     false
@@ -452,9 +620,94 @@ pub fn package_root(path: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Inspects a shell command string and returns the first referenced external CLI that is not in
+/// `allowed_clis`, if any. Builtins and executables inside `folders` or temp are governed by the
+/// OS sandbox instead.
+pub fn first_disallowed_cli(
+    command: &str,
+    allowed_clis: &[String],
+    folders: &[PathBuf],
+) -> Option<String> {
+    const BUILTINS: &[&str] = &[
+        ".", ":", "[", "[[", "alias", "bg", "break", "builtin", "case", "cd", "command",
+        "continue", "declare", "echo", "eval", "exec", "exit", "export", "false", "fg", "for",
+        "function", "getopts", "hash", "if", "jobs", "kill", "let", "local", "printf", "pwd",
+        "read", "readonly", "return", "select", "set", "shift", "source", "test", "then", "time",
+        "trap", "true", "type", "typeset", "ulimit", "umask", "unalias", "unset", "until", "wait",
+        "while", // Core POSIX utilities commonly invoked inside shell snippets
+        "awk", "basename", "cat", "chmod", "chown", "cmp", "comm", "cp", "cut", "date", "dirname",
+        "du", "df", "find", "grep", "egrep", "fgrep", "head", "id", "ln", "ls", "mkdir", "mktemp",
+        "mv", "od", "paste", "pgrep", "ps", "readlink", "realpath", "rm", "rmdir", "sed", "seq",
+        "sleep", "sort", "split", "stat", "tail", "tee", "touch", "tr", "uname", "uniq", "wc",
+        "which", "whoami", "xargs", "yes",
+    ];
+    let tmp = super::real(&std::env::temp_dir());
+    let parsed = crate::evaluator::shell::parse(command);
+    for cmd in &parsed.commands {
+        // Strip wrappers such as `env`, `exec`, `command`, `xargs`, `time`, `nohup`, `sudo`.
+        let words = cmd.unwrapped();
+        let Some(first) = words.first() else {
+            continue;
+        };
+        let word = first.text.as_str();
+        if word.starts_with("./") || word.starts_with("../") || word.starts_with('$') {
+            continue;
+        }
+        let name = base_name(word);
+        if name.is_empty() || BUILTINS.contains(&name) || is_allowed(allowed_clis, name) {
+            continue;
+        }
+        // Only exempt absolute paths that live inside the workspace folders or temp.
+        if Path::new(word).is_absolute() {
+            let resolved = super::real(Path::new(word));
+            let in_workspace = resolved.starts_with(&tmp)
+                || folders.iter().any(|f| resolved.starts_with(super::real(f)));
+            if in_workspace {
+                continue;
+            }
+        }
+        return Some(name.to_string());
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::sqlite::SqliteStore;
+
+    #[test]
+    fn normalizes_and_rejects_bad_cli_names() {
+        assert_eq!(normalize_cli(" az ").unwrap(), "az");
+        assert_eq!(normalize_cli("python3.12").unwrap(), "python3.12");
+        assert!(normalize_cli("").is_err());
+        assert!(normalize_cli("-rf").is_err());
+        assert!(normalize_cli("/usr/bin/az").is_err());
+        assert!(normalize_cli("az group").is_err());
+        assert!(normalize_cli("az;rm").is_err());
+    }
+
+    #[test]
+    fn persists_and_merges_global_workspace_and_session_scopes() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let ws = WorkspaceId::new();
+        let session = SessionId::new();
+        grant(&store, CliScope::Global, "gh").unwrap();
+        grant(&store, CliScope::Workspace(ws), "az").unwrap();
+        grant(&store, CliScope::Session(session), "kubectl").unwrap();
+
+        let loaded = AllowedClis::load(&store, Some(ws), Some(session)).unwrap();
+        assert!(loaded.contains("git"));
+        assert!(loaded.contains("gh"));
+        assert!(loaded.contains("az"));
+        assert!(loaded.contains("kubectl"));
+        assert!(!loaded.contains("aws"));
+
+        let other = AllowedClis::load(&store, None, None).unwrap();
+        assert!(other.contains("gh"));
+        assert!(!other.contains("az"));
+        assert!(!other.contains("kubectl"));
+    }
 
     #[test]
     fn credentials_and_env_vars_unlock_only_for_approved_clis() {
@@ -480,6 +733,68 @@ mod tests {
         assert!(denied.contains(&home.join(".aws")));
         assert!(!env_var_blocked("AZURE_CLIENT_SECRET", &with_az));
         assert!(env_var_blocked("AWS_SECRET_ACCESS_KEY", &with_az));
+    }
+
+    #[test]
+    fn detects_disallowed_clis_in_shell_commands() {
+        let base: Vec<String> = DEFAULT_CLIS.iter().map(|s| (*s).to_string()).collect();
+        // An absolute path needs a drive on Windows.
+        let root = if cfg!(windows) {
+            "C:/work/repo"
+        } else {
+            "/work/repo"
+        };
+        let workspace = [PathBuf::from(root)];
+        assert_eq!(
+            first_disallowed_cli("git status && cargo test", &base, &workspace),
+            None
+        );
+        assert_eq!(
+            first_disallowed_cli("python3 script.py", &base, &workspace),
+            None
+        );
+        assert_eq!(
+            first_disallowed_cli("./run.sh --flag", &base, &workspace),
+            None
+        );
+        assert_eq!(
+            first_disallowed_cli(&format!("{root}/scripts/check.sh"), &base, &workspace),
+            None
+        );
+        assert_eq!(
+            first_disallowed_cli("az group list", &base, &workspace),
+            Some("az".to_string())
+        );
+        assert_eq!(
+            first_disallowed_cli("env az group list", &base, &workspace),
+            Some("az".to_string())
+        );
+        assert_eq!(
+            first_disallowed_cli("exec kubectl get pods", &base, &workspace),
+            Some("kubectl".to_string())
+        );
+        assert_eq!(
+            first_disallowed_cli(
+                "/Applications/Docker.app/Contents/Resources/bin/docker ps",
+                &base,
+                &workspace
+            ),
+            Some("docker".to_string())
+        );
+        assert_eq!(
+            first_disallowed_cli(
+                "git status && /opt/homebrew/bin/kubectl get pods",
+                &base,
+                &workspace
+            ),
+            Some("kubectl".to_string())
+        );
+        let mut with_az = base.clone();
+        with_az.push("az".into());
+        assert_eq!(
+            first_disallowed_cli("az group list", &with_az, &workspace),
+            None
+        );
     }
 
     #[test]

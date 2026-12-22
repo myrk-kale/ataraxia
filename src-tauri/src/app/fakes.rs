@@ -572,7 +572,7 @@ impl PtyHost for FakePty {
             });
         }
         let session_id = PtySessionId::new();
-        sessions.insert(key, session_id);
+        sessions.insert(req.worktree_id, session_id);
         self.writers
             .lock()
             .expect("writers")

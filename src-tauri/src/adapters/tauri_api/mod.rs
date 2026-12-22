@@ -386,40 +386,19 @@ pub fn terminal_ensure(
     tab: u32,
     state: tauri::State<'_, AppState>,
     worktree_id: WorktreeId,
-    workspace_id: WorkspaceId,
     cwd: String,
     cols: u16,
     rows: u16,
 ) -> std::result::Result<PtyEnsureResponse, String> {
-    use crate::ports::AgentRuntime as _;
-    let cwd = std::path::PathBuf::from(cwd);
-    let sandbox = crate::adapters::agents::workspace_sandbox::for_workspace(
-        state.store.as_ref(),
-        state.agents.config_dir().as_deref(),
-        workspace_id,
-    )
-    .map_err(map_error)?;
-    let real = crate::adapters::agents::sandbox::real;
-    if !sandbox
-        .folders
-        .iter()
-        .any(|folder| real(&cwd).starts_with(real(folder)))
-    {
-        return Err(map_error(Error::new(
-            crate::domain::ErrorCode::Invalid,
-            "that folder is not in this workspace",
-        )));
-    }
     state
         .pty_host()
         .ensure_session(PtySpawnRequest {
             tab,
             workspace_id,
             worktree_id,
-            cwd,
+            cwd: cwd.into(),
             cols,
             rows,
-            sandbox,
         })
         .map_err(map_error)
 }

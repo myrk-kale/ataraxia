@@ -101,7 +101,7 @@ A memory is a note an agent (or you) keeps beyond the chat it came from, and the
   - Cursor uses its native sandbox with network access disabled. Grok Build defaults to the `workspace` sandbox profile. Ataraxia allows a native command request only if it explicitly indicates confinement without escalation. Setting `ATARAXIA_CURSOR_AUTO_REVIEW=off` switches eligible ACP requests to manual review for Cursor, Grok Build and OpenCode. It leaves the MCP checks below in place.
   - Antigravity defaults to `--sandbox` and uses native `auto` mode when available, otherwise `default`. Ataraxia declines native command requests that still need approval.
   - For external MCP tool calls through `ataraxia-mcp`, Claude Code and Codex use their own permission flows. Ataraxia reviews `call_tool`, `read_resource` and `get_prompt` for Antigravity, Cursor, Grok Build and OpenCode.
-  - For `run_outside_sandbox` and `monitor_add`, Claude Code in `auto` mode uses its own classifier. Ataraxia reviews these actions in other Claude modes and for every other harness. Commands run in the workspace sandbox: any CLI, open network, writes inside the workspace's folders, and a home of its own in Ataraxia's data folder that mirrors yours but keeps only the CLI logins made in the workspace terminal. Your credentials, the keychain and credential variables stay out. A command that fails for a missing login tells the agent to ask you to log in there.
+  - For `run_outside_sandbox` and `monitor_add`, Claude Code in `auto` mode uses its own classifier. Ataraxia reviews these actions in other Claude modes and for every other harness. Commands run in Ataraxia's OS sandbox with a filtered PATH and credentials tied to the allowed CLIs. Monitors recheck the CLI list before each run.
 
 ### Contextual permission reviews
 
@@ -109,7 +109,7 @@ Ataraxia checks browser actions, page scripts, navigation and requests to reveal
 
 Ataraxia reuses a read-only reviewer session for each chat. The reviewer sees developer instructions, relevant proposals and recent actions. A clear reply can approve a specific proposal. Later restrictions take precedence. Subagents inherit the parent conversation's instructions. Their assignments, reports, automated notices and older messages without verified authorship cannot grant permission.
 
-The fast filter can directly approve only verified read-only commands. Other actions reaching the classifier need a structured verdict, category and reason. Ataraxia returns refusals and missing verdicts to the agent without prompting you. Native harness approvals are separate.
+The fast filter can directly approve only verified read-only commands. Other actions reaching the classifier need a structured verdict, category and reason. Ataraxia returns refusals and missing verdicts to the agent without prompting you. Native harness approvals and requests to add a CLI are separate.
 
 ## Workspace layout
 

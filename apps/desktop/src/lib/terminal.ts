@@ -31,7 +31,6 @@ export function terminalTabs(workspaceId: string, worktreeId: WorktreeId) {
 /** Reattach to a live tab or start its shell in the workspace sandbox. */
 export function terminalEnsure(
   worktreeId: WorktreeId,
-  workspaceId: string,
   cwd: string,
   cols: number,
   rows: number,
@@ -40,7 +39,6 @@ export function terminalEnsure(
   return invoke<PtyEnsureResponse>("terminal_ensure", {
     tab,
     worktreeId,
-    workspaceId,
     cwd,
     cols,
     rows,
