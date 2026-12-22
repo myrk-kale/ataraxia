@@ -173,7 +173,6 @@ def run_compact(frame):
 
 def main():
     child_loaded = False
-    experimental_api = False
     while True:
         frame = read_frame()
         method = frame.get("method")
@@ -183,17 +182,11 @@ def main():
             params = frame["params"]
             reviewer = os.getenv("ATARAXIA_CODEX_APPROVALS_REVIEWER", "auto_review").strip()
             assert params.get("approvalsReviewer") == (reviewer or None)
-            if not experimental_api:
-                send({"id": frame["id"], "error": {
-                    "code": -32600,
-                    "message": "askForApproval.granular requires experimentalApi capability"}})
-                continue
             assert params["approvalPolicy"] == {"granular": {
                 "sandbox_approval": False, "rules": False, "request_permissions": False,
                 "skill_approval": False, "mcp_elicitations": True,
             }}
         if method == "initialize":
-            experimental_api = (frame["params"].get("capabilities") or {}).get("experimentalApi", False)
             send({"id": frame["id"], "result": {"userAgent": "mock-codex"}})
         elif method == "thread/start":
             send({"id": frame["id"], "result": {"thread": {"id": THREAD}, "model": "mock"}})
