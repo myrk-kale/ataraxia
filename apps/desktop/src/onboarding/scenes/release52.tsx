@@ -8,7 +8,7 @@ export function TerminalTabsScene() {
   return (
     <Scene label="A development server keeps running in Terminal 1 while tests run in Terminal 2. Closing the second tab returns to the server.">
       <div className="w-[470px]">
-        <Window title="Workspace sandbox · app">
+        <Window title="Terminal · app">
           <div className="flex items-center gap-2 px-4 pt-3 font-mono text-[13px]">
             {[1, 2].map((tab) => tab === 1 || testing ? (
               <Appear at={tab === 1 ? 0 : 48} key={tab} lift={4}>

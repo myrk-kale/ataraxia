@@ -1,4 +1,4 @@
-import { terminalTabsSlide, type Slide } from "../onboarding/slides";
+import { harnessRulesSlide, terminalTabsSlide, type Slide } from "../onboarding/slides";
 
 /**
  * What is new since the welcome tour was last written, one page for each thing, newest first. Pages are
@@ -8,6 +8,7 @@ import { terminalTabsSlide, type Slide } from "../onboarding/slides";
  * Each release adds its pages here and the same things to ../onboarding/slides.ts, for whoever arrives later.
  */
 export const PAGES: readonly Slide[] = [
+  { ...harnessRulesSlide, eyebrow: "New in 0.53" },
   { ...terminalTabsSlide, eyebrow: "New in 0.52" },
   {
     id: "plan-and-execute",
@@ -32,30 +33,6 @@ export const PAGES: readonly Slide[] = [
       "When all steps finish, an integration pass runs the final checks and hands you the full summary",
     ],
     visual: { scene: "virtual-prs" },
-  },
-  {
-    id: "workspace-sandbox",
-    eyebrow: "New in 0.50.1",
-    title: "One sandbox and terminal per workspace",
-    problem: "Managing an allowed-CLI list was extra friction, and keychain tokens never reached sandboxed CLIs.",
-    points: [
-      "Every workspace now has its own sandbox home shared by run_outside_sandbox, monitors and the Workspace terminal",
-      "Log in to any CLI once in the Workspace terminal (gh auth login, supabase login…) and that workspace's agents use it",
-      "The allowed-CLI list is gone; Ataraxia's reviewer still checks every command, and your personal logins stay hidden",
-    ],
-    visual: { scene: "workspace-sandbox" },
-  },
-  {
-    id: "command-sandbox",
-    eyebrow: "New in 0.50",
-    title: "Commands run in a sandbox",
-    problem: "An agent's shell could reach the network and the credentials of every CLI on your machine.",
-    points: [
-      "Claude Code, Codex, Cursor, Grok Build and Antigravity use their own sandbox; OpenCode runs in Ataraxia's",
-      "A command that needs the network or a CLI goes through run_outside_sandbox and is reviewed first",
-      "Settings > Allowed CLIs says which CLIs may run and unlocks their credentials, for all or for one workspace",
-    ],
-    visual: { scene: "command-sandbox" },
   },
   {
     id: "agent-checks",

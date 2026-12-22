@@ -396,35 +396,11 @@ function emit(event: string, payload: unknown) {
 let devJobs: Job[] = [];
 let devSessionCounter = sessions.length;
 let devRemoteEnabled = false;
-const devCliPolicy: { defaults: string[]; global: string[]; workspace: Record<string, string[]> } = {
-  defaults: ["git", "cargo", "pnpm", "node"],
-  global: ["gh"],
-  workspace: { ws1: ["pytest"] },
-};
 let devAutocomplete = { enabled: true, languages: ["en"], learn: true, symbols: true, phrases: true };
 
 function handle(cmd: string, args?: Record<string, unknown>): unknown {
   switch (cmd) {
     case "window_label": return "main";
-    case "command_policy": {
-      const ws = (args?.workspaceId as string | null) ?? null;
-      return { defaults: devCliPolicy.defaults, global: devCliPolicy.global, workspace: ws ? (devCliPolicy.workspace[ws] ?? []) : [] };
-    }
-    case "command_policy_save": {
-      const clis = ((args?.clis as string[]) ?? []).map((item) => item.trim()).filter(Boolean);
-      if (args?.scope === "workspace" && args?.workspaceId) {
-        devCliPolicy.workspace[String(args.workspaceId)] = clis;
-      } else {
-        devCliPolicy.global = clis;
-      }
-      return clis;
-    }
-    case "command_policy_check": {
-      const command = String(args?.command ?? "").trim();
-      const first = command.split(/\s+/)[0] ?? "";
-      const allowed = new Set([...devCliPolicy.defaults, ...((args?.clis as string[]) ?? [])]);
-      return !first ? "Enter a command to check." : allowed.has(first) ? `Allowed. \`${first}\` is in the allowed CLI list.` : `Blocked. \`${first}\` is not in the allowed CLI list.`;
-    }
     case "autocomplete_settings": return devAutocomplete;
     case "autocomplete_set_settings": devAutocomplete = { ...devAutocomplete, ...(args?.settings as typeof devAutocomplete) }; return devAutocomplete;
     case "autocomplete_languages": return [{ code: "en", name: "English" }, { code: "pt", name: "Português" }, { code: "es", name: "Español" }];

@@ -63,9 +63,6 @@ impl ChatRole {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
-    /// Only the host can attest to human input. Older transcripts also used User for notices.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub developer_authored: bool,
     pub id: String,
     pub role: ChatRole,
     pub text: String,

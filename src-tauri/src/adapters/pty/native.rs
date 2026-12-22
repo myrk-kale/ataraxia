@@ -1,5 +1,4 @@
-//! portable-pty backed host: one session per terminal tab. The developer's shell shares the workspace
-//! sandbox home with agents' commands, so CLI logins are available to both.
+//! portable-pty backed host: one session per terminal tab.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
@@ -15,14 +14,11 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-#[cfg(target_os = "macos")]
-use super::browser::TerminalBrowser;
-use crate::adapters::agents::workspace_sandbox;
-use crate::domain::ids::{PtySessionId, WorkspaceId, WorktreeId};
+use crate::domain::ids::{PtySessionId, WorktreeId};
 use crate::domain::{Error, ErrorCode, Result};
-use crate::ports::{PtyEnsureResponse, PtyHost, PtySpawnRequest, WorkspaceSandbox};
+use crate::ports::{PtyEnsureResponse, PtyHost, PtySpawnRequest};
 
-type TerminalKey = (WorkspaceId, WorktreeId, u32);
+type TerminalKey = (WorktreeId, u32);
 
 const REPLAY_CAPACITY: usize = 64 * 1024;
 
@@ -135,13 +131,13 @@ impl PtyHost for NativePtyHost {
         true
     }
 
-    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32> {
+    fn tabs(&self, worktree: WorktreeId) -> Vec<u32> {
         let mut tabs: Vec<_> = self
             .inner
             .lock()
             .sessions
             .keys()
-            .filter_map(|&(ws, tree, tab)| (ws == workspace && tree == worktree).then_some(tab))
+            .filter_map(|&(tree, tab)| (tree == worktree).then_some(tab))
             .collect();
         tabs.sort_unstable();
         tabs
@@ -155,7 +151,7 @@ impl PtyHost for NativePtyHost {
             ));
         }
 
-        let key: TerminalKey = (req.workspace_id, req.worktree_id, req.tab);
+        let key: TerminalKey = (req.worktree_id, req.tab);
         // Register the shell before its first output or exit can reach the registry.
         let mut registry = self.inner.lock();
         if let Some(existing) = registry.sessions.get(&key) {
@@ -168,15 +164,9 @@ impl PtyHost for NativePtyHost {
         }
 
         let session_id = PtySessionId::new();
-        let cmd = sandboxed_shell(&req.cwd, &req.sandbox)?;
-        #[cfg(target_os = "macos")]
-        let (cmd, browser) = match TerminalBrowser::new() {
-            Ok(browser) => (browser.configure(cmd), Some(browser)),
-            Err(error) => {
-                eprintln!("ataraxia: terminal browser unavailable: {error}");
-                (cmd, None)
-            }
-        };
+        let mut cmd = default_shell_command();
+        #[cfg(unix)]
+        cmd.env("PATH", crate::adapters::agents::process::enriched_path());
         let (master, writer, mut child, mut reader) =
             Self::spawn_shell(&req.cwd, req.cols, req.rows, cmd)?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -224,15 +214,7 @@ impl PtyHost for NativePtyHost {
         let stop_waiter = Arc::clone(&stop);
         let inner = Arc::clone(&self.inner);
         let waiter = thread::spawn(move || {
-            let code = wait_for_shell(child.as_mut(), &stop_waiter, || {
-                #[cfg(target_os = "macos")]
-                if let Some(browser) = &browser {
-                    browser.serve_one(|url| {
-                        use tauri_plugin_opener::OpenerExt;
-                        app.opener().open_url(url, None::<&str>).is_ok()
-                    });
-                }
-            });
+            let code = wait_for_shell(child.as_mut(), &stop_waiter);
             {
                 let mut registry = inner.lock();
                 if registry.by_session.remove(&session_id).is_some() {
@@ -331,11 +313,7 @@ impl PtyHost for NativePtyHost {
     }
 }
 
-fn wait_for_shell(
-    child: &mut dyn portable_pty::Child,
-    stop: &AtomicBool,
-    mut idle: impl FnMut(),
-) -> Option<u32> {
+fn wait_for_shell(child: &mut dyn portable_pty::Child, stop: &AtomicBool) -> Option<u32> {
     loop {
         if stop.load(Ordering::SeqCst) {
             let _ = child.kill();
@@ -345,47 +323,27 @@ fn wait_for_shell(
         match child.try_wait() {
             Ok(Some(status)) => return Some(status.exit_code()),
             Err(_) => return None,
-            Ok(None) => idle(),
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
         }
-        thread::sleep(Duration::from_millis(50));
     }
 }
 
-/// The developer's shell.
-fn default_shell() -> PathBuf {
+fn default_shell_command() -> CommandBuilder {
     #[cfg(windows)]
     {
-        std::env::var_os("ComSpec")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Windows\System32\cmd.exe"))
+        return CommandBuilder::new_default_prog();
     }
     #[cfg(not(windows))]
     {
-        std::env::var_os("SHELL")
-            .map(PathBuf::from)
-            .filter(|shell| shell.is_absolute())
-            .unwrap_or_else(|| PathBuf::from("/bin/zsh"))
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|shell| !shell.trim().is_empty())
+            .unwrap_or_else(|| "zsh".to_string());
+        let mut cmd = CommandBuilder::new(shell);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd
     }
-}
-
-/// The developer's shell in the workspace sandbox, with the sandbox's environment: its home, where
-/// the logins made here stay, and no credential of the developer's own.
-fn sandboxed_shell(cwd: &PathBuf, sandbox: &WorkspaceSandbox) -> Result<CommandBuilder> {
-    let mut env = workspace_sandbox::environment(sandbox);
-    env.retain(|(key, _)| key != "TERM");
-    env.push(("TERM".into(), "xterm-256color".into()));
-    env.push(("COLORTERM".into(), "truecolor".into()));
-    let home = workspace_sandbox::real_home().unwrap_or_default();
-    let mut confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env);
-    confinement.allow_git_config_writes = true;
-    let (program, args) = confinement.wrap(default_shell(), Vec::new())?;
-    let mut cmd = CommandBuilder::new(program);
-    cmd.args(args);
-    cmd.env_clear();
-    for (key, value) in env {
-        cmd.env(key, value);
-    }
-    Ok(cmd)
 }
 
 #[cfg(all(test, unix))]
@@ -403,22 +361,24 @@ mod tests {
             NativePtyHost::spawn_shell(&dir.path().to_owned(), 80, 24, cmd).unwrap()
         };
         let (_master, _writer, mut first, _reader) = start();
-        let (_other_master, mut writer, mut second, _other_reader) = start();
+        let (_other_master, mut writer, mut second, mut other_reader) = start();
+        // An exiting shell waits for its terminal output to be read, as the reader thread does.
+        thread::spawn(move || std::io::copy(&mut other_reader, &mut std::io::sink()));
         assert!(first.try_wait().unwrap().is_none());
         assert!(second.try_wait().unwrap().is_none());
-        assert_eq!(
-            wait_for_shell(first.as_mut(), &AtomicBool::new(true), || {}),
-            None
-        );
+        assert_eq!(wait_for_shell(first.as_mut(), &AtomicBool::new(true)), None);
         assert!(first.try_wait().unwrap().is_some());
         assert!(second.try_wait().unwrap().is_none());
         writer.write_all(b"second\n").unwrap();
         writer.flush().unwrap();
-        let stop = AtomicBool::new(false);
-        let start = std::time::Instant::now();
-        let code = wait_for_shell(second.as_mut(), &stop, || {
-            stop.store(start.elapsed() > Duration::from_secs(3), Ordering::SeqCst);
-        });
-        assert_eq!(code, Some(17));
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let status = loop {
+            if let Some(status) = second.try_wait().unwrap() {
+                break status;
+            }
+            assert!(std::time::Instant::now() < deadline, "shell did not exit");
+            thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(status.exit_code(), 17);
     }
 }

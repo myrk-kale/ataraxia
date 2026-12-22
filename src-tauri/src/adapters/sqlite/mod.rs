@@ -1421,7 +1421,6 @@ mod tests {
         let turn = TurnId::new();
         let items = vec![
             ChatItem::Message(ChatMessage {
-                developer_authored: true,
                 id: "m1".into(),
                 role: ChatRole::User,
                 text: "hi".into(),
@@ -1429,7 +1428,6 @@ mod tests {
                 images: Vec::new(),
             }),
             ChatItem::Message(ChatMessage {
-                developer_authored: false,
                 id: "thinking".into(),
                 role: ChatRole::Reasoning,
                 text: "Considering".into(),

@@ -1,57 +1,6 @@
-import { Check, Circle, ShieldCheck } from "lucide-react";
+import { Check, Circle } from "lucide-react";
 import { useCurrentFrame } from "remotion";
-import { Appear, Pop, Scene, Window, progress } from "./kit";
-
-/** A command that needs the network is refused inside the sandbox, then runs outside it once reviewed. */
-export function CommandSandboxScene() {
-  const frame = useCurrentFrame();
-  const retried = frame >= 80;
-  const reviewed = frame >= 120;
-  return (
-    <Scene label="An agent runs git status inside the sandbox and it works. Then curl is refused for lack of network. The agent asks run_outside_sandbox, Ataraxia reviews the command and it runs. A list of allowed CLIs sits below">
-      <div className="grid w-[470px] gap-4">
-        <Appear at={4} lift={10}>
-          <Window title="Sandbox">
-            <div className="grid gap-2 p-4 font-mono text-[13px]">
-              <p className="flex items-center justify-between">
-                <span>$ git status</span>
-                <Pop at={16}><Check aria-hidden="true" className="text-cg-add-fg" size={16} /></Pop>
-              </p>
-              <p className="flex items-center justify-between">
-                <span>$ curl api.example.com</span>
-                <Appear at={34} lift={4}><span className="text-cg-amber-text">no network here</span></Appear>
-              </p>
-              {retried ? (
-                <Appear at={80} lift={6}>
-                  <p className="flex items-center justify-between rounded-lg bg-cg-tint px-3 py-2">
-                    <span>run_outside_sandbox</span>
-                    {reviewed ? (
-                      <Pop at={120}><span className="flex items-center gap-1 text-cg-add-fg"><ShieldCheck aria-hidden="true" size={15} /> reviewed, allowed</span></Pop>
-                    ) : (
-                      <span className="text-cg-muted-strong" style={{ opacity: 0.5 + 0.5 * progress(frame, 90, 20) }}>reviewing…</span>
-                    )}
-                  </p>
-                </Appear>
-              ) : null}
-            </div>
-          </Window>
-        </Appear>
-        <Appear at={56} lift={10}>
-          <div className="grid gap-2 rounded-2xl border border-cg-line bg-cg-panel p-4 text-[14px]">
-            <span className="font-semibold">Settings &gt; Allowed CLIs</span>
-            <div className="flex flex-wrap gap-2 font-mono text-[13px]">
-              {["git", "cargo", "node", "gh"].map((name, index) => (
-                <Appear key={name} at={64 + index * 6} lift={4}>
-                  <span className="rounded-full border border-cg-line-strong px-3 py-0.5">{name}</span>
-                </Appear>
-              ))}
-            </div>
-          </div>
-        </Appear>
-      </div>
-    </Scene>
-  );
-}
+import { Appear, Pop, Scene } from "./kit";
 
 const FINDINGS = [
   { where: "api.ts:12", rule: "no-compat-shim", tone: "text-cg-amber-text", note: "error" },

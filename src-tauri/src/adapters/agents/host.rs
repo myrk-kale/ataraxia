@@ -58,7 +58,6 @@ struct Live {
     subagents: Vec<SubagentRecord>,
     context_usage: Option<crate::domain::chat::ContextUsage>,
     active_turn: Option<TurnId>,
-    cancelled_turn: Option<TurnId>,
     /// When the turn began a stretch of reasoning with nothing else said since (a tool, an answer),
     /// so the app can tell a model that has been thinking for too long.
     thinking_since: Option<std::time::Instant>,
@@ -235,16 +234,13 @@ impl AgentHost {
                 .map(|(session_id, live)| {
                     self.inner.persist(session_id, &live.transcript);
                     self.inner.persist_subagents(session_id, &live.subagents);
-                    (session_id, live.backend, live.api_token)
+                    (live.backend, live.api_token)
                 })
                 .collect()
         };
-        for (session_id, backend, token) in backends {
+        for (backend, token) in backends {
             backend.shutdown();
             self.inner.revoke(token.as_deref());
-            if let Some(reviewer) = self.inner.reviewer.get() {
-                reviewer.close(session_id);
-            }
         }
         if let Some(hub) = self.inner.mcp_hub.get() {
             hub.forget_all();
@@ -281,17 +277,14 @@ impl Inner {
     /// Stops a live agent process and takes its API token away.
     fn retire(&self, live: &Live) {
         live.current.store(false, Ordering::SeqCst);
-        self.revoke(live.api_token.as_deref());
         live.backend.shutdown();
+        self.revoke(live.api_token.as_deref());
     }
 
-    /// Closes the MCP servers and contextual review helper for a chat whose agent is gone.
+    /// Closes the MCP servers the app ran for a chat whose agent is gone.
     fn close_servers(&self, session_id: SessionId) {
         if let Some(hub) = self.mcp_hub.get() {
             hub.forget(session_id);
-        }
-        if let Some(reviewer) = self.reviewer.get() {
-            reviewer.close(session_id);
         }
     }
 
@@ -874,7 +867,6 @@ fn append_user_message(
 ) {
     append_text(transcript, ChatRole::User, turn_id, text);
     if let Some(ChatItem::Message(last)) = transcript.last_mut() {
-        last.developer_authored = true;
         last.images = images;
     }
 }
@@ -894,7 +886,6 @@ fn append_text(transcript: &mut Vec<ChatItem>, role: ChatRole, turn_id: TurnId, 
         }
     }
     transcript.push(ChatItem::Message(ChatMessage {
-        developer_authored: false,
         id: Uuid::new_v4().to_string(),
         role,
         text: text.to_string(),
@@ -936,7 +927,6 @@ fn apply_subagent(
         SubagentUpdate::User { text } => {
             record.status = SubagentStatus::Running;
             record.items.push(ChatItem::Message(ChatMessage {
-                developer_authored: false,
                 id: Uuid::new_v4().to_string(),
                 role: ChatRole::User,
                 text: text.clone(),
@@ -952,7 +942,6 @@ fn apply_subagent(
                 }
             }
             record.items.push(ChatItem::Message(ChatMessage {
-                developer_authored: false,
                 id: uuid::Uuid::new_v4().to_string(),
                 role: ChatRole::Reasoning,
                 text: text.clone(),
@@ -968,7 +957,6 @@ fn apply_subagent(
                 }
             }
             record.items.push(ChatItem::Message(ChatMessage {
-                developer_authored: false,
                 id: Uuid::new_v4().to_string(),
                 role: ChatRole::Assistant,
                 text: text.clone(),
@@ -1220,7 +1208,7 @@ impl AgentHost {
         } else {
             ChatRole::User
         };
-        self.follow_launch_settings(session_id)?;
+        self.follow_profile(session_id)?;
         self.ensure_running(session_id)?;
         let expanded = if let Some((command, args)) = mcp_prompt {
             if self
@@ -1253,17 +1241,7 @@ impl AgentHost {
             .ok()
             .flatten()
             .and_then(|session| session.workspace_id);
-        let (
-            backend,
-            guide_intro,
-            config_intro,
-            config_preamble,
-            is_chat,
-            read_only,
-            context,
-            notices,
-            nudge,
-        ) = {
+        let (backend, guide_intro, config_intro, config_preamble, is_chat, context, notices, nudge) = {
             let mut sessions = self.inner.sessions.lock();
             let live = sessions
                 .get_mut(session_id)
@@ -1309,7 +1287,7 @@ impl AgentHost {
             };
             live.active_turn = Some(turn_id);
             live.status = SessionStatus::Working;
-            if human {
+            if role == ChatRole::User {
                 append_user_message(&mut live.transcript, turn_id, text, attachments_of(&images));
             } else {
                 append_text(&mut live.transcript, role, turn_id, text);
@@ -1330,7 +1308,6 @@ impl AgentHost {
                 config_intro,
                 live.agent_config_preamble.clone(),
                 live.chat,
-                live.read_only,
                 context,
                 notices,
                 nudge,
@@ -1388,11 +1365,6 @@ impl AgentHost {
                 .and_then(|preface| preface.preface(*session_id))
         {
             sent.push_str(&preface);
-        }
-        if is_chat && !read_only && !is_command && guide_index.is_some() {
-            sent.push_str(
-                "[CLI protocol] CLIs that need network or a login, and reads or writes outside the workspace, run through the `run_outside_sandbox` MCP tool (also every OpenCode shell command), never a native escalation. Check `list_allowed_clis` and call `request_cli_access` for missing CLIs. A refusal does not end your turn: carry on and report it at the end.\n\n",
-            );
         }
         sent.push_str(expanded.as_deref().unwrap_or(text));
         if text.contains("@\"mcp:") {
@@ -1660,12 +1632,12 @@ impl AgentHost {
             .collect()
     }
 
-    /// The active profile of a chat's harness changed since its process started: before the next
-    /// message goes, the process is restarted under the new one. The conversation carries on; after
-    /// an account switch the new agent is pointed at a record of it, as when the harness itself is
-    /// switched. A turn in progress is never interrupted, and a launch that fails leaves the
-    /// running process alone and fails the message with the reason.
-    fn follow_launch_settings(&self, session_id: &SessionId) -> Result<()> {
+    /// The active profile of a chat's harness changed since its process started (the person
+    /// switched account): before the next message goes, the process is restarted under the new
+    /// one. The conversation carries on; the new agent is pointed at a record of it, as when the
+    /// harness itself is switched. A turn in progress is never interrupted, and a profile that
+    /// cannot start leaves the running process alone and fails the message with the reason.
+    fn follow_profile(&self, session_id: &SessionId) -> Result<()> {
         let running_under = {
             let sessions = self.inner.sessions.lock();
             match sessions.get(session_id) {
@@ -1833,234 +1805,6 @@ fn session_workspace(
 }
 
 impl AgentRuntime for AgentHost {
-    fn run_outside_sandbox(
-        &self,
-        session: SessionId,
-        command: &str,
-        directory: &std::path::Path,
-    ) -> Result<Value> {
-        let unavailable = || {
-            Error::new(
-                ErrorCode::Agent,
-                "Sandbox command requires a running writable chat.",
-            )
-        };
-        let chat = self
-            .inner
-            .store
-            .get_session(session)?
-            .filter(|s| s.kind == crate::domain::SessionKind::Chat)
-            .ok_or_else(unavailable)?;
-        // Claude Code evaluates `mcp__ataraxia__run_outside_sandbox` through its own auto-mode
-        // classifier when running in `auto` mode; other modes and harnesses use Ataraxia's
-        // contextual reviewer.
-        let claude_auto = chat.provider == ProviderKind::Claude
-            && super::claude::permission_mode().as_deref() == Some("auto");
-        let reviewer = if claude_auto {
-            None
-        } else {
-            Some(
-                self.inner
-                    .reviewer
-                    .get()
-                    .ok_or_else(|| {
-                        Error::new(
-                            ErrorCode::Agent,
-                            "Sandbox command requires a contextual reviewer for this harness.",
-                        )
-                    })?
-                    .as_ref(),
-            )
-        };
-        let turn = {
-            let sessions = self.inner.sessions.lock();
-            let live = sessions
-                .get(&session)
-                .filter(|s| {
-                    s.chat
-                        && !s.read_only
-                        && s.active_turn != s.cancelled_turn
-                        && s.current.load(Ordering::Acquire)
-                })
-                .ok_or_else(unavailable)?;
-            live.active_turn.ok_or_else(unavailable)?
-        };
-        let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), &chat)?;
-        let allowed = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session),
-        )?;
-        let mut folders: Vec<PathBuf> = self
-            .workspace_members(&session)
-            .into_iter()
-            .map(|(_, path)| path)
-            .collect();
-        if let Some(worktree) = self.inner.store.get_worktree(chat.worktree_id)?
-            && !folders.contains(&worktree.path)
-        {
-            folders.insert(0, worktree.path);
-        }
-        if let Some(folder) = workspace_id.and_then(|id| self.workspace_files(id))
-            && !folders.contains(&folder)
-        {
-            folders.push(folder);
-        }
-        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let config_dir = self.inner.config_dir.lock().clone();
-        let denied_read =
-            super::host_shell::protected_config_paths(config_dir.as_deref(), &folders);
-        // Reviewing reads the live transcript, so the session lock must be released first.
-        super::host_shell::run(
-            session,
-            &folders,
-            &home,
-            &allowed.effective(),
-            &denied_read,
-            reviewer,
-            command,
-            directory,
-            || {
-                self.inner
-                    .sessions
-                    .lock()
-                    .get(&session)
-                    .is_some_and(|live| {
-                        live.active_turn == Some(turn)
-                            && live.cancelled_turn != Some(turn)
-                            && live.current.load(Ordering::Acquire)
-                            && live.chat
-                            && !live.read_only
-                    })
-            },
-        )
-    }
-
-    fn config_dir(&self) -> Option<PathBuf> {
-        self.inner.config_dir.lock().clone()
-    }
-
-    fn list_allowed_clis(&self, session: SessionId) -> Result<Value> {
-        let chat = self
-            .inner
-            .store
-            .get_session(session)?
-            .ok_or_else(|| Error::new(ErrorCode::NotFound, "session not found"))?;
-        let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), &chat)?;
-        let allowed = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session),
-        )?;
-        let effective = allowed.effective();
-        Ok(serde_json::json!({
-            "defaults": allowed.defaults,
-            "global": allowed.global,
-            "workspace": allowed.workspace,
-            "session": allowed.session,
-            "effective": effective,
-        }))
-    }
-
-    fn request_cli_access(&self, session: SessionId, cli: &str, reason: &str) -> Result<Value> {
-        let name = super::sandbox::policy::normalize_cli(cli)?;
-        let chat = self
-            .inner
-            .store
-            .get_session(session)?
-            .filter(|s| s.kind == crate::domain::SessionKind::Chat)
-            .ok_or_else(|| {
-                Error::new(
-                    ErrorCode::Invalid,
-                    "CLI access can only be requested in a writable chat.",
-                )
-            })?;
-        let (workspace_id, workspace_name) = session_workspace(self.inner.store.as_ref(), &chat)?;
-        let current = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session),
-        )?;
-        if current.contains(&name) {
-            return Ok(serde_json::json!({
-                "allowed": true,
-                "cli": name,
-                "scope": "already_allowed",
-            }));
-        }
-        const OPT_CONVERSATION: &str = "Allow for this conversation";
-        const OPT_WORKSPACE: &str = "Allow for this workspace";
-        const OPT_GLOBAL: &str = "Allow globally";
-        const OPT_DENY: &str = "Deny";
-
-        let mut options = vec![crate::domain::QuestionOption {
-            label: OPT_CONVERSATION.into(),
-            description: "Only this chat may run this CLI.".into(),
-        }];
-        if workspace_id.is_some() {
-            options.push(crate::domain::QuestionOption {
-                label: OPT_WORKSPACE.into(),
-                description: match workspace_name {
-                    Some(ref ws) => format!("Any chat in workspace `{ws}` may run this CLI."),
-                    None => "Any chat in this workspace may run this CLI.".into(),
-                },
-            });
-        }
-        options.push(crate::domain::QuestionOption {
-            label: OPT_GLOBAL.into(),
-            description: "Any chat in Ataraxia may run this CLI.".into(),
-        });
-        options.push(crate::domain::QuestionOption {
-            label: OPT_DENY.into(),
-            description: "Keep this CLI blocked.".into(),
-        });
-
-        let reason = reason.trim();
-        let prompt = if reason.is_empty() {
-            format!("Allow running `{name}` (with its local login) inside Ataraxia's sandbox?")
-        } else {
-            format!(
-                "Allow running `{name}` (with its local login) inside Ataraxia's sandbox?\nReason: {reason}"
-            )
-        };
-        let answer = self.ask_user(
-            session,
-            PermissionQuestion {
-                header: format!("Allow CLI `{name}`"),
-                question: prompt,
-                options,
-                multi_select: false,
-            },
-        )?;
-        let granted = match answer.as_deref().map(str::trim) {
-            Some(OPT_CONVERSATION) => Some((
-                super::sandbox::policy::CliScope::Session(session),
-                "conversation",
-            )),
-            Some(OPT_WORKSPACE) => workspace_id
-                .map(|id| (super::sandbox::policy::CliScope::Workspace(id), "workspace")),
-            Some(OPT_GLOBAL) => Some((super::sandbox::policy::CliScope::Global, "global")),
-            _ => None,
-        };
-        match granted {
-            Some((scope, label)) => {
-                super::sandbox::policy::grant(self.inner.store.as_ref(), scope, &name)?;
-                Ok(serde_json::json!({
-                    "allowed": true,
-                    "cli": name,
-                    "scope": label,
-                }))
-            }
-            None => Ok(serde_json::json!({
-                "allowed": false,
-                "cli": name,
-                "scope": Value::Null,
-            })),
-        }
-    }
-
     fn repository_mcp_approval(
         &self,
         session_id: &SessionId,
@@ -2240,13 +1984,6 @@ impl AgentRuntime for AgentHost {
         } else {
             worktree.path.clone()
         };
-        let (workspace_id, _) = session_workspace(self.inner.store.as_ref(), session)?;
-        let allowed_clis = super::sandbox::policy::AllowedClis::load(
-            self.inner.store.as_ref(),
-            workspace_id,
-            Some(session.id),
-        )?
-        .effective();
         let repository_mcp_fingerprint = if contextual_review {
             None
         } else {
@@ -2283,7 +2020,6 @@ impl AgentRuntime for AgentHost {
             None => AgentConfiguration::default(),
         };
         let mut agent_config = agent_config;
-        agent_config.allowed_clis = allowed_clis;
         if contextual_review {
             agent_config.mcp_servers.clear();
             agent_config.preamble.clear();
@@ -2296,6 +2032,7 @@ impl AgentRuntime for AgentHost {
         } else {
             agent_config.preamble.clone()
         };
+        let skills = agent_config.skills.clone();
 
         let weak: Weak<Inner> = Arc::downgrade(&self.inner);
         let session_id = session.id;
@@ -2304,7 +2041,6 @@ impl AgentRuntime for AgentHost {
         let (profile, launch) = self
             .inner
             .launch_for(provider, session.profile.as_deref())?;
-        let skills = agent_config.skills.clone();
         let usage_profile = profile.clone();
         let current = Arc::new(AtomicBool::new(true));
         let emit_current = Arc::clone(&current);
@@ -2485,7 +2221,6 @@ impl AgentRuntime for AgentHost {
                 subagents: carried_subagents,
                 context_usage: None,
                 active_turn: None,
-                cancelled_turn: None,
                 thinking_since: None,
                 pending: None,
                 api_question: None,
@@ -2968,7 +2703,6 @@ impl AgentRuntime for AgentHost {
             {
                 return Ok(());
             }
-            live.cancelled_turn = live.active_turn;
             if live.api_question.take().is_some() {
                 live.deferred_permission = None;
                 self.inner.close_permission(*session_id, live);
@@ -3069,7 +2803,6 @@ impl AgentRuntime for AgentHost {
             }
             let turn_id = live
                 .active_turn
-                .filter(|active| live.cancelled_turn != Some(*active))
                 .ok_or_else(|| Error::new(ErrorCode::Invalid, "no active turn"))?;
             live.api_question = Some(send);
             self.inner.show_permission(
@@ -3316,121 +3049,6 @@ mod tests {
             sink,
             session,
         }
-    }
-
-    #[test]
-    fn sandbox_command_enforces_cli_whitelist_and_discards_late_authorization() {
-        struct Reviewer(Weak<Inner>, AtomicBool);
-        impl crate::ports::PermissionReviewer for Reviewer {
-            fn review_action(
-                &self,
-                id: SessionId,
-                _: &crate::evaluator::action::Action,
-                _: Option<&std::path::Path>,
-            ) -> crate::ports::ReviewOutcome {
-                if self.1.swap(true, Ordering::Relaxed) {
-                    self.0
-                        .upgrade()
-                        .unwrap()
-                        .sessions
-                        .lock()
-                        .get_mut(&id)
-                        .unwrap()
-                        .active_turn = None;
-                }
-                crate::ports::ReviewOutcome::Allow
-            }
-        }
-        let h = harness();
-        let id = h.session.id;
-        let root = tempfile::tempdir().unwrap();
-        let run = |cmd| h.host.run_outside_sandbox(id, cmd, root.path());
-        h.host.set_reviewer(Arc::new(Reviewer(
-            Arc::downgrade(&h.host.inner),
-            AtomicBool::new(false),
-        )));
-        // No active turn yet.
-        assert!(run("whoami").is_err());
-        h.host
-            .inner
-            .sessions
-            .lock()
-            .get_mut(&id)
-            .unwrap()
-            .active_turn = Some(TurnId::new());
-        // Disallowed CLI is rejected before running, pointing to request_cli_access.
-        let err = run("az group list").unwrap_err();
-        assert!(err.message.contains("request_cli_access"), "{err}");
-        // Default allowed command runs inside Ataraxia's sandbox.
-        assert_eq!(run("echo sandbox-ok").unwrap()["exitCode"], 0);
-        // If the turn ends during review, late authorization is discarded.
-        assert!(
-            run("echo second")
-                .unwrap_err()
-                .to_string()
-                .contains("turn or directory changed")
-        );
-    }
-
-    #[test]
-    fn request_cli_access_grants_in_the_chosen_scope_and_takes_effect_immediately() {
-        let h = harness();
-        let id = h.session.id;
-        h.host
-            .inner
-            .sessions
-            .lock()
-            .get_mut(&id)
-            .unwrap()
-            .active_turn = Some(TurnId::new());
-        let host = Arc::new(h.host);
-        let waiter = Arc::clone(&host);
-        let handle =
-            std::thread::spawn(move || waiter.request_cli_access(id, "az", "inspect webapp"));
-        // Wait for the permission question to appear and answer "Allow for this conversation".
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        let (request_id, question_text) = loop {
-            if let Some(pending) = host
-                .inner
-                .sessions
-                .lock()
-                .get(&id)
-                .and_then(|live| live.pending.clone())
-            {
-                break (pending.request_id, pending.questions[0].question.clone());
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "question did not appear"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        };
-        let mut answers = std::collections::BTreeMap::new();
-        answers.insert(question_text, "Allow for this conversation".into());
-        host.resolve_permission(
-            &id,
-            PermissionDecision {
-                request_id,
-                allow: true,
-                remember: false,
-                answers,
-            },
-        )
-        .unwrap();
-        let granted = handle.join().unwrap().unwrap();
-        assert_eq!(granted["allowed"], true);
-        assert_eq!(granted["scope"], "conversation");
-        let listed = host.list_allowed_clis(id).unwrap();
-        assert!(
-            listed["session"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v == "az")
-        );
-        // Requesting again immediately succeeds without prompting.
-        let again = host.request_cli_access(id, "az", "again").unwrap();
-        assert_eq!(again["scope"], "already_allowed");
     }
 
     #[test]
@@ -3822,33 +3440,6 @@ mod tests {
             r##"{{"profiles":[{{"id":"work","provider":"fake","name":"Work","color":"#3b82f6","command":{command:?}}}]}}"##
         );
         h.store.set_preference(PROFILES_KEY, &json).expect("store");
-    }
-
-    #[test]
-    fn allowed_clis_update_live_without_restarting_the_harness() {
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let h = harness_with_backend(Arc::new(Launches {
-            inner: FakeBackend::new(Duration::ZERO),
-            seen: Arc::clone(&seen),
-            emit: Arc::new(Mutex::new(None)),
-        }));
-        assert_eq!(seen.lock().len(), 1);
-        crate::adapters::agents::sandbox::policy::grant(
-            h.store.as_ref(),
-            crate::adapters::agents::sandbox::policy::CliScope::Global,
-            "az",
-        )
-        .unwrap();
-        h.host.follow_launch_settings(&h.session.id).unwrap();
-        assert_eq!(seen.lock().len(), 1, "CLI whitelist changes apply live");
-        let listed = h.host.list_allowed_clis(h.session.id).unwrap();
-        assert!(
-            listed["effective"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v == "az")
-        );
     }
 
     #[test]
@@ -5097,8 +4688,10 @@ mod tests {
         }
         // The developer sees why, and the agent is told with its next message.
         let shown = h.host.snapshot(&h.session.id).expect("snapshot");
-        assert!(shown.items.iter().any(|item| matches!(item,
-            ChatItem::Message(m) if m.role == ChatRole::System && m.text.contains("monitor_add"))));
+        assert!(
+            shown.items.iter().any(|item| matches!(item,
+            ChatItem::Message(m) if m.role == ChatRole::System && m.text.contains("/v1/monitors")))
+        );
         {
             let mut sessions = h.host.inner.sessions.lock();
             sessions.get_mut(&h.session.id).unwrap().active_turn = None;
@@ -5139,12 +4732,10 @@ mod tests {
         assert!(sent[0].contains("Never generate"), "{}", sent[0]);
         assert!(sent[0].contains(&index.display().to_string()));
         assert!(sent[0].ends_with("review my change"));
-        assert!(
-            !sent[1].contains("Never generate"),
-            "only the first message of an agent process carries the full preamble"
+        assert_eq!(
+            sent[1], "and the tests?",
+            "only the first message of an agent process says it"
         );
-        assert!(sent[1].contains("[CLI protocol]"));
-        assert!(sent[1].ends_with("and the tests?"));
         // What the developer sees is what they typed.
         let shown = h.host.snapshot(&h.session.id).expect("snapshot");
         assert!(shown.items.iter().all(|item| match item {

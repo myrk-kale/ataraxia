@@ -482,9 +482,8 @@ impl ApiService {
             .ok_or_else(|| ApiError::forbidden("The contextual reviewer is unavailable."))?;
         let action = crate::evaluator::action::Action::from_tool_call(tool, args.clone());
         match reviewer.review_action(self.scope, &action, None) {
-            crate::ports::ReviewOutcome::Allow => Ok(()),
-            crate::ports::ReviewOutcome::Block(reason)
-            | crate::ports::ReviewOutcome::Ask(reason) => Err(ApiError::forbidden(format!(
+            Ok(()) => Ok(()),
+            Err(reason) => Err(ApiError::forbidden(format!(
                 "Action refused by Ataraxia's evaluator: {reason}\n{}",
                 crate::evaluator::REFUSAL_GUIDANCE,
             ))),
@@ -767,18 +766,6 @@ impl ApiService {
         }
     }
 
-    fn host_shell_available(&self) -> bool {
-        self.allow_write
-            && !self.gateway
-            && self.runtime.as_ref().and_then(Weak::upgrade).is_some()
-            && self
-                .db
-                .get_session(self.scope)
-                .ok()
-                .flatten()
-                .is_some_and(|chat| chat.kind == crate::domain::SessionKind::Chat)
-    }
-
     fn run_app_tool(&self, name: &str, args: &Value, write: bool) -> ApiResult<Value> {
         if write {
             self.require_write()?;
@@ -786,58 +773,6 @@ impl ApiService {
         self.session_arg(args)?;
         let now = now_rfc3339()?;
         match name {
-            "run_outside_sandbox" => {
-                if !self.host_shell_available() {
-                    return Err(ApiError::forbidden(
-                        "Sandbox command unavailable for this chat.",
-                    ));
-                }
-                if !args.as_object().is_some_and(|fields| fields.len() == 2) {
-                    return Err(ApiError::invalid(
-                        "Only command and directory are accepted.",
-                    ));
-                }
-                let runtime = self
-                    .runtime
-                    .as_ref()
-                    .and_then(Weak::upgrade)
-                    .ok_or_else(|| ApiError::forbidden("Chat is no longer running."))?;
-                runtime
-                    .run_outside_sandbox(
-                        self.scope,
-                        required_text(args, "command")?,
-                        std::path::Path::new(required_text(args, "directory")?),
-                    )
-                    .map_err(|e| {
-                        ApiError::forbidden(format!("{e}\n{}", crate::evaluator::REFUSAL_GUIDANCE))
-                    })
-            }
-            "list_allowed_clis" => {
-                let runtime = self
-                    .runtime
-                    .as_ref()
-                    .and_then(Weak::upgrade)
-                    .ok_or_else(|| ApiError::forbidden("Chat is no longer running."))?;
-                Ok(runtime.list_allowed_clis(self.scope)?)
-            }
-            "request_cli_access" => {
-                if !self.host_shell_available() {
-                    return Err(ApiError::forbidden(
-                        "CLI access request unavailable for this chat.",
-                    ));
-                }
-                let runtime = self
-                    .runtime
-                    .as_ref()
-                    .and_then(Weak::upgrade)
-                    .ok_or_else(|| ApiError::forbidden("Chat is no longer running."))?;
-                let cli = required_text(args, "cli")?;
-                let reason = args
-                    .get("reason")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                Ok(runtime.request_cli_access(self.scope, cli, reason)?)
-            }
             "artifact_list" => {
                 let session = self.session_arg(args)?;
                 let kind = match args.get("kind").and_then(Value::as_str) {
@@ -3623,63 +3558,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn host_shell_is_scoped_to_writable_opencode_chats_and_needs_a_live_turn() {
-        struct Events;
-        impl crate::ports::EventSink for Events {
-            fn emit_agent(&self, _: crate::domain::AgentEvent) {}
-        }
-        let (db, a, ..) = seeded();
-        let (chat, _) = chat_in_workspace(&db, a, SessionKind::Chat, None);
-        let (helper, _) = chat_in_workspace(&db, a, SessionKind::Analysis, None);
-        for id in [chat, helper] {
-            db.update_session_provider(id, ProviderKind::OpenCode, "2026-12-18T00:00:00Z")
-                .unwrap();
-        }
-        let server = start(&db);
-        let runtime: Arc<dyn AgentRuntime> = Arc::new(crate::adapters::agents::AgentHost::new(
-            db.clone(),
-            Arc::new(Events),
-        ));
-        server.set_runtime(&runtime);
-        for (id, write, expected) in [
-            (chat, true, true),
-            (chat, false, false),
-            (helper, true, false),
-            (a, true, true),
-        ] {
-            let token = server.issue_token(id, write).token;
-            let answer = rpc(&server, &token, 1, "tools/list", json!({}));
-            let listed = answer.body["result"]["tools"].as_array().unwrap();
-            assert_eq!(
-                listed.iter().any(|t| t["name"] == "run_outside_sandbox"),
-                expected
-            );
-            assert_eq!(
-                listed.iter().any(|t| t["name"] == "request_cli_access"),
-                expected
-            );
-            assert!(listed.iter().any(|t| t["name"] == "list_allowed_clis"));
-            let (_, failed) = tool_call(
-                &server,
-                &token,
-                "run_outside_sandbox",
-                json!({"command":"whoami","directory":std::env::temp_dir()}),
-            );
-            assert!(failed);
-        }
-        let token = server.issue_token(chat, true).token;
-        let (listed_clis, failed) = tool_call(&server, &token, "list_allowed_clis", json!({}));
-        assert!(!failed);
-        assert!(
-            listed_clis["defaults"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|v| v == "git")
-        );
-    }
-
-    #[test]
     fn cursor_can_ask_through_mcp_and_http_and_receive_the_chat_answer() {
         use crate::adapters::agents::{AgentHost, CursorBackend};
         use crate::domain::{AgentEvent, PermissionDecision};
@@ -4021,14 +3899,17 @@ pub(crate) mod tests {
         #[derive(Default)]
         struct Reviewer(Mutex<Vec<Action>>);
         impl crate::ports::PermissionReviewer for Reviewer {
+            fn review(&self, _: SessionId, _: &str) -> bool {
+                false
+            }
             fn review_action(
                 &self,
                 _: SessionId,
                 action: &Action,
                 _: Option<&std::path::Path>,
-            ) -> crate::ports::ReviewOutcome {
+            ) -> std::result::Result<(), String> {
                 self.0.lock().push(action.clone());
-                crate::ports::ReviewOutcome::Block("outside the approved scope".into())
+                Err("outside the approved scope".into())
             }
         }
         let (db, other, ..) = seeded();
@@ -5075,7 +4956,6 @@ pub(crate) mod tests {
             a,
             &[crate::domain::ChatItem::Message(
                 crate::domain::ChatMessage {
-                    developer_authored: false,
                     id: "request".into(),
                     role: crate::domain::ChatRole::User,
                     text: "Generate decisions".into(),
