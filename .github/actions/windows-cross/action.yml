@@ -1,0 +1,38 @@
+name: Cross-build for Windows
+description: >
+  What a Linux runner needs to compile and link the app for Windows (`x86_64-pc-windows-msvc`), so
+  no job waits for a Windows machine: cargo-xwin to fetch and cache Microsoft's CRT and Windows SDK
+  headers and libraries, with Clang and LLD driving the C, C++, assembly and link steps. The runner
+  needs clang, lld, llvm (for llvm-rc/llvm-ar/llvm-lib), cmake, ninja-build, libclang-dev and the
+  Rust target, which the caller adds.
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the Windows SDK and CRT cache
+      uses: actions/cache@v4
+      with:
+        path: ~/xwin-cache
+        key: xwin-sdk-17-x86_64-desktop
+
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-xwin@0.25.0
+
+    - name: Configure cargo-xwin for x86_64-pc-windows-msvc
+      shell: bash
+      run: |
+        {
+          echo "XWIN_CACHE_DIR=$HOME/xwin-cache"
+          echo "XWIN_ARCH=x86_64"
+          echo "XWIN_VARIANT=desktop"
+          echo "XWIN_VERSION=17"
+          # Use the GNU-style Clang driver (`-imsvc`) instead of `clang-cl` (`/imsvc`) so crates
+          # with C and assembly build scripts (ring, whisper.cpp, SQLite, tree-sitter) work without
+          # MSVC flag translation issues.
+          echo "XWIN_CROSS_COMPILER=clang"
+          echo "XWIN_ACCEPT_LICENSE=1"
+          # whisper.cpp tunes itself to the machine that compiles it unless told not to. That
+          # machine is the runner, not the Windows PC that will run the app.
+          echo "GGML_NATIVE=OFF"
+        } >> "$GITHUB_ENV"

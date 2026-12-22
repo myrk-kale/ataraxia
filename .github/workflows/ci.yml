@@ -110,24 +110,39 @@ jobs:
           cargo check
 
   # The app is released for Windows and macOS as well, so a change that only breaks there is found
-  # in the pull request and not on the day of a release.
+  # in the pull request and not on the day of a release. No job runs on Windows: the app is compiled
+  # and linked for it on Linux, with Clang/LLD and Microsoft's CRT and SDK via cargo-xwin (see the
+  # windows-cross action). What it cannot do is run the result, so the tests are built and linked
+  # here but only the Linux job runs them. The job keeps its name, `Compile on windows-latest`,
+  # because the branch protection of `main` requires a check by that name.
   windows:
     name: Compile on windows-latest
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: src-tauri
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install what the dependencies' build scripts need
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm cmake ninja-build libclang-dev
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
 
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: x86_64-pc-windows-msvc
 
-      - name: Check
-        run: cargo check --locked
+      - uses: ./.github/actions/windows-cross
+
+      - name: Build the app and its tests
+        run: cargo xwin build --locked --all-targets --target x86_64-pc-windows-msvc
 
   # No job runs on a Mac: macOS is compiled and linked on Linux, with Zig as the linker and the
   # macOS SDK (see the macos-cross action). What it cannot do is run the result, so the tests are
