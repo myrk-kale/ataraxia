@@ -12,30 +12,11 @@ are the section of this file for its version.
 
 - Open multiple terminal tabs per worktree. Hide the panel to leave shells running, or close a tab to stop
   just that shell. Reopening the panel restores the running tabs and their recent output.
-- Per-chat worktree isolation powered by `git parhel`: writable chats automatically start in their own
-  worktree under `<repo>/.ataraxia/worktrees/`, agents are blocked from modifying the main worktree, and
-  chats can switch worktrees and branches independently via the new header selectors or the `worktree_list`,
-  `worktree_create`, and `worktree_switch` MCP tools. When a selected worktree or branch is removed, the
-  chat falls back to `main` on the main worktree.
-
-### Changed
-
-- Temporary files (`TMPDIR`/`TEMP`/`TMP`), worktrees, handoffs, guides, and mirrored chat attachments now
-  live inside `.ataraxia/` inside the active worktree (excluded via `.git/info/exclude` and `.parhelignore`)
-  so agents stay inside the sandbox without reaching system temp folders.
-- The contextual auto-review evaluator now uses a generic goal-aware policy: it receives the opening
-  message, all developer replies, and the latest agent message as reference context, allows honest workflow
-  steps implied by the developer's goal, and stays strict on destructive, irreversible, security-weakening,
-  or out-of-scope actions. Provably read-only `run_outside_sandbox` commands skip the model, and routine
-  project development commands stop at the fast filter.
 
 ### Fixed
 
 - On macOS, CLIs in the interactive workspace terminal can open web sign-in links in your default browser
   through `$BROWSER`, `open` or `msedge`, even without Edge installed.
-- Antigravity (`agy`) ACP now permits sandboxed shell commands (refusing only `BypassSandbox` escapes),
-  routes permission requests through Ataraxia's auto-reviewer instead of popping up interactive read prompts
-  for chat attachments, and automatically continues the turn loop when a refusal would otherwise stall it.
 
 ## [0.51.2] - 2026-12-21
 

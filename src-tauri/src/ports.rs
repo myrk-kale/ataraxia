@@ -419,17 +419,6 @@ pub trait Git: Send + Sync {
         unsupported("fetch")
     }
 
-    /// The repository's default branch (`main`, `master`, or the first local branch).
-    fn default_branch(&self, worktree: &Path) -> Option<String> {
-        let branches = self.list_branches(worktree).ok()?;
-        for preferred in ["main", "master"] {
-            if branches.iter().any(|b| b.name == preferred) {
-                return Some(preferred.to_string());
-            }
-        }
-        branches.into_iter().next().map(|b| b.name)
-    }
-
     /// Open an existing branch, or create one at start, in a separate checkout.
     fn branch_worktree(
         &self,
@@ -655,14 +644,6 @@ pub trait Store: Send + Sync {
     fn list_sessions(&self, repository_id: RepositoryId) -> Result<Vec<ChatSession>>;
     fn get_session(&self, id: SessionId) -> Result<Option<ChatSession>>;
     fn touch_session(&self, id: SessionId, opened_at: &str) -> Result<()>;
-    /// Moves a chat to another worktree (and repository when switching across workspace members).
-    fn update_session_worktree(
-        &self,
-        id: SessionId,
-        repository_id: RepositoryId,
-        worktree_id: WorktreeId,
-        updated_at: &str,
-    ) -> Result<()>;
     /// Renames a chat.
     fn update_session_title(&self, id: SessionId, title: &str) -> Result<()>;
     /// Removes a chat with its messages, subagents, checkpoints, decisions, diagrams and the

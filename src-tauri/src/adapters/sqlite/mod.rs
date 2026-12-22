@@ -524,34 +524,6 @@ impl Store for SqliteStore {
         })
     }
 
-    fn update_session_worktree(
-        &self,
-        id: SessionId,
-        repository_id: RepositoryId,
-        worktree_id: WorktreeId,
-        updated_at: &str,
-    ) -> Result<()> {
-        self.with_conn(|conn| {
-            let updated = conn
-                .execute(
-                    "UPDATE chat_sessions
-                     SET repository_id = ?2, worktree_id = ?3, updated_at = ?4
-                     WHERE id = ?1",
-                    params![
-                        id.0.to_string(),
-                        repository_id.0.to_string(),
-                        worktree_id.0.to_string(),
-                        updated_at
-                    ],
-                )
-                .map_err(|error| Error::new(ErrorCode::Io, error.to_string()))?;
-            if updated == 0 {
-                return Err(Error::new(ErrorCode::NotFound, "session not found"));
-            }
-            Ok(())
-        })
-    }
-
     fn update_session_settings(
         &self,
         id: SessionId,

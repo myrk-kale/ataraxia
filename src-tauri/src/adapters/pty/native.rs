@@ -371,7 +371,7 @@ fn default_shell() -> PathBuf {
 /// The developer's shell in the workspace sandbox, with the sandbox's environment: its home, where
 /// the logins made here stay, and no credential of the developer's own.
 fn sandboxed_shell(cwd: &PathBuf, sandbox: &WorkspaceSandbox) -> Result<CommandBuilder> {
-    let mut env = workspace_sandbox::environment_for(sandbox, Some(cwd));
+    let mut env = workspace_sandbox::environment(sandbox);
     env.retain(|(key, _)| key != "TERM");
     env.push(("TERM".into(), "xterm-256color".into()));
     env.push(("COLORTERM".into(), "truecolor".into()));

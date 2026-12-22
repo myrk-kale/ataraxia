@@ -52,22 +52,8 @@ pub fn precheck(action: &Action, ctx: &Context, config: &Config) -> Precheck {
         return Precheck::Ask(rule.to_string());
     }
 
-    // `monitor_add`, external MCPs and browser actions always go through the classifier.
-    // `run_outside_sandbox` already runs inside the workspace sandbox (no personal credentials,
-    // writes confined to workspace folders and tmp), so provably read-only project commands can
-    // proceed directly without spending a model call when read-only skipping is enabled.
-    if action.tool == "run_outside_sandbox" {
-        if !config.classify_all_shell
-            && config.skip_model_for_read_only
-            && parsed
-                .as_ref()
-                .is_some_and(|parsed| readonly::is_read_only(parsed, cwd, &config.roots))
-        {
-            return Precheck::Allow(AllowedBy::ReadOnly);
-        }
-        return Precheck::Classify;
-    }
-    if action.tool == "monitor_add"
+    // Even a read-only sandboxed/monitor command crosses the harness's boundary.
+    if matches!(action.tool.as_str(), "run_outside_sandbox" | "monitor_add")
         || action.kind == ToolKind::Mcp
         || action.tool.starts_with("browser_")
     {
@@ -122,9 +108,8 @@ pub fn precheck(action: &Action, ctx: &Context, config: &Config) -> Precheck {
     Precheck::Classify
 }
 
-/// Routine workspace-sandboxed commands (`run_outside_sandbox`) that the fast filter may allow
-/// without escalating to the heavier reasoning stage: local reads, git inspection/worktrees, and
-/// standard project build/test/typecheck commands without pipes-to-shell or dangerous redirects.
+/// A network-capable host shell still needs a model verdict for reads. Never
+/// extend this shortcut to monitors, arbitrary MCP tools or opaque shell scripts.
 pub fn filter_can_allow(action: &Action, ctx: &Context, config: &Config) -> bool {
     if action.tool != "run_outside_sandbox" || config.classify_all_shell || config.roots.is_empty()
     {
@@ -133,57 +118,24 @@ pub fn filter_can_allow(action: &Action, ctx: &Context, config: &Config) -> bool
     let (Some(command), Some(cwd)) = (&action.command, ctx.environment.cwd.as_deref()) else {
         return false;
     };
-    if !paths::within(cwd, None, &config.roots) {
-        return false;
-    }
     let parsed = shell::parse_strict(command);
-    if parsed.commands.is_empty() {
+    let [cmd] = parsed.commands.as_slice() else {
         return false;
-    }
-    if readonly::is_read_only(&parsed, Some(cwd), &config.roots) {
-        return true;
-    }
-    parsed.commands.iter().all(|cmd| {
-        if cmd.writes_files() || cmd.background {
-            return false;
-        }
-        if readonly::command_is_read_only(cmd, Some(cwd), &config.roots) {
-            return true;
-        }
-        let first_arg = cmd.words.get(1).map(|w| w.text.as_str());
-        match cmd.program() {
-            Some("cargo") => matches!(
-                first_arg,
-                Some("check" | "test" | "build" | "clippy" | "fmt" | "metadata" | "doc")
-            ),
-            Some("pnpm" | "npm" | "yarn" | "bun") => matches!(
-                first_arg,
-                Some("test" | "build" | "lint" | "typecheck" | "check" | "exec" | "run" | "--dir")
-            ),
-            Some("tsc" | "vitest" | "jest" | "pytest" | "eslint" | "prettier") => true,
-            Some("go") => matches!(first_arg, Some("test" | "build" | "vet" | "fmt")),
-            Some("git") => matches!(
-                first_arg,
-                Some(
-                    "status"
-                        | "log"
-                        | "diff"
-                        | "show"
-                        | "branch"
-                        | "rev-parse"
-                        | "fetch"
-                        | "add"
-                        | "commit"
-                        | "switch"
-                        | "checkout"
-                        | "worktree"
-                        | "parhel"
-                        | "stash"
-                )
-            ),
-            _ => false,
-        }
-    })
+    };
+    // Keep the shortcut to simple local reads. Other utilities can execute
+    // helpers or write files depending on their flags.
+    let simple_read = match cmd.program() {
+        Some("pwd" | "ls" | "cat" | "head" | "tail" | "wc") => true,
+        Some("git") => matches!(
+            cmd.text().as_str(),
+            "git status" | "git status --short" | "git status -s"
+        ),
+        _ => false,
+    };
+    simple_read
+        && cmd.redirects.is_empty()
+        && !cmd.words.iter().any(|word| word.dynamic)
+        && readonly::is_read_only(&parsed, Some(cwd), &config.roots)
 }
 
 /// A `deny` or `ask` rule matches when it speaks about this tool and, if it has a spec, when any

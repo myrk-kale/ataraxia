@@ -235,9 +235,10 @@ impl CodexBackend {
         });
         let _ = shared.me.set(Arc::downgrade(&shared));
         let handler_shared = Arc::clone(&shared);
-        let mut base_env = api_env(ctx.session_id, ctx.api.as_ref());
-        base_env.extend(super::backend::worktree_tmp_env(&ctx.cwd, ctx.read_only));
-        let mut env = compose_env(base_env, ctx.launch.as_ref());
+        let mut env = compose_env(
+            api_env(ctx.session_id, ctx.api.as_ref()),
+            ctx.launch.as_ref(),
+        );
         let mcp_servers = codex_mcp_servers(&ctx.config.mcp_servers);
         let mut has_isolated_home = false;
         if let Some(config_path) = &ctx.config.mcp_config_path {

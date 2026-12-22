@@ -378,14 +378,6 @@ pub trait McpServers: Send + Sync {
     ) -> std::result::Result<Value, String>;
 }
 
-/// Lets a chat's agent list, create (via parhel) and switch its own active worktree/branch,
-/// enforcing per-chat isolation and never working in the main worktree.
-pub trait WorktreeControl: Send + Sync {
-    fn list(&self, session: SessionId, args: &Value) -> Result<Value>;
-    fn create(&self, session: SessionId, args: &Value) -> Result<Value>;
-    fn switch(&self, session: SessionId, args: &Value) -> Result<Value>;
-}
-
 /// Files an agent can put on offer on the local file server.
 pub trait FileSharing: Send + Sync {
     /// Offers a file. The path is already vetted: canonical, a file, and one the chat may publish.
@@ -420,7 +412,6 @@ pub struct ApiService {
     workbench: Option<Arc<dyn Workbench>>,
     plan_execute: Option<Arc<dyn PlanExecute>>,
     subagents: Option<Arc<dyn Subagents>>,
-    worktrees: Option<Arc<dyn WorktreeControl>>,
     files: Option<Arc<dyn FileSharing>>,
     browser: Option<Arc<dyn Browsing>>,
     mcp_servers: Option<Arc<dyn McpServers>>,
@@ -445,7 +436,6 @@ impl ApiService {
             workbench: None,
             plan_execute: None,
             subagents: None,
-            worktrees: None,
             files: None,
             browser: None,
             mcp_servers: None,
@@ -615,11 +605,6 @@ impl ApiService {
 
     pub fn with_files(mut self, files: Option<Arc<dyn FileSharing>>) -> Self {
         self.files = files;
-        self
-    }
-
-    pub fn with_worktrees(mut self, worktrees: Option<Arc<dyn WorktreeControl>>) -> Self {
-        self.worktrees = worktrees;
         self
     }
 
@@ -1436,7 +1421,6 @@ struct ServerInner {
     workbench: std::sync::OnceLock<Arc<dyn Workbench>>,
     plan_execute: std::sync::OnceLock<Arc<dyn PlanExecute>>,
     subagents: std::sync::OnceLock<Arc<dyn Subagents>>,
-    worktrees: std::sync::OnceLock<Arc<dyn WorktreeControl>>,
     files: std::sync::OnceLock<Arc<dyn FileSharing>>,
     browser: std::sync::OnceLock<Arc<dyn Browsing>>,
     runtime: std::sync::OnceLock<Weak<dyn AgentRuntime>>,
@@ -1501,7 +1485,6 @@ impl ApiServer {
             workbench: std::sync::OnceLock::new(),
             plan_execute: std::sync::OnceLock::new(),
             subagents: std::sync::OnceLock::new(),
-            worktrees: std::sync::OnceLock::new(),
             files: std::sync::OnceLock::new(),
             browser: std::sync::OnceLock::new(),
             runtime: std::sync::OnceLock::new(),
@@ -1553,11 +1536,6 @@ impl ApiServer {
     /// Lets a chat's agent call on agents of other harnesses.
     pub fn set_subagents(&self, subagents: Arc<dyn Subagents>) {
         let _ = self.inner.subagents.set(subagents);
-    }
-
-    /// Lets a chat's agent list, create (via parhel) and switch its own worktree/branch.
-    pub fn set_worktrees(&self, worktrees: Arc<dyn WorktreeControl>) {
-        let _ = self.inner.worktrees.set(worktrees);
     }
 
     /// Lets agents drive the built-in browser.
@@ -1923,7 +1901,6 @@ fn respond(
         .with_workbench(inner.workbench.get().cloned())
         .with_plan_execute(inner.plan_execute.get().cloned())
         .with_subagents(inner.subagents.get().cloned())
-        .with_worktrees(inner.worktrees.get().cloned())
         .with_files(inner.files.get().cloned())
         .with_browser(inner.browser.get().cloned())
         .with_mcp_servers(inner.mcp_hub.get().cloned())

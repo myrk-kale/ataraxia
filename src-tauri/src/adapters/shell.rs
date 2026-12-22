@@ -94,7 +94,7 @@ impl Shell for StdShell {
         sandbox: &WorkspaceSandbox,
     ) -> Result<Box<dyn ShellJob>> {
         let (shell_bin, shell_args) = shell_program(command)?;
-        let env_vars = workspace_sandbox::environment_for(sandbox, Some(cwd));
+        let env_vars = workspace_sandbox::environment(sandbox);
         let home = workspace_sandbox::real_home().unwrap_or_default();
         let confinement = workspace_sandbox::confinement(sandbox, &home, cwd, &env_vars);
         let (wrapped_program, wrapped_args) = confinement.wrap(shell_bin, shell_args)?;

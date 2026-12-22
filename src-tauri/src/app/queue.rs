@@ -142,7 +142,6 @@ impl Engine {
                 }
                 waits.remove(&session_id);
             }
-            let _ = self.ensure_chat_worktree(session_id);
             self.turn_started(session_id);
             if let Err(error) = self.runtime.prompt(&session_id, "Continue the task interrupted by the usage limit. Inspect the current state and continue from where you stopped, without repeating completed actions.") {
                 eprintln!("ataraxia: could not resume after the usage limit: {error}");
@@ -585,7 +584,6 @@ impl Engine {
         if self.is_working(session_id) {
             return Ok(Dispatch::Busy);
         }
-        self.ensure_chat_worktree(session_id)?;
         self.turn_started(session_id);
         if item.human {
             self.checks_person_spoke(session_id);
