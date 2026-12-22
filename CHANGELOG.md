@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.54.1] - 2026-12-22
+
 ### Changed
 
 - The built-in browser's tools no longer go through Ataraxia's evaluator, so agents are not refused when it
