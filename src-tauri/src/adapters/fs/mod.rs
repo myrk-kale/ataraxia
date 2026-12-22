@@ -365,6 +365,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn refuses_paths_outside_the_worktree() {
         let root = temp_dir();
         let outside = temp_dir();
