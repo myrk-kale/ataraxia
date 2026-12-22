@@ -6,6 +6,13 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Changed
+
+- The built-in browser's tools no longer go through Ataraxia's evaluator, so agents are not refused when it
+  gives no verdict. Opening tabs, acting on pages, running JavaScript and asking to reveal credentials in
+  headers, cookies and storage now run without that review. Read-only chats still cannot drive the browser,
+  and the switch in the browser's menu still shuts agents out.
+
 ## [0.54.0] - 2026-12-22
 
 ### Added

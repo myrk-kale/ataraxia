@@ -454,21 +454,17 @@ impl ApiService {
             crate::domain::agent::ProviderKind::Antigravity
             | crate::domain::agent::ProviderKind::Cursor
             | crate::domain::agent::ProviderKind::OpenCode => true,
-            crate::domain::agent::ProviderKind::Codex => {
-                tool == "monitor_add" || crate::app::browser_tools::is_browser_tool(tool)
-            }
+            crate::domain::agent::ProviderKind::Codex => tool == "monitor_add",
             crate::domain::agent::ProviderKind::Claude => {
-                crate::app::browser_tools::is_browser_tool(tool)
-                    || (tool == "monitor_add"
-                        && crate::adapters::agents::claude::permission_mode().as_deref()
-                            != Some("auto"))
+                tool == "monitor_add"
+                    && crate::adapters::agents::claude::permission_mode().as_deref() != Some("auto")
             }
             crate::domain::agent::ProviderKind::Fake => false,
         };
         if !needs_review {
             return Ok(());
         }
-        if crate::evaluator::app_action_allowed(tool, args) {
+        if crate::evaluator::app_action_allowed(tool) {
             return Ok(());
         }
         if session.kind.read_only() {
@@ -3859,38 +3855,41 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn browser_side_effects_and_secret_disclosure_require_a_reviewer_before_dispatch() {
+    fn browser_tools_never_go_through_the_evaluator_and_stay_closed_to_read_only_chats() {
         let (db, chat, ..) = seeded();
         let server = start(&db);
         let browser = Arc::new(FakeBrowser(Mutex::new(Vec::new())));
         server.set_browser(browser.clone());
         let token = server.issue_token(chat, true).token;
-        for provider in [
+        let calls = [
+            ("browser_eval", json!({"expression":"1"})),
+            ("browser_act", json!({"steps":[]})),
+            ("browser_tabs", json!({"action":"open"})),
+            ("browser_network", json!({"reveal_secrets":true})),
+            ("browser_inspect", json!({"reveal_secrets":true})),
+        ];
+        let providers = [
             ProviderKind::Antigravity,
             ProviderKind::Cursor,
             ProviderKind::OpenCode,
             ProviderKind::Codex,
             ProviderKind::Claude,
-        ] {
+        ];
+        // No reviewer is set: a call that asked for one would be refused.
+        for provider in providers {
             db.update_session_provider(chat, provider, "2026-12-13T00:00:00Z")
                 .unwrap();
-            for (name, args) in [
-                ("browser_eval", json!({"expression":"1"})),
-                ("browser_act", json!({"steps":[]})),
-                ("browser_tabs", json!({"action":"open"})),
-                ("browser_network", json!({"reveal_secrets":true})),
-                ("browser_inspect", json!({"reveal_secrets":true})),
-            ] {
-                let (error, failed) = tool_call(&server, &token, name, args);
-                assert!(
-                    failed && error.as_str().unwrap().contains("reviewer"),
-                    "{error}"
-                );
+            for (name, args) in &calls {
+                // The fake page may answer with an error of its own; only the dispatch matters.
+                tool_call(&server, &token, name, args.clone());
             }
         }
-        assert!(browser.0.lock().is_empty());
-        assert!(!tool_call(&server, &token, "browser_snapshot", json!({})).1);
-        assert_eq!(browser.0.lock().len(), 1);
+        assert_eq!(browser.0.lock().len(), providers.len() * calls.len());
+        let reader = server.issue_token(chat, false).token;
+        for (name, args) in &calls {
+            assert!(tool_call(&server, &reader, name, args.clone()).1, "{name}");
+        }
+        assert_eq!(browser.0.lock().len(), providers.len() * calls.len());
     }
 
     #[test]

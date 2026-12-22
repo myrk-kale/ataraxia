@@ -16,7 +16,7 @@ pub mod verdict;
 pub(crate) const REFUSAL_GUIDANCE: &str = "Try a safer alternative or continue other work. Report refusals and unfinished work in your final reply.";
 
 /// Operations implemented by the app whose effects are fixed by their inputs and session scope.
-pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
+pub(crate) fn app_action_allowed(tool: &str) -> bool {
     match tool {
         "memory_search"
         | "memory_get"
@@ -43,8 +43,6 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "subagent_harnesses"
         | "subagent_check"
         | "ask_user"
-        | "browser_snapshot"
-        | "browser_screenshot"
         | "GET /v1"
         | "GET /v1/artifacts"
         | "GET /v1/artifacts/{artifact_id}"
@@ -59,18 +57,13 @@ pub(crate) fn app_action_allowed(tool: &str, args: &serde_json::Value) -> bool {
         | "GET /v1/mcp/prompts"
         | "POST /v1/questions"
         | "POST /v1/queue/pause" => true,
-        "browser_tabs" => args.get("action").is_none_or(|action| action == "list"),
-        "browser_console" | "browser_network" | "browser_inspect" => args
-            .get("reveal_secrets")
-            .is_none_or(|reveal| reveal == false),
-        _ => false,
+        _ => crate::app::browser_tools::is_browser_tool(tool),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::app_action_allowed;
-    use serde_json::json;
 
     #[test]
     fn harmless_app_tools_including_code_graph_and_memory_bypass_the_evaluator() {
@@ -90,16 +83,16 @@ mod tests {
             "chats_read",
             "ask_user",
         ] {
-            assert!(app_action_allowed(tool, &json!({})), "{tool}");
+            assert!(app_action_allowed(tool), "{tool}");
         }
-        assert!(app_action_allowed(
-            "memory_create",
-            &json!({"scope": "global"})
-        ));
-        assert!(app_action_allowed(
-            "memory_context_put",
-            &json!({"kind": "user"})
-        ));
+    }
+
+    #[test]
+    fn every_browser_tool_bypasses_the_evaluator() {
+        for tool in crate::app::browser_tools::browser_tools() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(app_action_allowed(name), "{name}");
+        }
     }
 
     #[test]
@@ -107,11 +100,11 @@ mod tests {
         for tool in [
             "memory_delete",
             "mcp__typesense__change_cluster_data",
-            "browser_act",
+            "mcp__chrome__browser_act",
             "subagent_run",
             "workbench_spawn",
         ] {
-            assert!(!app_action_allowed(tool, &json!({})), "{tool}");
+            assert!(!app_action_allowed(tool), "{tool}");
         }
     }
 }
