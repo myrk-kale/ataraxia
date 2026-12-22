@@ -774,19 +774,24 @@ pub fn agent_queue(
     Ok(state.engine.queue(session_id))
 }
 
-/// Queues a message to go out when the agent is done, one after another.
+/// Queues a message to go out when the agent is done, one after another; with `now`, stops the
+/// running turn and sends it ahead of the queue instead.
 #[tauri::command(async)]
 pub fn agent_enqueue(
     state: tauri::State<'_, AppState>,
     session_id: SessionId,
     text: String,
     images: Option<Vec<ImageUpload>>,
+    now: Option<bool>,
 ) -> std::result::Result<MessageQueue, String> {
     autocomplete::learn(&state, session_id, &text);
-    state
-        .engine
-        .enqueue(session_id, &text, images.unwrap_or_default())
-        .map_err(map_error)
+    let images = images.unwrap_or_default();
+    if now.unwrap_or(false) {
+        state.engine.enqueue_now(session_id, &text, images)
+    } else {
+        state.engine.enqueue(session_id, &text, images)
+    }
+    .map_err(map_error)
 }
 
 #[tauri::command]

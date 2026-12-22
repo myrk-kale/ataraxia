@@ -464,8 +464,9 @@ export function agentQueue(sessionId: SessionId) {
   return invoke<MessageQueue>("agent_queue", { sessionId });
 }
 
-export function agentEnqueue(sessionId: SessionId, text: string, images: ImageUpload[] = []) {
-  return invoke<MessageQueue>("agent_enqueue", { sessionId, text, images });
+/** Queues a message; with `now` it stops the running turn and goes ahead of the queue. */
+export function agentEnqueue(sessionId: SessionId, text: string, images: ImageUpload[] = [], now = false) {
+  return invoke<MessageQueue>("agent_enqueue", { sessionId, text, images, ...(now ? { now } : {}) });
 }
 
 export function agentQueueRemove(sessionId: SessionId, id: string) {
