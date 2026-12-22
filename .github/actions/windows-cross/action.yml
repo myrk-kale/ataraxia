@@ -2,13 +2,24 @@ name: Cross-build for Windows
 description: >
   What a Linux runner needs to compile and link the app for Windows (`x86_64-pc-windows-msvc`), so
   no job waits for a Windows machine: cargo-xwin to fetch and cache Microsoft's CRT and Windows SDK
-  headers and libraries, with Clang and LLD driving the C, C++, assembly and link steps. The runner
-  needs clang, lld, llvm (for llvm-rc/llvm-ar/llvm-lib), cmake, ninja-build, libclang-dev and the
-  Rust target, which the caller adds.
+  headers and libraries, with Clang and LLD driving the C, C++, assembly and link steps. It installs
+  them; the caller adds the Rust target.
 
 runs:
   using: composite
   steps:
+    # Microsoft's C++ standard library refuses a Clang older than 19, and the runner's default is 18.
+    - name: Install Clang, LLD and the LLVM tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          clang-19 clang-tools-19 lld-19 llvm-19 libclang-19-dev cmake ninja-build
+        # Their unversioned names: clang-cl, lld-link, llvm-lib, llvm-rc.
+        echo /usr/lib/llvm-19/bin >> "$GITHUB_PATH"
+        # bindgen reads the headers with the same Clang.
+        echo "LIBCLANG_PATH=/usr/lib/llvm-19/lib" >> "$GITHUB_ENV"
+
     - name: Restore the Windows SDK and CRT cache
       uses: actions/cache@v4
       with:

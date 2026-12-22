@@ -149,12 +149,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake libclang-dev
 
-      - name: Install what the dependencies' build scripts and packagers need to target Windows
+      - name: Install what makes the Windows installers
         if: matrix.cross == 'windows'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang lld llvm cmake ninja-build libclang-dev nsis wixl msitools
+          sudo apt-get install -y --no-install-recommends nsis wixl msitools
 
       - uses: ./.github/actions/macos-cross
         if: matrix.cross == 'macos'

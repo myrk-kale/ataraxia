@@ -68,6 +68,8 @@ The Windows build runs on `ubuntu-24.04`, in `.github/actions/windows-cross` and
   instead of `windows-gnu` (Zig's bundled MinGW) because Tauri links `WebView2LoaderStatic.lib`
   statically only on MSVC (GNU falls back to shipping `WebView2Loader.dll`), and the in-app updater
   and release assets keep the `x86_64-pc-windows-msvc` target naming.
+- **Clang 19**: Microsoft's C++ standard library refuses an older one, and Ubuntu 24.04 defaults to
+  18, so the action installs LLVM 19 and puts it first on the `PATH`.
 - **`XWIN_CROSS_COMPILER=clang-cl`** compiles the C and C++ of `ring`, `whisper.cpp`, SQLite and
   tree-sitter with Clang's MSVC-style driver, next to `lld-link`, `llvm-lib` and `llvm-rc`
   (`tauri-winres`). The GNU-style `clang` driver does not work: the build scripts then pass `-fPIC`,
