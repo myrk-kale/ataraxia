@@ -1363,10 +1363,6 @@ impl ApiService {
             self.audit(&format!("MCP {name}"), false, &outcome);
             return refused("this session is read-only and may not drive the browser");
         }
-        if let Err(error) = self.review_agent_action(name, args) {
-            self.audit(&format!("MCP {name}"), true, &Err(error.clone()));
-            return refused(&error.message);
-        }
         let Some(reply) = browser.call(self.scope, name, args) else {
             return refused(&format!("there is no tool {name}"));
         };
