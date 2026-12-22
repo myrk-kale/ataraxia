@@ -1,8 +1,8 @@
-import { ChevronDown, Plus, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, Plus, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useAppearance } from "../app/appearance/store";
 import { terminalKill, terminalTabs, type PtySessionId } from "../lib/terminal";
-import { SANDBOX_NOTE, TerminalView, XTERM_THEMES } from "./TerminalView";
+import { TerminalView, XTERM_THEMES } from "./TerminalView";
 import { currentFocus, restoreFocus } from "./focus";
 
 type TerminalPanelProps = {
@@ -35,7 +35,7 @@ export function TerminalPanel({
     return () => restoreFocus(previous);
   }, []);
 
-  const key = `${workspaceId}:${worktreeId}`;
+  const key = worktreeId;
   const [loaded, setTabs] = useState<Tab[] | null>(null);
   const tabs = loaded ?? [];
   const [selected, setActive] = useState(selectedTabs.get(key) ?? 1);
@@ -46,7 +46,7 @@ export function TerminalPanel({
 
   useEffect(() => {
     let disposed = false;
-    void terminalTabs(workspaceId, worktreeId).then((numbers) => {
+    void terminalTabs(worktreeId).then((numbers) => {
       if (disposed) return;
       const initial = numbers.length ? numbers : [1];
       setTabs(initial.map((number) => ({ number })));
@@ -54,7 +54,7 @@ export function TerminalPanel({
       if (!disposed) setError(String(reason));
     });
     return () => { disposed = true; };
-  }, [workspaceId, worktreeId]);
+  }, [worktreeId]);
 
   useEffect(() => {
     if (loaded === null) return;
@@ -170,12 +170,8 @@ export function TerminalPanel({
         <span className="absolute top-0.5 left-1/2 h-0.5 w-11 -translate-x-1/2 rounded-cg-sm bg-cg-control group-hover:bg-cg-muted-strong" />
       </div>
       <header className="flex h-9 flex-none items-center gap-1 px-3" style={{ color: palette.foreground }}>
-        <span
-          className="mr-2 flex min-w-0 max-w-[38%] items-center gap-1.5 font-mono text-small"
-          title={`${cwd}\n${SANDBOX_NOTE}`}
-        >
-          <ShieldCheck aria-hidden="true" className="flex-none" size={13} />
-          <span className="truncate">Workspace sandbox · {workspaceName}{label ? ` · ${label}` : ""}</span>
+        <span className="mr-2 min-w-0 max-w-[38%] truncate font-mono text-small" title={cwd}>
+          {label ?? ""}
         </span>
         <div aria-label="Terminals" className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="tablist">
           {tabs.map((tab, index) => (
@@ -225,8 +221,6 @@ export function TerminalPanel({
           active={number === active}
           cwd={cwd}
           tab={number}
-          workspaceId={workspaceId}
-          workspaceName={workspaceName}
           worktreeId={worktreeId}
           onExit={() => removeTab(number)}
           onReady={(session) => setTabs((prev) => prev?.map((tab) => tab.number === number ? { number, session } : tab) ?? null)}

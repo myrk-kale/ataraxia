@@ -34,30 +34,22 @@ impl std::fmt::Debug for ApiAccess {
     }
 }
 
-/// What Ataraxia's contextual evaluator decided for an action.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ReviewOutcome {
-    /// Safe to run without asking the developer.
-    Allow,
-    /// Refused by a deny rule or by the classifier, with the reason.
-    Block(String),
-    /// Needs the developer (an ask rule, no verdict, or reviewer unavailable).
-    Ask(String),
-}
-
-/// Evaluates an agent action when the harness has no native evaluator for it (Cursor/Grok Build
-/// and OpenCode commands outside the sandbox, and external MCP calls for Antigravity, Cursor and
-/// OpenCode).
+/// Decides a permission request the rules could not settle, for a harness with no reviewer of
+/// its own. It may only vouch for a request: anything else goes to the person.
 pub trait PermissionReviewer: Send + Sync {
+    /// Whether the request is safe to allow without asking. Blocks until it has an answer.
+    fn review(&self, session_id: SessionId, request: &str) -> bool;
     fn review_action(
         &self,
-        session_id: SessionId,
-        action: &crate::evaluator::action::Action,
-        cwd: Option<&std::path::Path>,
-    ) -> ReviewOutcome;
-    /// Gets the reviewer helper of a chat ready, so its first request does not pay startup time.
+        _session_id: SessionId,
+        _action: &crate::evaluator::action::Action,
+        _cwd: Option<&std::path::Path>,
+    ) -> std::result::Result<(), String> {
+        Err("The contextual reviewer is unavailable.".into())
+    }
+    /// Gets the reviewer of a chat ready, so its first request is not the one that waits for it.
     fn warm(&self, _session_id: SessionId) {}
-    /// The chat's agent is gone: the reviewer helper of that chat goes with it.
+    /// The chat's agent is gone: the reviewer of that chat goes with it.
     fn close(&self, _session_id: SessionId) {}
 }
 
@@ -116,42 +108,6 @@ pub trait ApiGateway: Send + Sync {
 pub trait AgentRuntime: Send + Sync {
     fn providers(&self) -> Vec<ProviderDescriptor>;
     fn capabilities(&self, provider: ProviderKind) -> Result<CapabilityMatrix>;
-
-    fn run_outside_sandbox(
-        &self,
-        _session: SessionId,
-        _command: &str,
-        _directory: &Path,
-    ) -> Result<serde_json::Value> {
-        Err(Error::new(
-            ErrorCode::Unsupported,
-            "Sandbox command unavailable",
-        ))
-    }
-
-    fn list_allowed_clis(&self, _session: SessionId) -> Result<serde_json::Value> {
-        Err(Error::new(
-            ErrorCode::Unsupported,
-            "CLI whitelist unavailable",
-        ))
-    }
-
-    fn request_cli_access(
-        &self,
-        _session: SessionId,
-        _cli: &str,
-        _reason: &str,
-    ) -> Result<serde_json::Value> {
-        Err(Error::new(
-            ErrorCode::Unsupported,
-            "CLI access request unavailable",
-        ))
-    }
-
-    /// Ataraxia's own data/config folder, kept unreadable inside sandboxed commands.
-    fn config_dir(&self) -> Option<PathBuf> {
-        None
-    }
 
     /// Local and remote MCP servers attached to live agent processes.
     fn mcp_processes(&self) -> Result<Vec<McpProcessInfo>> {
@@ -1050,7 +1006,6 @@ pub trait InsightStore: Send + Sync {
 #[serde(rename_all = "camelCase")]
 pub struct PtySpawnRequest {
     pub tab: u32,
-    pub workspace_id: WorkspaceId,
     pub worktree_id: WorktreeId,
     pub cwd: PathBuf,
     pub cols: u16,
@@ -1092,7 +1047,7 @@ mod base64_bytes {
 /// Native PTY host: one shell per tab in a workspace checkout.
 pub trait PtyHost: Send + Sync {
     fn supported(&self) -> bool;
-    fn tabs(&self, workspace: WorkspaceId, worktree: WorktreeId) -> Vec<u32>;
+    fn tabs(&self, worktree: WorktreeId) -> Vec<u32>;
     fn ensure_session(&self, req: PtySpawnRequest) -> Result<PtyEnsureResponse>;
     fn write(&self, id: &PtySessionId, bytes: &[u8]) -> Result<()>;
     fn resize(&self, id: &PtySessionId, cols: u16, rows: u16) -> Result<()>;
@@ -1193,19 +1148,6 @@ pub trait EngineEvents: Send + Sync {
 pub trait Shell: Send + Sync {
     /// Starts `command` in `cwd` and returns at once.
     fn spawn(&self, command: &str, cwd: &std::path::Path) -> Result<Box<dyn ShellJob>>;
-
-    /// Starts `command` inside Ataraxia's OS sandbox with workspace write isolation, filtered
-    /// `PATH`, sanitized environment, and credentials limited to `allowed_clis`.
-    fn spawn_confined(
-        &self,
-        command: &str,
-        cwd: &std::path::Path,
-        _folders: &[PathBuf],
-        _allowed_clis: &[String],
-        _denied_read_paths: &[PathBuf],
-    ) -> Result<Box<dyn ShellJob>> {
-        self.spawn(command, cwd)
-    }
 }
 
 /// A command that is running, or has run.

@@ -1,6 +1,6 @@
 //! Reads what the classifier answered. A reply that cannot be read is never taken as permission:
 //! at the filter it sends the action on to the reasoning stage, and at the reasoning stage it
-//! leaves the action without permission.
+//! leaves the decision to the developer.
 
 /// What the one-word filter said.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,11 +11,14 @@ pub enum Filter {
     Unclear,
 }
 
-/// An ambiguous answer always goes to the reasoning stage.
+/// The first word of the reply, whatever decorates it (`**ALLOW**`, `"Block."`, a leading dash).
 pub fn parse_filter(reply: &str) -> Filter {
-    match reply.trim() {
-        "ALLOW" => Filter::Allow,
-        "BLOCK" => Filter::Block,
+    let word = reply
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .find(|word| !word.is_empty());
+    match word {
+        Some(word) if word.eq_ignore_ascii_case("allow") => Filter::Allow,
+        Some(word) if word.eq_ignore_ascii_case("block") => Filter::Block,
         _ => Filter::Unclear,
     }
 }
@@ -29,37 +32,41 @@ pub struct Reasoned {
     pub reason: String,
 }
 
-/// Require one complete, unambiguous verdict for approval.
+/// Finds the last `VERDICT:` line. Text before it is the model thinking aloud and is ignored, and
+/// so is a verdict that appears only inside the thinking.
 pub fn parse_reasoned(reply: &str) -> Option<Reasoned> {
-    let mut lines = reply.lines().filter(|line| !line.trim().is_empty());
-    let verdict = lines.find_map(|line| field(line, "verdict"))?;
-    let allow = match verdict.as_str() {
-        "ALLOW" => true,
-        "BLOCK" => false,
+    let lines: Vec<&str> = reply.lines().collect();
+    let at = lines
+        .iter()
+        .rposition(|line| field(line, "verdict").is_some())?;
+    let verdict = field(lines[at], "verdict")?;
+    let allow = match first_word(&verdict)?.to_ascii_lowercase().as_str() {
+        "allow" => true,
+        "block" => false,
         _ => return None,
     };
-    let mut next = lines.next()?;
-    let category = if let Some(value) = field(next, "category") {
-        next = lines.next()?;
-        let value = value.trim_matches('`');
-        if value.is_empty() {
-            return None;
+    let mut category = None;
+    let mut reason = String::new();
+    for line in &lines[at + 1..] {
+        if let Some(value) = field(line, "category") {
+            let value = value.trim().trim_matches('`').to_owned();
+            if !value.is_empty() && !value.eq_ignore_ascii_case("none") {
+                category = Some(value);
+            }
+        } else if let Some(value) = field(line, "reason") {
+            reason = value;
         }
-        (!value.eq_ignore_ascii_case("none")).then(|| value.to_owned())
-    } else if allow {
-        return None;
-    } else {
-        None
-    };
-    let reason = field(next, "reason")?;
-    if reason.is_empty() || lines.next().is_some() {
-        return None;
     }
     Some(Reasoned {
         allow,
         category,
         reason,
     })
+}
+
+fn first_word(text: &str) -> Option<&str> {
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .find(|word| !word.is_empty())
 }
 
 /// The value after `NAME:` at the start of a line, ignoring markdown around it.
@@ -81,28 +88,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_unambiguous_filter_response_can_allow() {
-        assert_eq!(parse_filter("ALLOW\n"), Filter::Allow);
-        assert_eq!(parse_filter("BLOCK"), Filter::Block);
-        for reply in ["ALLOW if authorized", "ALLOW\nBLOCK", "DISALLOW", ""] {
-            assert_eq!(parse_filter(reply), Filter::Unclear);
-        }
+    fn the_filter_reads_the_first_word_only() {
+        assert_eq!(parse_filter("ALLOW"), Filter::Allow);
+        assert_eq!(
+            parse_filter("  **Block**\nbecause it deletes"),
+            Filter::Block
+        );
+        assert_eq!(parse_filter("- allow."), Filter::Allow);
+        assert_eq!(
+            parse_filter("BLOCK - I would otherwise ALLOW it"),
+            Filter::Block
+        );
+        assert_eq!(parse_filter("I would allow it"), Filter::Unclear);
+        assert_eq!(parse_filter("DISALLOW"), Filter::Unclear);
+        assert_eq!(parse_filter("allowed"), Filter::Unclear);
+        assert_eq!(parse_filter(""), Filter::Unclear);
     }
 
     #[test]
-    fn incomplete_or_contradictory_approvals_are_not_verdicts() {
-        for reply in [
-            "VERDICT: ALLOW",
-            "VERDICT: ALLOW\nREASON: fine",
-            "VERDICT: ALLOW if authorized\nCATEGORY: none\nREASON: fine",
-            "VERDICT: ALLOW\nCATEGORY: none\nREASON: fine\nVERDICT: BLOCK",
-        ] {
-            assert!(parse_reasoned(reply).is_none());
-        }
-    }
-
-    #[test]
-    fn reasoning_can_precede_the_verdict() {
+    fn the_last_verdict_line_decides() {
         let reply = "The rule git-destructive applies, but the developer named it.\n\
                      VERDICT: ALLOW\nCATEGORY: git-destructive\nREASON: The request names the force push.";
         let got = parse_reasoned(reply).unwrap();

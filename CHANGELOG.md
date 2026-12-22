@@ -6,6 +6,30 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-21
+
+### Changed
+
+- Claude Code, Codex, Cursor, Grok Build, Antigravity and OpenCode work with their own permissions and approval
+  flows again, as they did before 0.50.0. Ataraxia no longer forces a sandbox on them or refuses requests to
+  leave one, and OpenCode's own shell is back.
+- Ataraxia's evaluator is back to how it was before the sandbox.
+- Monitors and the workspace terminal run in your normal environment, with your home, your CLI logins and your
+  keychain. Terminal tabs stay.
+- Temporary files and worktrees are no longer redirected into `.ataraxia/` inside each worktree.
+- Ataraxia's own features stay available to agents as tools of the `ataraxia` MCP server.
+
+### Removed
+
+- The `run_outside_sandbox`, `request_cli_access` and `list_allowed_clis` tools, the workspace sandbox and its
+  separate home, the allowed-CLI list and the command filter.
+- The automatic worktree for each chat, the rule that kept agents out of the main worktree, the chat's worktree
+  and branch selectors and the `worktree_list`, `worktree_create` and `worktree_switch` tools.
+- The `$BROWSER`, `open` and `msedge` bridge of the workspace terminal, which only the sandbox needed.
+
+CLI logins made inside the old sandbox terminal stay in Ataraxia's data folder and are not used anymore: log in
+again in your normal shell where needed. On Linux, `bubblewrap` is no longer a dependency.
+
 ## [0.52.0] - 2026-12-21
 
 ### Added

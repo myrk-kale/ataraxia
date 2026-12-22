@@ -9,16 +9,13 @@
 //! start, and the agent is told so it can check by hand.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use crate::adapters::agents::host_shell::protected_config_paths;
-use crate::adapters::agents::sandbox::policy::{AllowedClis, first_disallowed_cli};
-use crate::domain::ids::{SessionId, WorkspaceId};
+use crate::domain::ids::SessionId;
 use crate::domain::monitor::{Notice, StoredMonitor};
 use crate::domain::{
     Error, ErrorCode, InsightEvent, Monitor, MonitorEnd, Result, SessionKind, SessionStatus,
@@ -162,34 +159,6 @@ impl Engine {
             .and_then(Weak::upgrade)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, "monitors are not available here"))?;
         let cwd = self.worktree_path(&session)?;
-        let workspace_id = match (session.workspace_id, session.parent_session_id) {
-            (Some(workspace_id), _) => Some(workspace_id),
-            (None, Some(parent_id)) => self
-                .db
-                .get_session(parent_id)?
-                .and_then(|parent| parent.workspace_id),
-            (None, None) => None,
-        };
-        let mut folders: Vec<PathBuf> =
-            crate::app::workspace::session_roots(self.db.as_ref(), &session)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(_, path)| path)
-                .collect();
-        if !folders.contains(&cwd) {
-            folders.insert(0, cwd.clone());
-        }
-        let allowed =
-            AllowedClis::load(self.db.as_ref(), workspace_id, Some(session_id))?.effective();
-        if let Some(cli) = first_disallowed_cli(command, &allowed, &folders) {
-            return Err(Error::new(
-                ErrorCode::Agent,
-                format!(
-                    "CLI `{cli}` is not in the allowed list for this chat. Call `request_cli_access` with cli=\"{cli}\" and a brief reason so the developer can allow it (conversation, workspace, or global)."
-                ),
-            ));
-        }
-        let denied_read = protected_config_paths(self.runtime.config_dir().as_deref(), &folders);
         let description = match spec.description.trim() {
             "" => command.chars().take(120).collect(),
             text => text.to_string(),
@@ -235,18 +204,7 @@ impl Engine {
         };
         let spawned = std::thread::Builder::new()
             .name("monitor".into())
-            .spawn(move || {
-                run(
-                    &engine,
-                    shell.as_ref(),
-                    &running,
-                    &cwd,
-                    workspace_id,
-                    &folders,
-                    &denied_read,
-                    &cancel,
-                )
-            });
+            .spawn(move || run(&engine, shell.as_ref(), &running, &cwd, &cancel));
         if let Err(error) = spawned {
             // It cannot run: it ends at once, and the chat is told.
             self.monitor_end(
@@ -454,15 +412,11 @@ fn write<T: serde::Serialize>(engine: &Engine, key: &str, items: &[T]) -> Result
 }
 
 /// Runs one monitor to its end and says how it ended.
-#[allow(clippy::too_many_arguments)]
 fn run(
     engine: &Arc<Engine>,
     shell: &dyn Shell,
     stored: &StoredMonitor,
     cwd: &std::path::Path,
-    workspace_id: Option<WorkspaceId>,
-    folders: &[PathBuf],
-    denied_read_paths: &[PathBuf],
     cancel: &AtomicBool,
 ) {
     let monitor = &stored.monitor;
@@ -470,29 +424,12 @@ fn run(
     let deadline = Instant::now() + Duration::from_secs(monitor.timeout_secs.max(1) as u64);
     let mut output = String::new();
     let end = loop {
-        let allowed =
-            match AllowedClis::load(engine.db.as_ref(), workspace_id, Some(stored.session_id)) {
-                Ok(list) => list.effective(),
-                Err(error) => {
-                    break MonitorEnd::Lost(format!(
-                        "Could not read the allowed CLI list: {}.",
-                        error.message
-                    ));
-                }
-            };
-        if let Some(cli) = first_disallowed_cli(&monitor.command, &allowed, folders) {
-            break MonitorEnd::Lost(format!(
-                "CLI `{cli}` is no longer in the allowed list for this chat."
-            ));
-        }
-        let mut job =
-            match shell.spawn_confined(&monitor.command, cwd, folders, &allowed, denied_read_paths)
-            {
-                Ok(job) => job,
-                Err(error) => {
-                    break MonitorEnd::Lost(format!("It could not be started: {}.", error.message));
-                }
-            };
+        let mut job = match shell.spawn(&monitor.command, cwd) {
+            Ok(job) => job,
+            Err(error) => {
+                break MonitorEnd::Lost(format!("It could not be started: {}.", error.message));
+            }
+        };
         let waited = wait_job(job.as_mut(), deadline, cancel, poll);
         output = job.output();
         match waited {

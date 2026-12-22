@@ -371,16 +371,11 @@ pub fn workspace_delete_session(
 }
 
 #[tauri::command]
-pub fn terminal_tabs(
-    state: tauri::State<'_, AppState>,
-    workspace_id: WorkspaceId,
-    worktree_id: WorktreeId,
-) -> Vec<u32> {
-    state.pty_host().tabs(workspace_id, worktree_id)
+pub fn terminal_tabs(state: tauri::State<'_, AppState>, worktree_id: WorktreeId) -> Vec<u32> {
+    state.pty_host().tabs(worktree_id)
 }
 
-/// Opens a terminal tab, or finds it open. It is the workspace's: its shell runs in the
-/// workspace sandbox, where the developer logs in to the CLIs the agents' commands then use.
+/// Opens a terminal tab, or finds it open.
 #[tauri::command]
 pub fn terminal_ensure(
     tab: u32,
@@ -394,7 +389,6 @@ pub fn terminal_ensure(
         .pty_host()
         .ensure_session(PtySpawnRequest {
             tab,
-            workspace_id,
             worktree_id,
             cwd: cwd.into(),
             cols,

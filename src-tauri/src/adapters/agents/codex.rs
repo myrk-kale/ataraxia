@@ -92,7 +92,9 @@ impl CodexBackend {
     }
 }
 
-/// An empty override leaves the reviewer to Codex's configuration.
+/// Who reviews approval requests: `auto_review` (a reviewer agent decides, the default) or
+/// `user` (every request reaches the modal). `ATARAXIA_CODEX_APPROVALS_REVIEWER` overrides it;
+/// an empty value defers to the user's own Codex config.
 fn approvals_reviewer() -> Option<String> {
     match std::env::var(APPROVALS_REVIEWER_ENV) {
         Ok(value) if value.trim().is_empty() => None,
@@ -101,55 +103,40 @@ fn approvals_reviewer() -> Option<String> {
     }
 }
 
-/// Keep sandbox escalation out of the reviewer's authority, even on resumed threads.
-fn thread_approval_params(reviewer: Option<&str>) -> Value {
-    let mut params = json!({
-        "approvalPolicy": {
-            "granular": {
-                "sandbox_approval": false,
-                "rules": false,
-                "request_permissions": false,
-                "skill_approval": false,
-                "mcp_elicitations": true
-            }
-        }
-    });
-    if let Some(reviewer) = reviewer {
-        params["approvalsReviewer"] = json!(reviewer);
-    }
-    params
-}
-
+/// `network`: the agent has Ataraxia's local API to call. Codex's `workspace-write` sandbox cuts
+/// every connection, localhost included, so without it each `curl` to the API fails.
 fn thread_start_params(
     cwd: &Path,
     reviewer: Option<&str>,
     model: Option<&str>,
     read_only: bool,
     extra_dirs: &[PathBuf],
+    network: bool,
 ) -> Value {
-    let mut params = thread_approval_params(reviewer);
-    params["cwd"] = json!(cwd.to_string_lossy());
-    params["sandbox"] = json!(if read_only {
-        "read-only"
-    } else {
-        "workspace-write"
+    let mut params = json!({
+        "cwd": cwd.to_string_lossy(),
+        "approvalPolicy": "on-request",
+        "sandbox": if read_only { "read-only" } else { "workspace-write" }
     });
+    if let Some(reviewer) = reviewer {
+        params["approvalsReviewer"] = json!(reviewer);
+    }
     if let Some(model) = model {
         params["model"] = json!(model);
     }
-    // Other repositories of the workspace may be written too. External network stays explicitly
-    // off inside Codex's native sandbox (overriding any user config.toml); agents use Ataraxia's
-    // `run_outside_sandbox` MCP tool when network or non-default CLIs are needed.
-    if !read_only {
-        let mut sandbox = serde_json::Map::new();
-        sandbox.insert("network_access".into(), json!(false));
-        if !extra_dirs.is_empty() {
-            let roots: Vec<String> = extra_dirs
-                .iter()
-                .map(|dir| dir.to_string_lossy().into_owned())
-                .collect();
-            sandbox.insert("writable_roots".into(), json!(roots));
-        }
+    // Other repositories of the workspace may be written too. Reading is open already.
+    let mut sandbox = serde_json::Map::new();
+    if !read_only && !extra_dirs.is_empty() {
+        let roots: Vec<String> = extra_dirs
+            .iter()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect();
+        sandbox.insert("writable_roots".into(), json!(roots));
+    }
+    if !read_only && network {
+        sandbox.insert("network_access".into(), json!(true));
+    }
+    if !sandbox.is_empty() {
         params["config"] = json!({ "sandbox_workspace_write": sandbox });
     }
     params
@@ -299,6 +286,7 @@ impl CodexBackend {
                 ctx.model.as_deref(),
                 ctx.read_only,
                 &ctx.extra_dirs,
+                ctx.api.is_some(),
             );
             if !has_isolated_home {
                 params["config"]["mcp_servers"] = json!(mcp_servers);
@@ -1074,14 +1062,13 @@ impl CodexShared {
         };
         let outcome = match start() {
             Ok(result) => Ok(result),
-            Err(_) => {
-                let mut resume = thread_approval_params(approvals_reviewer().as_deref());
-                resume["threadId"] = json!(thread);
-                resume["config"]["sandbox_workspace_write"]["network_access"] = json!(false);
-                client
-                    .request("thread/resume", resume, Some(HANDSHAKE_TIMEOUT))
-                    .and_then(|_| start())
-            }
+            Err(_) => client
+                .request(
+                    "thread/resume",
+                    json!({ "threadId": thread }),
+                    Some(HANDSHAKE_TIMEOUT),
+                )
+                .and_then(|_| start()),
         };
         if let Err(error) = outcome {
             let title = Self::child_title(&self.state.lock(), thread);
@@ -1176,11 +1163,12 @@ impl CodexShared {
             .to_string();
         let reason = params.get("reason").and_then(Value::as_str);
         let (tool_name, subject, announce_input) = if method == COMMAND_APPROVAL {
-            // Native sandbox escape is disabled: decline so Codex uses Ataraxia's
-            // `run_outside_sandbox` MCP tool instead of running unconfined on the host.
-            drop(state);
-            self.answer(&rpc_id, "decline");
-            return;
+            let command = params.get("command").and_then(Value::as_str).unwrap_or("");
+            (
+                "command",
+                format!("Allow running: {command}"),
+                command.to_string(),
+            )
         } else {
             (
                 "file_change",
@@ -1837,6 +1825,36 @@ fn usage_from_snapshot(snapshot: &Value) -> Option<(Option<String>, Vec<UsageWin
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ataraxias_own_tools_are_approved_without_asking_and_other_servers_ask() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let shared = CodexShared {
+            me: OnceLock::new(),
+            emit: Arc::new(move |event| sink.lock().push(event)),
+            client: OnceLock::new(),
+            thread_id: OnceLock::new(),
+            exit: Mutex::new(None),
+            state: Mutex::new(CodexState::default()),
+        };
+        shared.state.lock().turn = Some(TurnId::new());
+        let form = json!({ "type": "object", "properties": {} });
+        shared.on_elicitation(
+            json!("internal"),
+            &json!({ "serverName": "ataraxia", "message": "Approve?", "requestedSchema": form }),
+        );
+        assert!(events.lock().is_empty());
+        assert!(shared.state.lock().queue.is_empty());
+        shared.on_elicitation(
+            json!("external"),
+            &json!({ "serverName": "ataraxia-mcp", "message": "Approve?", "requestedSchema": form }),
+        );
+        assert!(matches!(
+            events.lock().as_slice(),
+            [BackendEvent::Permission { tool_name, .. }] if tool_name == "mcp:ataraxia-mcp"
+        ));
+    }
+
+    #[test]
     fn interrupts_the_codex_retry_after_a_confirmed_limit() {
         let h = start();
         h.session
@@ -2052,36 +2070,6 @@ mod tests {
     fn a_snapshot_with_no_window_reports_nothing() {
         assert!(usage_from_snapshot(&json!({ "primary": null, "secondary": null })).is_none());
         assert!(usage_from_snapshot(&json!(null)).is_none());
-    }
-
-    #[test]
-    fn ataraxias_own_tools_are_approved_without_asking_and_other_servers_ask() {
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&events);
-        let shared = CodexShared {
-            me: OnceLock::new(),
-            emit: Arc::new(move |event| sink.lock().push(event)),
-            client: OnceLock::new(),
-            thread_id: OnceLock::new(),
-            exit: Mutex::new(None),
-            state: Mutex::new(CodexState::default()),
-        };
-        shared.state.lock().turn = Some(TurnId::new());
-        let form = json!({ "type": "object", "properties": {} });
-        shared.on_elicitation(
-            json!("internal"),
-            &json!({ "serverName": "ataraxia", "message": "Approve?", "requestedSchema": form }),
-        );
-        assert!(events.lock().is_empty());
-        assert!(shared.state.lock().queue.is_empty());
-        shared.on_elicitation(
-            json!("external"),
-            &json!({ "serverName": "ataraxia-mcp", "message": "Approve?", "requestedSchema": form }),
-        );
-        assert!(matches!(
-            events.lock().as_slice(),
-            [BackendEvent::Permission { tool_name, .. }] if tool_name == "mcp:ataraxia-mcp"
-        ));
     }
 
     #[test]
@@ -2340,56 +2328,47 @@ mod tests {
     }
 
     #[test]
-    fn codex_auto_reviews_eligible_mcp_requests_without_sandbox_escalation() {
+    fn thread_start_routes_approvals_to_the_reviewer() {
         let params = thread_start_params(
             Path::new("/work"),
-            Some(DEFAULT_APPROVALS_REVIEWER),
+            Some("auto_review"),
             Some("gpt-x"),
             false,
             &[],
+            false,
         );
         assert_eq!(params["model"], "gpt-x");
         assert_eq!(params["approvalsReviewer"], "auto_review");
-        assert_eq!(
-            params["approvalPolicy"],
-            json!({"granular": {
-                "sandbox_approval": false, "rules": false, "request_permissions": false,
-                "skill_approval": false, "mcp_elicitations": true
-            }})
-        );
+        assert_eq!(params["approvalPolicy"], "on-request");
         assert_eq!(params["sandbox"], "workspace-write");
-        let manual = thread_start_params(Path::new("/work"), Some("user"), None, true, &[]);
-        assert_eq!(manual["sandbox"], "read-only");
-        assert_eq!(manual["approvalsReviewer"], "user");
-        assert_eq!(manual["approvalPolicy"], params["approvalPolicy"]);
-        let inherited = thread_start_params(Path::new("/work"), None, None, false, &[]);
-        assert!(inherited.get("approvalsReviewer").is_none());
-        assert!(inherited.get("model").is_none());
-        assert_eq!(inherited["approvalPolicy"], params["approvalPolicy"]);
+        let manual = thread_start_params(Path::new("/work"), None, None, false, &[], false);
+        assert_eq!(
+            thread_start_params(Path::new("/work"), None, None, true, &[], false)["sandbox"],
+            "read-only"
+        );
+        assert!(manual.get("approvalsReviewer").is_none());
+        assert!(manual.get("model").is_none());
+        assert!(manual.get("config").is_none());
     }
 
     #[test]
     fn the_other_repositories_of_a_workspace_become_writable_roots_unless_read_only() {
         let others = [PathBuf::from("/work/api"), PathBuf::from("/work/web")];
-        let params = thread_start_params(Path::new("/work/app"), None, None, false, &others);
+        let params = thread_start_params(Path::new("/work/app"), None, None, false, &others, false);
         assert_eq!(
             params["config"]["sandbox_workspace_write"]["writable_roots"],
             json!(["/work/api", "/work/web"])
         );
-        assert_eq!(
-            params["config"]["sandbox_workspace_write"]["network_access"],
-            json!(false)
-        );
-        let reading = thread_start_params(Path::new("/work/app"), None, None, true, &others);
+        let reading = thread_start_params(Path::new("/work/app"), None, None, true, &others, true);
         assert!(reading.get("config").is_none());
     }
 
     #[test]
-    fn codex_native_sandbox_keeps_external_network_off() {
-        let params = thread_start_params(Path::new("/work"), None, None, false, &[]);
+    fn a_writing_agent_can_reach_the_local_api_through_the_sandbox() {
+        let params = thread_start_params(Path::new("/work"), None, None, false, &[], true);
         assert_eq!(
             params["config"]["sandbox_workspace_write"]["network_access"],
-            json!(false)
+            true
         );
         assert!(
             params["config"]["sandbox_workspace_write"]
@@ -2397,14 +2376,20 @@ mod tests {
                 .is_none()
         );
         let others = [PathBuf::from("/work/api")];
-        let with_extra = thread_start_params(Path::new("/work"), None, None, false, &others);
+        let both = thread_start_params(Path::new("/work"), None, None, false, &others, true);
         assert_eq!(
-            with_extra["config"]["sandbox_workspace_write"]["writable_roots"],
+            both["config"]["sandbox_workspace_write"]["writable_roots"],
             json!(["/work/api"])
         );
         assert_eq!(
-            with_extra["config"]["sandbox_workspace_write"]["network_access"],
-            json!(false)
+            both["config"]["sandbox_workspace_write"]["network_access"],
+            true
+        );
+        // Without the API nothing opens, and a read-only sandbox stays closed.
+        assert!(
+            thread_start_params(Path::new("/work"), None, None, false, &[], false)
+                .get("config")
+                .is_none()
         );
     }
 
@@ -2750,24 +2735,48 @@ mod tests {
         h.session.shutdown();
     }
 
-    #[test]
-    fn native_command_escape_is_declined_without_prompting() {
+    fn run_tool_turn(allow: bool) -> Vec<BackendEvent> {
         let h = start();
         h.session
             .prompt(TurnId::new(), "tool please")
             .expect("prompt");
-        let seen = h.until("turn done", is_turn_done);
+        let mut seen = h.until("permission", |event| {
+            matches!(event, BackendEvent::Permission { .. })
+        });
+        let request_id = match seen.last() {
+            Some(BackendEvent::Permission { request_id, .. }) => *request_id,
+            other => panic!("unexpected {other:?}"),
+        };
+        h.session
+            .resolve_permission(&PermissionDecision {
+                request_id,
+                allow,
+                remember: false,
+                answers: Default::default(),
+            })
+            .expect("resolve");
+        seen.extend(h.until("turn done", is_turn_done));
         h.session.shutdown();
-        assert!(
-            !seen
-                .iter()
-                .any(|event| matches!(event, BackendEvent::Permission { .. })),
-            "native sandbox escape must not open a permission dialog: {seen:?}"
-        );
+        seen
+    }
+
+    #[test]
+    fn accepted_command_reports_output() {
+        let seen = run_tool_turn(true);
         assert!(seen.iter().any(|event| matches!(
             event,
-            BackendEvent::ToolResult { ok: false, output, .. } if output == "declined by user"
+            BackendEvent::Tool { name, input, .. } if name == "command" && input == "touch probe.txt"
         )));
+        assert!(seen.iter().any(|event| matches!(
+            event,
+            BackendEvent::Permission { detail, .. }
+                if detail == "Allow running: touch probe.txt (needs to write)"
+        )));
+        assert!(seen.iter().any(|event| matches!(
+            event,
+            BackendEvent::ToolResult { ok: true, output, .. } if output == "created"
+        )));
+        assert_eq!(deltas(&seen), "All done.");
     }
 
     #[test]
@@ -2841,6 +2850,15 @@ mod tests {
         assert_eq!(deltas(&seen), "accept:{\"persist\": \"once\"}");
         let declined = run_mcp_call_turn(false);
         assert_eq!(deltas(&declined), "decline:null");
+    }
+
+    #[test]
+    fn declined_command_fails_the_tool() {
+        let seen = run_tool_turn(false);
+        assert!(seen.iter().any(|event| matches!(
+            event,
+            BackendEvent::ToolResult { ok: false, output, .. } if output.contains("declined")
+        )));
     }
 
     #[test]

@@ -52,13 +52,6 @@ pub fn precheck(action: &Action, ctx: &Context, config: &Config) -> Precheck {
         return Precheck::Ask(rule.to_string());
     }
 
-    // Even a read-only sandboxed/monitor command crosses the harness's boundary.
-    if matches!(action.tool.as_str(), "run_outside_sandbox" | "monitor_add")
-        || action.kind == ToolKind::Mcp
-        || action.tool.starts_with("browser_")
-    {
-        return Precheck::Classify;
-    }
     let shell_action = action.kind == ToolKind::Shell;
     if !(shell_action && config.classify_all_shell) {
         if let Some(rules) = allowed_by_rules(config, action, parsed.as_ref(), cwd) {
@@ -106,36 +99,6 @@ pub fn precheck(action: &Action, ctx: &Context, config: &Config) -> Precheck {
         _ => {}
     }
     Precheck::Classify
-}
-
-/// A network-capable host shell still needs a model verdict for reads. Never
-/// extend this shortcut to monitors, arbitrary MCP tools or opaque shell scripts.
-pub fn filter_can_allow(action: &Action, ctx: &Context, config: &Config) -> bool {
-    if action.tool != "run_outside_sandbox" || config.classify_all_shell || config.roots.is_empty()
-    {
-        return false;
-    }
-    let (Some(command), Some(cwd)) = (&action.command, ctx.environment.cwd.as_deref()) else {
-        return false;
-    };
-    let parsed = shell::parse_strict(command);
-    let [cmd] = parsed.commands.as_slice() else {
-        return false;
-    };
-    // Keep the shortcut to simple local reads. Other utilities can execute
-    // helpers or write files depending on their flags.
-    let simple_read = match cmd.program() {
-        Some("pwd" | "ls" | "cat" | "head" | "tail" | "wc") => true,
-        Some("git") => matches!(
-            cmd.text().as_str(),
-            "git status" | "git status --short" | "git status -s"
-        ),
-        _ => false,
-    };
-    simple_read
-        && cmd.redirects.is_empty()
-        && !cmd.words.iter().any(|word| word.dynamic)
-        && readonly::is_read_only(&parsed, Some(cwd), &config.roots)
 }
 
 /// A `deny` or `ask` rule matches when it speaks about this tool and, if it has a spec, when any

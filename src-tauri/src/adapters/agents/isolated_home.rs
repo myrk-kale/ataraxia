@@ -218,60 +218,6 @@ pub(super) fn disable_cursor_project_mcps(home: &Path, cwd: &Path) -> Result<()>
     Ok(())
 }
 
-/// Keeps Cursor's own sandbox on and network-disabled in the chat's isolated home. Any user
-/// file that disables it (`"type": "insecure_none"`) or enables network access is replaced in
-/// this chat's home only, without touching the user's real settings file.
-pub(super) fn keep_cursor_sandbox(home: &Path) -> Result<()> {
-    let dir = home.join(".cursor");
-    if dir.exists()
-        && fs::symlink_metadata(&dir)
-            .map_err(|error| io(&dir, error))?
-            .file_type()
-            .is_symlink()
-    {
-        return Err(Error::new(
-            ErrorCode::Unsupported,
-            "could not keep Cursor's sandbox on without changing the user's own settings",
-        ));
-    }
-    fs::create_dir_all(&dir).map_err(|error| io(&dir, error))?;
-    let path = dir.join("sandbox.json");
-    let mut value = match fs::read_to_string(&path) {
-        Ok(contents) => {
-            jsonc_parser::parse_to_serde_value::<serde_json::Value>(&contents, &Default::default())
-                .map_err(|error| {
-                    Error::new(
-                        ErrorCode::Invalid,
-                        format!("~/.cursor/sandbox.json: {error}"),
-                    )
-                })?
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(error) => return Err(io(&path, error)),
-    };
-    if !value.is_object() {
-        value = serde_json::json!({});
-    }
-    let already_confined = value["type"].is_string()
-        && value["type"] != "insecure_none"
-        && value["networkAccess"] == serde_json::json!(false);
-    if already_confined && path.exists() {
-        return Ok(());
-    }
-    if !value["type"].is_string() || value["type"] == "" || value["type"] == "insecure_none" {
-        value["type"] = "workspace_readwrite".into();
-    }
-    value["networkAccess"] = serde_json::json!(false);
-    let encoded = serde_json::to_vec_pretty(&value)
-        .map_err(|error| Error::new(ErrorCode::Invalid, error.to_string()))?;
-    // Replace the link to the user's file, never the file behind it.
-    let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|error| io(&dir, error))?;
-    std::io::Write::write_all(&mut file, &encoded).map_err(|error| io(&path, error))?;
-    file.persist(&path)
-        .map_err(|error| io(&path, error.error))?;
-    Ok(())
-}
-
 /// The home the harness would have used before Ataraxia moved its configuration.
 pub fn real_home(launch_env: &[(String, String)]) -> Option<PathBuf> {
     launch_env
@@ -309,43 +255,6 @@ pub fn for_chat(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[cfg(unix)]
-    fn cursor_keeps_its_sandbox_on_without_touching_the_users_file() {
-        let root = tempfile::tempdir().unwrap();
-        let real = root.path().join("real");
-        fs::create_dir_all(real.join(".cursor")).unwrap();
-        fs::write(real.join(".cursor/mcp.json"), "{}").unwrap();
-        let original = r#"{ "type": "insecure_none", "additionalReadwritePaths": ["/data"] }"#;
-        fs::write(real.join(".cursor/sandbox.json"), original).unwrap();
-        let home = prepare(&root.path().join("home"), &real, &[]).unwrap();
-        keep_cursor_sandbox(&home).unwrap();
-        let kept: serde_json::Value =
-            serde_json::from_slice(&fs::read(home.join(".cursor/sandbox.json")).unwrap()).unwrap();
-        assert_eq!(kept["type"], "workspace_readwrite");
-        assert_eq!(kept["networkAccess"], false);
-        assert_eq!(kept["additionalReadwritePaths"][0], "/data");
-        assert_eq!(
-            fs::read_to_string(real.join(".cursor/sandbox.json")).unwrap(),
-            original
-        );
-
-        // A file that already sandboxes and disables network stays the user's own link.
-        fs::write(
-            real.join(".cursor/sandbox.json"),
-            r#"{"type":"workspace_readonly","networkAccess":false}"#,
-        )
-        .unwrap();
-        let home = prepare(&root.path().join("other"), &real, &[]).unwrap();
-        keep_cursor_sandbox(&home).unwrap();
-        assert!(
-            fs::symlink_metadata(home.join(".cursor/sandbox.json"))
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
-    }
 
     fn skill(dir: &Path) -> SkillDefinition {
         SkillDefinition {

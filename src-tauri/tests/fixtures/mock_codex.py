@@ -172,20 +172,11 @@ def run_compact(frame):
 
 
 def main():
-    child_loaded = False
     while True:
         frame = read_frame()
         method = frame.get("method")
         if method is None:
             continue
-        if method in ("thread/start", "thread/resume"):
-            params = frame["params"]
-            reviewer = os.getenv("ATARAXIA_CODEX_APPROVALS_REVIEWER", "auto_review").strip()
-            assert params.get("approvalsReviewer") == (reviewer or None)
-            assert params["approvalPolicy"] == {"granular": {
-                "sandbox_approval": False, "rules": False, "request_permissions": False,
-                "skill_approval": False, "mcp_elicitations": True,
-            }}
         if method == "initialize":
             send({"id": frame["id"], "result": {"userAgent": "mock-codex"}})
         elif method == "thread/start":
@@ -221,9 +212,6 @@ def main():
                      "status": "completed", "aggregatedOutput": "diff --git", "exitCode": 0},
                     {"type": "agentMessage", "id": "rm1", "text": "All good."}]}]}}})
         elif method == "thread/resume":
-            if frame["params"]["threadId"] == CHILD:
-                assert frame["params"]["config"]["sandbox_workspace_write"]["network_access"] is False
-                child_loaded = True
             if frame["params"]["threadId"].startswith("gone"):
                 send({"id": frame["id"], "error": {"code": -32600,
                       "message": "no rollout found for thread id " + frame["params"]["threadId"]}})
@@ -232,9 +220,6 @@ def main():
         elif method == "thread/compact/start":
             run_compact(frame)
         elif method == "turn/start" and frame["params"]["threadId"] == CHILD:
-            if not child_loaded:
-                send({"id": frame["id"], "error": {"code": -32600, "message": "thread unloaded"}})
-                continue
             text = frame["params"]["input"][0]["text"]
             send({"id": frame["id"], "result": {"turn": {"id": "child_turn_2", "status": "inProgress"}}})
             child_notify("turn/started", turn={"id": "child_turn_2", "status": "inProgress"})

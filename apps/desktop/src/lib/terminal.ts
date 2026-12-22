@@ -24,11 +24,11 @@ export type TerminalExitEvent = {
   code: number | null;
 };
 
-export function terminalTabs(workspaceId: string, worktreeId: WorktreeId) {
-  return invoke<number[]>("terminal_tabs", { workspaceId, worktreeId });
+export function terminalTabs(worktreeId: WorktreeId) {
+  return invoke<number[]>("terminal_tabs", { worktreeId });
 }
 
-/** Reattach to a live tab or start its shell in the workspace sandbox. */
+/** Reattach to a live tab or start its shell. */
 export function terminalEnsure(
   worktreeId: WorktreeId,
   cwd: string,

@@ -169,7 +169,7 @@ test.describe("Desktop spaces, drawers and panels", () => {
     // Terminal panel via Ctrl+`.
     await page.keyboard.press("Control+Backquote");
     const terminal = page.getByRole("region", { name: "Terminal" });
-    await expect(terminal.getByText("Workspace sandbox · archipelago-backend", { exact: true })).toBeVisible();
+    await expect(terminal.getByRole("tab", { name: "Terminal 1" })).toBeVisible();
     await terminal.getByRole("button", { name: "New terminal" }).click();
     const second = terminal.getByRole("tab", { name: "Terminal 2" });
     await expect(second).toHaveAttribute("aria-selected", "true");
