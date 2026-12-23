@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.54.2] - 2026-12-23
+
 ### Changed
 
 - The Windows packages are now built on Linux, like the macOS app, so no release job waits for a
