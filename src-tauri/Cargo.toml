@@ -55,6 +55,7 @@ name = "ataraxia_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
+cc = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -112,9 +113,8 @@ core-foundation = "0.10"
 security-framework = "3"
 whisper-rs = { version = "0.16", features = ["metal"] }
 
-# A picture of a page: WebKit's own snapshot call, which tauri does not expose. `exception` lets
-# the WebKit guard (adapters/webkit_guard.rs) catch an Objective-C exception instead of aborting.
-objc2 = { version = "0.6", features = ["exception"] }
+# A picture of a page: WebKit's own snapshot call, which tauri does not expose.
+objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSError", "NSGeometry", "NSValue", "NSString"] }
 objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitmapImageRep", "NSWindow", "NSResponder"] }
@@ -133,6 +133,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 pretty_assertions = "1"
 tauri = { version = "2", features = ["test"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2 = { version = "0.6", features = ["exception"] }
 
 [profile.release]
 codegen-units = 1
