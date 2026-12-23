@@ -299,6 +299,7 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "calamine",
+ "cc",
  "cfb 0.16.0",
  "command-group",
  "core-foundation 0.10.1",

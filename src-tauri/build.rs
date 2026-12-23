@@ -2,6 +2,14 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let guard = "src/adapters/webkit_guard.m";
+        println!("cargo:rerun-if-changed={guard}");
+        cc::Build::new()
+            .file(guard)
+            .flag("-fobjc-exceptions")
+            .compile("webkit_guard");
+    }
     link_clang_runtime();
     link_whisper_blas();
     tauri_build::build()
