@@ -12,6 +12,11 @@ are the section of this file for its version.
   Windows machine. The MSI no longer shows a setup wizard, only the installation's progress; the
   `-setup.exe` installer is unchanged.
 
+### Fixed
+
+- On macOS, closing a browser tab or window could make Ataraxia quit unexpectedly when WebKit
+  tried to remove a window observer twice.
+
 ## [0.54.1] - 2026-12-22
 
 ### Changed
