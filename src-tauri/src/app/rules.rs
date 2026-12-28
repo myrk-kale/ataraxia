@@ -8,7 +8,7 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::domain::{Error, ErrorCode, Result};
 use crate::ports::Store;
+use crate::spawn;
 
 const KEY: &str = "rules.list";
 const MAX_RULES: usize = 50;
@@ -116,11 +117,11 @@ pub fn run_shell(
     rule_id: &str,
 ) -> Result<CommandOutcome> {
     let mut shell = if cfg!(windows) {
-        let mut shell = Command::new("cmd");
+        let mut shell = spawn::command("cmd");
         shell.arg("/C").arg(command);
         shell
     } else {
-        let mut shell = Command::new("/bin/sh");
+        let mut shell = spawn::command("/bin/sh");
         shell.arg("-c").arg(command);
         shell
     };

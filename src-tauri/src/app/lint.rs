@@ -6,7 +6,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::engine::Engine;
 use crate::domain::ids::{RepositoryId, WorktreeId};
 use crate::domain::{Error, ErrorCode, Result};
+use crate::spawn;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(40);
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
@@ -275,7 +276,7 @@ pub(crate) fn safe_relative(path: &str) -> Result<&str> {
 }
 
 fn run(program: &Path, args: &[String], cwd: &Path) -> Result<(String, String)> {
-    let mut child = Command::new(program)
+    let mut child = spawn::command(program)
         .args(args)
         .current_dir(cwd)
         .env("NO_COLOR", "1")

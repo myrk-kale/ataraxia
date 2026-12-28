@@ -8,7 +8,7 @@
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use whisper_rs::{
 
 use crate::adapters::agents::process::{enriched_path, resolve_program};
 use crate::domain::{Error, ErrorCode, Result, parse_command};
+use crate::spawn;
 
 /// Preference keys under which the person's choices are kept.
 pub const PREF_COMMAND: &str = "speech.command";
@@ -267,7 +268,7 @@ pub fn transcribe_with_command(program: &Path, args: &[String], wav: &[u8]) -> R
     if !args.iter().any(|arg| arg.contains(&name)) {
         args.push(name);
     }
-    let mut child = Command::new(program)
+    let mut child = spawn::command(program)
         .args(&args)
         .current_dir(dir.path())
         .env("PATH", enriched_path())
