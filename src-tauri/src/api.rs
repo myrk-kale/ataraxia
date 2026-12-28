@@ -5156,11 +5156,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn plan_execute_tools_are_only_listed_when_active_and_readonly_only_reads() {
-        struct StubPlan(SessionId);
+    fn chats_list_the_plan_tools_before_the_mode_is_on_and_calls_wait_for_it() {
+        #[derive(Default)]
+        struct StubPlan(std::sync::atomic::AtomicBool);
         impl PlanExecute for StubPlan {
-            fn active(&self, session: SessionId) -> bool {
-                session == self.0
+            fn active(&self, _: SessionId) -> bool {
+                self.0.load(std::sync::atomic::Ordering::SeqCst)
             }
             fn read(&self, _: SessionId) -> Result<Value> {
                 Ok(json!({ "phase": "idle" }))
@@ -5182,13 +5183,18 @@ pub(crate) mod tests {
             }
         }
 
-        let (db, a, b, _) = seeded();
+        let (db, a, _, _) = seeded();
+        let mut side = db.get_session(a).unwrap().unwrap();
+        side.id = SessionId::new();
+        side.kind = SessionKind::Btw;
+        db.create_session(&side).unwrap();
         let server = start(&db);
-        server.set_plan_execute(Arc::new(StubPlan(a)));
+        let plan = Arc::new(StubPlan::default());
+        server.set_plan_execute(plan.clone());
 
         let writer = server.issue_token(a, true);
         let reader = server.issue_token(a, false);
-        let inactive = server.issue_token(b, true);
+        let not_a_chat = server.issue_token(side.id, true);
 
         let plan_names = |token: &crate::ports::ApiAccess| -> Vec<String> {
             let reply = rpc(&server, &token.token, 1, "tools/list", json!({}));
@@ -5202,6 +5208,7 @@ pub(crate) mod tests {
                 .collect()
         };
 
+        // A harness reads this list once, when its session starts: usually before the mode is on.
         assert_eq!(
             plan_names(&writer),
             [
@@ -5214,8 +5221,12 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(plan_names(&reader), ["plan_read"]);
-        assert!(plan_names(&inactive).is_empty());
+        assert!(plan_names(&not_a_chat).is_empty());
+        let (refused, failed) = tool_call(&server, &writer.token, "plan_write", json!({}));
+        assert!(failed);
+        assert_eq!(refused, "Plan & Execute mode is not active on this chat");
 
+        plan.0.store(true, std::sync::atomic::Ordering::SeqCst);
         let (read_out, failed) = tool_call(&server, &reader.token, "plan_read", json!({}));
         assert!(!failed);
         assert_eq!(read_out["phase"], "idle");
