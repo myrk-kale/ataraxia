@@ -1984,6 +1984,13 @@ impl AgentRuntime for AgentHost {
         } else {
             worktree.path.clone()
         };
+        // A harness started there fails with its own "No such file or directory".
+        if !cwd.is_dir() {
+            return Err(Error::new(
+                ErrorCode::NotFound,
+                format!("this chat's folder no longer exists: {}", cwd.display()),
+            ));
+        }
         let repository_mcp_fingerprint = if contextual_review {
             None
         } else {
@@ -2974,7 +2981,14 @@ mod tests {
         backend: Arc<dyn AgentBackend>,
         api: Option<Arc<dyn ApiGateway>>,
     ) -> Harness {
-        harness_with_api_and_config(backend, api, PathBuf::from("/tmp/repo"), None, true)
+        harness_with_api_and_config(backend, api, repo_folder(), None, true)
+    }
+
+    /// The folder the fixture's chats work in.
+    fn repo_folder() -> PathBuf {
+        let path = PathBuf::from("/tmp/repo");
+        std::fs::create_dir_all(&path).expect("a folder to run in");
+        path
     }
 
     fn harness_with_api_and_config(
@@ -3049,6 +3063,24 @@ mod tests {
             sink,
             session,
         }
+    }
+
+    #[test]
+    fn a_chat_whose_folder_is_gone_says_which_one_instead_of_starting() {
+        let gone = std::env::temp_dir().join(format!("ataraxia-gone-{}", uuid::Uuid::new_v4()));
+        let h = harness_with_api_and_config(
+            Arc::new(FakeBackend::new(Duration::ZERO)),
+            None,
+            gone.clone(),
+            None,
+            false,
+        );
+        let error = h.host.start_session(&h.session).expect_err("no folder");
+        assert!(
+            error.message.contains(&gone.display().to_string()),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
@@ -3580,8 +3612,6 @@ mod tests {
     /// Through the whole host, with a real CLI: the text sent to the window is the text of the
     /// reply, once. Needs the CLI installed and logged in (`cargo test -- --ignored`).
     fn the_window_is_sent_the_reply_once(backend: Arc<dyn AgentBackend>) {
-        // The harness's worktree is a made-up path; a real process needs a folder to start in.
-        std::fs::create_dir_all("/tmp/repo").expect("a folder to run in");
         let h = harness_with_backend(backend);
         h.host
             .prompt(
@@ -3630,7 +3660,6 @@ mod tests {
 
     /// A turn that says something, runs a tool and says something more, the way a real one does.
     fn a_turn_with_a_tool_is_sent_once(backend: Arc<dyn AgentBackend>) {
-        std::fs::create_dir_all("/tmp/repo").expect("a folder to run in");
         let h = harness_with_backend(backend);
         h.host
             .prompt(
@@ -3731,7 +3760,7 @@ mod tests {
         store
             .upsert_repository(&Repository {
                 id: repository_id,
-                root: PathBuf::from("/tmp/repo"),
+                root: repo_folder(),
                 name: "repo".into(),
                 created_at: "t".into(),
                 updated_at: "t".into(),
@@ -3741,7 +3770,7 @@ mod tests {
             .upsert_worktree(&Worktree {
                 id: worktree_id,
                 repository_id,
-                path: PathBuf::from("/tmp/repo"),
+                path: repo_folder(),
                 branch: None,
                 head: None,
                 created_at: "t".into(),
@@ -3806,8 +3835,7 @@ mod tests {
 
     #[test]
     fn a_message_after_a_failed_start_starts_the_agent_again() {
-        let h =
-            harness_with_api_and_config(unsteady(1), None, PathBuf::from("/tmp/repo"), None, false);
+        let h = harness_with_api_and_config(unsteady(1), None, repo_folder(), None, false);
         // The chat opens and its agent does not come up, so nothing runs for it.
         let refused = h
             .host
@@ -3826,8 +3854,7 @@ mod tests {
 
     #[test]
     fn a_message_to_an_agent_that_still_cannot_start_says_why() {
-        let h =
-            harness_with_api_and_config(unsteady(2), None, PathBuf::from("/tmp/repo"), None, false);
+        let h = harness_with_api_and_config(unsteady(2), None, repo_folder(), None, false);
         assert!(h.host.start_session(&h.session).is_err());
 
         let error = h
