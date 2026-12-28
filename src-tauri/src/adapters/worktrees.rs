@@ -7,12 +7,13 @@
 //! when it is started under that name. Nothing is installed on the machine.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::OnceLock;
 
 use crate::adapters::agents::process::enriched_path;
 use crate::domain::{Error, ErrorCode, Result};
 use crate::ports::{WorktreeMade, WorktreeRequest, Worktrees};
+use crate::spawn;
 
 /// The name git gives `git parhel`.
 pub const SHIM: &str = "git-parhel";
@@ -105,7 +106,7 @@ impl Worktrees for GitWorktrees {
     fn add(&self, request: &WorktreeRequest) -> Result<WorktreeMade> {
         let mut command = match &self.shim {
             Some(shim) => {
-                let mut command = Command::new(shim);
+                let mut command = spawn::command(shim);
                 command
                     .arg("add")
                     .arg(&request.destination)
@@ -117,7 +118,7 @@ impl Worktrees for GitWorktrees {
                 command
             }
             None => {
-                let mut command = Command::new("git");
+                let mut command = spawn::command("git");
                 command
                     .args(["worktree", "add", "-b"])
                     .arg(&request.branch)
@@ -161,6 +162,7 @@ impl Worktrees for GitWorktrees {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
