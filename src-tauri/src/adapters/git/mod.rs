@@ -1,13 +1,13 @@
 //! Git CLI adapter.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::domain::{
     BranchInfo, ChangedFile, CommitInfo, Error, ErrorCode, FileChange, GitRefs, Hunk, RefInfo,
     RepoInfo, Result, WorktreeInfo,
 };
 use crate::ports::{FilesProbe, Git};
+use crate::spawn;
 
 mod probe;
 
@@ -96,7 +96,7 @@ impl Git for GitCli {
     fn fetch(&self, worktree: &Path) -> Result<()> {
         // A prompt for credentials would wait on a terminal that is not there; a stalled
         // connection is given up on after a while instead of holding the app.
-        let output = Command::new("git")
+        let output = spawn::command("git")
             .args([
                 "-c",
                 "http.lowSpeedLimit=1000",
@@ -142,9 +142,9 @@ impl Git for GitCli {
             .ok_or_else(|| Error::new(ErrorCode::Invalid, "no parent for worktree"))?;
         let destination = parent.join(format!("ataraxia-chat-{}", uuid::Uuid::new_v4()));
         let mut command = match super::worktrees::shim_path() {
-            Some(shim) => Command::new(shim),
+            Some(shim) => spawn::command(shim),
             None => {
-                let mut git = Command::new("git");
+                let mut git = spawn::command("git");
                 git.arg("parhel");
                 git
             }
@@ -199,7 +199,7 @@ impl Git for GitCli {
     fn is_ancestor(&self, worktree: &Path, ancestor: &str, rev: &str) -> Result<bool> {
         validate_spec(ancestor)?;
         validate_spec(rev)?;
-        let output = Command::new("git")
+        let output = spawn::command("git")
             .args(["merge-base", "--is-ancestor", ancestor, rev])
             .current_dir(worktree)
             .output()
@@ -277,7 +277,7 @@ impl Git for GitCli {
     }
 
     fn file_at(&self, worktree: &Path, rev: &str, path: &str) -> Result<Option<String>> {
-        let output = Command::new("git")
+        let output = spawn::command("git")
             .args(["show", &format!("{rev}:{path}")])
             .current_dir(worktree)
             .output()
@@ -422,7 +422,7 @@ impl Git for GitCli {
     }
 
     fn files_mentioning(&self, worktree: &Path, rev: &str, name: &str) -> Result<Vec<String>> {
-        let output = Command::new("git")
+        let output = spawn::command("git")
             .args(["grep", "-l", "-w", "-F", "-I", "-e", name, rev, "--"])
             .current_dir(worktree)
             .output()
@@ -595,7 +595,7 @@ fn snapshot_with_index(worktree: &Path, index: &Path, keep: &str) -> Result<Stri
         ("GIT_COMMITTER_EMAIL", "ataraxia@localhost".into()),
     ];
     let run = |args: &[&str]| -> Result<String> {
-        let mut command = Command::new("git");
+        let mut command = spawn::command("git");
         command.args(args).current_dir(worktree);
         for (key, value) in &envs {
             command.env(key, value);
@@ -701,7 +701,7 @@ fn merge_changes(
 }
 
 fn git_output(args: &[&str], cwd: Option<&Path>) -> Result<String> {
-    let mut command = Command::new("git");
+    let mut command = spawn::command("git");
     command.args(args);
     if let Some(cwd) = cwd {
         command.current_dir(cwd);

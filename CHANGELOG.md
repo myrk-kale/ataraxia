@@ -13,6 +13,8 @@ are the section of this file for its version.
   is on.
 - A worktree whose folder was deleted outside Ataraxia is no longer selected on its own, and
   neither is a chat that runs in it. Opening such a chat says which folder is missing.
+- On Windows, Ataraxia no longer opens a console window for each program it starts. With a
+  repository open, windows kept piling up on screen as the app read its `git` status.
 
 ## [0.54.2] - 2026-12-23
 

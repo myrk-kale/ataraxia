@@ -13,6 +13,7 @@ pub mod domain;
 pub mod evaluator;
 pub mod files;
 pub mod ports;
+mod spawn;
 
 use adapters::tauri_api;
 use tauri::{Manager, RunEvent};

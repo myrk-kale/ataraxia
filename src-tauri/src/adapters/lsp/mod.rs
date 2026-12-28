@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -21,6 +21,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::app::lint::{Diagnostic, find_executable, tool_path};
 use crate::domain::{Error, ErrorCode, Result};
+use crate::spawn;
 
 pub const DIAGNOSTICS_EVENT: &str = "lsp://diagnostics";
 
@@ -614,7 +615,7 @@ impl LspManager {
     }
 
     fn start(&self, worktree: &str, root: &Path, found: &Found) -> Result<Arc<Server>> {
-        let mut child = Command::new(&found.program)
+        let mut child = spawn::command(&found.program)
             .args(found.args)
             .current_dir(root)
             .env("PATH", tool_path())
