@@ -353,6 +353,12 @@ pub trait Git: Send + Sync {
 
     fn list_worktrees(&self, repo_root: &Path) -> Result<Vec<WorktreeInfo>>;
 
+    /// Whether the folder of a worktree is still there. One deleted outside the app stays
+    /// recorded.
+    fn has_folder(&self, worktree: &Path) -> bool {
+        worktree.is_dir()
+    }
+
     /// What `HEAD` says right now (`ref: refs/heads/main`, or a commit id when detached), read
     /// without running git, so it is cheap enough to ask every second.
     fn head_marker(&self, _worktree: &Path) -> Result<String> {

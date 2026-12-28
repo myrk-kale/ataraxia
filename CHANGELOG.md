@@ -11,6 +11,8 @@ are the section of this file for its version.
 - Turning on Plan & Execute in a chat that was already open left the agent without the plan tools,
   so no plan was published. Chats now have them from the start, and they only work while the mode
   is on.
+- A worktree whose folder was deleted outside Ataraxia is no longer selected on its own, and
+  neither is a chat that runs in it. Opening such a chat says which folder is missing.
 
 ## [0.54.2] - 2026-12-23
 
