@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.54.3] - 2026-12-28
+
 ### Fixed
 
 - Turning on Plan & Execute in a chat that was already open left the agent without the plan tools,
