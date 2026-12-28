@@ -44,7 +44,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         mcp::tool(
             "plan_write",
-            "Publish or refine the Plan & Execute plan for this chat. Enforces the 7-file-per-step rule (unless mechanical: true) and non-cyclic dependencies. Presents the Plan component in the chat and waits for developer refinement or validation.",
+            "Publish or refine the Plan & Execute plan for this chat. Works only while the developer has that mode on. Enforces the 7-file-per-step rule (unless mechanical: true) and non-cyclic dependencies. Presents the Plan component in the chat and waits for developer refinement or validation.",
             json!({
                 "title": { "type": "string", "maxLength": 160, "description": "Short title for the plan." },
                 "overview": { "type": "string", "maxLength": 12000, "description": "Short, objective Markdown overview (may include SVG, HTML or Mermaid diagrams)." },
@@ -112,6 +112,13 @@ impl ApiService {
         self.plan_execute
             .as_ref()
             .is_some_and(|pe| pe.active(self.scope))
+    }
+
+    /// Whether to list the plan tools. A harness reads the list once, when its session starts, so
+    /// every chat that can turn the mode on has them; the calls are refused until it does.
+    pub(super) fn offers_plan_execute(&self) -> bool {
+        // Those are the chats that keep a checklist.
+        self.plan_execute.is_some() && self.has_checklist()
     }
 
     pub(super) fn call_plan_execute_tool(&self, name: &str, args: &Value) -> Value {

@@ -834,7 +834,7 @@ impl ApiService {
                     .filter(|tool| self.allow_write || tool["name"] == "checklist_read"),
             );
         }
-        if self.has_plan_execute() {
+        if self.offers_plan_execute() {
             listed.extend(
                 super::plan_execute::tools()
                     .into_iter()
