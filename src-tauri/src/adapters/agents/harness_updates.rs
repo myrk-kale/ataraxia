@@ -12,7 +12,7 @@
 use std::cmp::Ordering;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -20,6 +20,7 @@ use serde::Serialize;
 use super::process::{enriched_path, resolve_binary};
 use crate::domain::agent::ProviderKind;
 use crate::domain::{Error, ErrorCode, Result};
+use crate::spawn;
 
 /// How long an update may run before it is given up on.
 pub const UPDATE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -261,7 +262,7 @@ impl Machine for ThisMachine {
     }
 
     fn version_output(&self, program: &Path) -> Option<String> {
-        let mut child = Command::new(program)
+        let mut child = spawn::command(program)
             .arg("--version")
             .env("PATH", enriched_path())
             .stdin(Stdio::null())
@@ -428,7 +429,7 @@ pub fn update(
 
 /// Runs a command, handing over each line of what it prints. Gives up after [`UPDATE_TIMEOUT`].
 fn run_streaming(program: &Path, args: &[&str], line: &mut impl FnMut(&str)) -> (bool, String) {
-    let spawned = Command::new(program)
+    let spawned = spawn::command(program)
         .args(args)
         .env("PATH", enriched_path())
         .env("NO_COLOR", "1")

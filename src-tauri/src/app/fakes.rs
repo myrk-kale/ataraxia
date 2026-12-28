@@ -86,6 +86,11 @@ impl Git for FakeGit {
             .ok_or_else(|| Error::new(ErrorCode::NotARepo, "unknown repository"))
     }
 
+    /// Its folders are made up, so they all count as there.
+    fn has_folder(&self, _worktree: &Path) -> bool {
+        true
+    }
+
     fn files_probe(&self, _worktree: &Path) -> Result<FilesProbe> {
         Ok(self.files.lock().expect("files").0.clone())
     }

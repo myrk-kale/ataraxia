@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{ChildStdin, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -17,6 +17,7 @@ use command_group::{CommandGroup, GroupChild};
 use parking_lot::Mutex;
 
 use crate::domain::{Error, ErrorCode, Result};
+use crate::spawn;
 
 const STDERR_TAIL_LINES: usize = 20;
 /// Set to a file path to append every line exchanged with a provider CLI (`<` from it, `>` to
@@ -219,7 +220,7 @@ impl ManagedProcess {
         on_line: impl Fn(String) + Send + 'static,
         on_exit: impl FnOnce(ExitInfo) + Send + 'static,
     ) -> Result<Arc<Self>> {
-        let mut command = Command::new(&spec.program);
+        let mut command = spawn::command(&spec.program);
         command
             .args(&spec.args)
             .current_dir(&spec.cwd)
@@ -234,7 +235,15 @@ impl ManagedProcess {
             command.env(key, value);
         }
         command.env_remove(super::mcp_sampling::TOKEN_ENV);
-        let mut child = command.group_spawn().map_err(|error| {
+        // The group sets the creation flags itself, replacing the command's.
+        #[cfg(windows)]
+        let spawned = command
+            .group()
+            .creation_flags(spawn::CREATE_NO_WINDOW)
+            .spawn();
+        #[cfg(not(windows))]
+        let spawned = command.group_spawn();
+        let mut child = spawned.map_err(|error| {
             Error::new(
                 ErrorCode::Agent,
                 format!("could not start {}: {error}", spec.program.display()),

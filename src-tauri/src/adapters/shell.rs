@@ -3,13 +3,14 @@
 
 use std::io::Read;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
 use crate::domain::{Error, ErrorCode, Result};
 use crate::ports::{Shell, ShellJob};
+use crate::spawn;
 
 /// How much output is kept: the end of it.
 const KEEP: usize = 16 * 1024;
@@ -47,13 +48,13 @@ impl Shell for StdShell {
         #[cfg(unix)]
         let mut process = {
             use std::os::unix::process::CommandExt;
-            let mut process = Command::new("sh");
+            let mut process = spawn::command("sh");
             process.args(["-c", command]).process_group(0);
             process
         };
         #[cfg(windows)]
         let mut process = {
-            let mut process = Command::new("cmd");
+            let mut process = spawn::command("cmd");
             process.args(["/C", command]);
             process
         };
@@ -110,14 +111,14 @@ impl ShellJob for Job {
         #[cfg(unix)]
         {
             // The whole group: the shell and whatever it started.
-            let _ = Command::new("kill")
+            let _ = spawn::command("kill")
                 .args(["-KILL", &format!("-{pid}")])
                 .stderr(Stdio::null())
                 .status();
         }
         #[cfg(windows)]
         {
-            let _ = Command::new("taskkill")
+            let _ = spawn::command("taskkill")
                 .args(["/PID", &pid, "/T", "/F"])
                 .stderr(Stdio::null())
                 .status();

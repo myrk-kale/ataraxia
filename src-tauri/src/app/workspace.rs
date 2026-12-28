@@ -1,6 +1,6 @@
 //! Workspace use-cases: repositories, worktrees, chat sessions.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -206,44 +206,55 @@ impl<'a> WorkspaceService<'a> {
 
         let (worktrees, sessions, selected_worktree_id, selected_session_id) =
             if let (Some(workspace), Some(repository_id)) = (selected, selected_repository_id) {
-                let focus_worktrees = self.store.list_worktrees(repository_id)?;
                 let sessions = self.store.list_workspace_sessions(workspace.id)?;
-                let remembered = |key: &str| -> Result<Option<WorktreeId>> {
-                    Ok(self.preference_id(key)?.and_then(|id| {
-                        focus_worktrees
-                            .iter()
-                            .find(|item| item.id.0.to_string() == id)
-                            .map(|item| item.id)
-                    }))
-                };
-                let selected_worktree_id = match remembered(PREF_SELECTED_WORKTREE)? {
-                    Some(id) => Some(id),
-                    None => match remembered(&worktree_key(repository_id))? {
-                        Some(id) => Some(id),
-                        None => focus_worktrees.first().map(|item| item.id),
-                    },
-                };
                 // The worktrees of every member, the one in focus first: the sessions list names the
                 // worktree each chat runs in, and that may be in another member.
-                let mut worktrees = focus_worktrees.clone();
+                let mut worktrees = self.store.list_worktrees(repository_id)?;
                 for member in &workspace.repository_ids {
                     if *member != repository_id {
                         worktrees.extend(self.store.list_worktrees(*member)?);
                     }
                 }
+                // Deleted outside the app: still recorded, but not to be selected on its own, and
+                // neither is a chat that runs there.
+                let gone: HashSet<WorktreeId> = worktrees
+                    .iter()
+                    .filter(|item| !self.git.has_folder(&item.path))
+                    .map(|item| item.id)
+                    .collect();
+                let remembered = self.preference_id(PREF_SELECTED_WORKTREE)?.and_then(|id| {
+                    worktrees
+                        .iter()
+                        .find(|item| {
+                            item.repository_id == repository_id
+                                && !gone.contains(&item.id)
+                                && item.id.0.to_string() == id
+                        })
+                        .map(|item| item.id)
+                });
+                let selected_worktree_id = match remembered {
+                    Some(id) => Some(id),
+                    None => match repositories.iter().find(|item| item.id == repository_id) {
+                        Some(repository) => self.default_worktree(repository)?.map(|item| item.id),
+                        None => None,
+                    },
+                };
+                let usable = || {
+                    sessions
+                        .iter()
+                        .filter(|chat| !gone.contains(&chat.worktree_id))
+                };
                 let remembered_session = self
                     .preference_id(&session_key(workspace.id))?
                     .or(self.preference_id(PREF_SELECTED_SESSION)?);
                 let selected_session_id = remembered_session
                     .and_then(|id| {
-                        sessions
-                            .iter()
+                        usable()
                             .find(|item| item.id.0.to_string() == id)
                             .map(|item| item.id)
                     })
                     .or_else(|| {
-                        sessions
-                            .iter()
+                        usable()
                             .max_by(|a, b| {
                                 a.last_opened_at
                                     .as_deref()
@@ -356,14 +367,20 @@ impl<'a> WorkspaceService<'a> {
     }
 
     fn remember_worktree(&self, worktree: &Worktree) -> Result<()> {
+        // One whose folder is gone never goes on screen, so the last one that did stays.
+        if !self.git.has_folder(&worktree.path) {
+            return Ok(());
+        }
         let id = worktree.id.0.to_string();
         self.set_pref(&worktree_key(worktree.repository_id), &id)?;
         self.set_pref(PREF_SELECTED_WORKTREE, &id)
     }
 
     /// The worktree of a repository the user last had selected there, else its main checkout.
+    /// One whose folder is gone is passed over.
     fn default_worktree(&self, repository: &Repository) -> Result<Option<Worktree>> {
-        let worktrees = self.store.list_worktrees(repository.id)?;
+        let mut worktrees = self.store.list_worktrees(repository.id)?;
+        worktrees.retain(|item| self.git.has_folder(&item.path));
         if let Some(id) = self.preference_id(&worktree_key(repository.id))? {
             if let Some(found) = worktrees.iter().find(|item| item.id.0.to_string() == id) {
                 return Ok(Some(found.clone()));
@@ -1251,7 +1268,7 @@ impl<'a> WorkspaceService<'a> {
         self.remember_worktree(&worktree)?;
         self.set_pref(PREF_SELECTED_SESSION, &session.id.0.to_string())?;
         self.set_pref(&session_key(workspace.id), &session.id.0.to_string())?;
-        self.bootstrap()
+        self.bootstrap_showing(session.id)
     }
 
     /// A new chat that goes on from one reply of `session_id`: the same repository, worktrees,
@@ -1322,7 +1339,7 @@ impl<'a> WorkspaceService<'a> {
         self.store
             .set_session_worktrees(fork, &self.store.session_worktrees(session_id)?)?;
         self.store.replace_chat_items(fork, &kept)?;
-        self.bootstrap()
+        self.bootstrap_showing(fork)
     }
 
     pub fn open_session(&self, session_id: SessionId) -> Result<WorkspaceSnapshot> {
@@ -1351,7 +1368,18 @@ impl<'a> WorkspaceService<'a> {
         self.remember_worktree(&worktree)?;
         self.set_pref(PREF_SELECTED_SESSION, &session.id.0.to_string())?;
         self.set_pref(&session_key(workspace.id), &session.id.0.to_string())?;
-        self.bootstrap()
+        self.bootstrap_showing(session.id)
+    }
+
+    /// The snapshot with the chat the developer just opened or made on screen. `bootstrap` passes
+    /// over a chat whose folder is gone, but one picked by hand still shows, and says so when it
+    /// starts.
+    fn bootstrap_showing(&self, session_id: SessionId) -> Result<WorkspaceSnapshot> {
+        let mut snapshot = self.bootstrap()?;
+        if snapshot.sessions.iter().any(|chat| chat.id == session_id) {
+            snapshot.selected_session_id = Some(session_id);
+        }
+        Ok(snapshot)
     }
 
     pub(crate) fn sync_worktrees(
@@ -2996,6 +3024,52 @@ mod tests {
                 vec!["src/main.txt".to_string()]
             );
             let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn a_worktree_deleted_outside_the_app_is_not_selected_on_its_own() {
+            let (repo, other, store) = setup();
+            let service = WorkspaceService {
+                window: None,
+                git: &GitCli,
+                store: &store,
+            };
+            let snapshot = service.open_repository(&repo).unwrap();
+            let repository = snapshot.repositories[0].id;
+            let main = snapshot.selected_worktree_id.unwrap();
+            let gone = snapshot.worktrees.iter().find(|w| w.id != main).unwrap().id;
+            let chat_in = |worktree| {
+                service
+                    .create_session(repository, worktree, None, ProviderKind::Fake)
+                    .unwrap()
+                    .selected_session_id
+                    .unwrap()
+            };
+            let kept = chat_in(main);
+            let stuck = chat_in(gone);
+            std::fs::remove_dir_all(&other).unwrap();
+
+            let after = service.bootstrap().unwrap();
+            assert_eq!(after.selected_worktree_id, Some(main));
+            assert_eq!(after.selected_session_id, Some(kept));
+            assert_eq!(after.worktrees.len(), 2, "no record is removed");
+            assert_eq!(after.sessions.len(), 2);
+            assert_eq!(
+                service
+                    .select_repository(repository)
+                    .unwrap()
+                    .selected_worktree_id,
+                Some(main)
+            );
+
+            // Opened on purpose, the chat still shows, beside a folder that exists.
+            let opened = service.open_session(stuck).unwrap();
+            assert_eq!(opened.selected_session_id, Some(stuck));
+            assert_eq!(opened.selected_worktree_id, Some(main));
+            // A chat made there is the one reported: a fork takes its id from this.
+            let made = chat_in(gone);
+            assert!(made != kept && made != stuck);
+            let _ = std::fs::remove_dir_all(repo.parent().unwrap());
         }
 
         #[test]
