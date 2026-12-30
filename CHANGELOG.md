@@ -6,6 +6,19 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Added
+
+- The phone app of Remote mode has the mode picker: Chat, Plan & Execute and Multitask. A plan is
+  read, commented and executed there, its progress and Virtual PRs with their diffs show in the
+  chat, and a Multitask run shows its workers, what they said and how to end it. It needs both the
+  computer and the phone app up to date.
+
+### Fixed
+
+- A phone with full desktop access was refused when it picked Plan & Execute.
+- With "reduce motion" on, a Mermaid diagram could be drawn with its nodes far apart, too small to
+  read.
+
 ## [0.54.3] - 2026-12-28
 
 ### Fixed

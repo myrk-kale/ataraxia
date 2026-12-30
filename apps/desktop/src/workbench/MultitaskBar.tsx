@@ -32,7 +32,7 @@ export function MultitaskBar({
       <div className="flex items-center justify-between gap-3 rounded-cg-md border border-cg-line bg-cg-tint py-1.5 pr-1.5 pl-3">
         <p className="flex min-w-0 items-center gap-2 text-small text-cg-muted-strong">
           <Users aria-hidden="true" className="flex-none" size={13} />
-          <span className="truncate">
+          <span className="truncate max-sm:whitespace-normal">
             <span className="font-semibold text-cg-ink">Multitask</span>
             {manager
               ? state.workers === 0
@@ -70,7 +70,7 @@ export function MultitaskBar({
               </li>
             ))}
           </ul>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {merged > 0 ? (
               <Button size="sm" variant="primary" onClick={() => ending.confirm(true)}>
                 End and clear away {plural(merged, "worker")}

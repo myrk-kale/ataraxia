@@ -151,12 +151,25 @@ export async function startRemoteHost(): Promise<void> {
     }
     push.onAgentEvent(payload);
   });
+  const workChanged = (sessionId: string | null) => {
+    service.broadcast("work", { sessionId }, (device) => {
+      const open = connections.get(device.id)?.open;
+      return sessionId === null ? Boolean(open?.size) : open?.has(sessionId) === true;
+    });
+  };
   await listen<Record<string, unknown>>("insight://event", ({ payload }) => {
     // A chat was made, renamed or removed somewhere.
     if (typeof payload === "object" && payload !== null) {
       const kind = (payload as { type?: string }).type ?? "";
       if (["sessions", "sessionTitle"].includes(kind)) {
         listChanged();
+      }
+      if (kind === "planExecute" && typeof payload.sessionId === "string") {
+        workChanged(payload.sessionId);
+      }
+      // A workbench event names a workspace, not a chat.
+      if (kind === "workbench") {
+        workChanged(null);
       }
       if (kind === "queue" && typeof payload.sessionId === "string" && payload.queue && typeof payload.queue === "object") {
         const sessionId = payload.sessionId;

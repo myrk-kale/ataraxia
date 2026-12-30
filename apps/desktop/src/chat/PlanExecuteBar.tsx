@@ -87,7 +87,7 @@ export function PlanExecuteBar({
               );
             })}
           </ol>
-          <span className="min-w-0 truncate text-cg-muted-strong">{statusSummary(run)}</span>
+          <span className="min-w-0 truncate text-cg-muted-strong max-sm:whitespace-normal">{statusSummary(run)}</span>
         </div>
         <Button disabled={ending} size="sm" variant="quiet" onClick={onEnd}>
           End

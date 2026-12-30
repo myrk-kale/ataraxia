@@ -265,4 +265,36 @@ describe("the chats a phone lists", () => {
     expect(overview.chats[0]).toMatchObject({ status: "waiting-permission", multitask: true });
     expect(overview.chats[1]?.multitask).toBeUndefined();
   });
+
+  it("changes the mode as the desktop's picker does", async () => {
+    const run = { id: "run", phase: "refining" };
+    const manager = { crewId: "c", role: "manager", manager: CHAT, goal: "", workers: 1 };
+    let runs: unknown[] = [];
+    let multitask: unknown = null;
+    invoke.mockImplementation(async (command: string) =>
+      command === "plan_execute_list" ? runs : command === "multitask_state" ? multitask : null,
+    );
+    const { handle, connection } = setup();
+    await expect(handle("chat.setMode", { sessionId: CHAT, mode: "multitask" })).rejects.toThrow(/Open the chat first/);
+    connection.open.add(CHAT);
+    await expect(handle("chat.setMode", { sessionId: CHAT, mode: "yolo" })).rejects.toThrow(/not valid/);
+    const changes = () => invoke.mock.calls.filter(([command]) => !["plan_execute_list", "multitask_state"].includes(command as string));
+
+    runs = [run];
+    await handle("chat.setMode", { sessionId: CHAT, mode: "multitask" });
+    expect(changes()).toEqual([
+      ["plan_execute_end", { sessionId: CHAT }],
+      ["multitask_start", { sessionId: CHAT, goal: null }],
+    ]);
+
+    invoke.mockClear();
+    runs = [];
+    multitask = manager;
+    await expect(handle("chat.setMode", { sessionId: CHAT, mode: "plan_execute" })).rejects.toThrow(/Multitask/);
+    await handle("chat.setMode", { sessionId: CHAT, mode: "chat", cleanup: true });
+    expect(changes()).toEqual([["multitask_end", { sessionId: CHAT, cleanup: true }]]);
+
+    multitask = { ...manager, role: "worker" };
+    await expect(handle("chat.setMode", { sessionId: CHAT, mode: "chat" })).rejects.toThrow(/worker/);
+  });
 });

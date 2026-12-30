@@ -30,6 +30,10 @@ describe("levels", () => {
     expect(levelOf("chat.permission", "not json")).toBe(2);
     expect(levelOf("chat.create", "{}")).toBe(2);
     expect(levelOf("something.new", "{}")).toBe(2);
+    expect(levelOf("chat.work", "{}")).toBe(0);
+    expect(levelOf("chat.planDiff", "{}")).toBe(0);
+    expect(levelOf("chat.setMode", "{}")).toBe(1);
+    expect(levelOf("chat.approvePlan", "{}")).toBe(1);
   });
 });
 

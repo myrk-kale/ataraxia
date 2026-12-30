@@ -111,6 +111,15 @@ is pushed over the tabs and slides in from the right; going back slides it out. 
 when the person asked for it (a tap, the Back button of the app), never for the system's own back
 gesture, and never with `prefers-reduced-motion`.
 
+**Modes.** A chat has the desktop's mode picker above the message box (`chat.work` says what the
+mode is, `chat.setMode` changes it). Plan & Execute draws the desktop's own stage bar, plan,
+progress and Virtual PRs: a plan is commented by selecting its text, "Execute plan" is
+`chat.approvePlan` followed by the message that starts the work, and a diff is read with
+`chat.planDiff`, which the computer only answers for a file a step of that chat recorded. A
+Multitask run shows its bar, its workers (each opens its chat) and what they said, and ends the way
+it does on the computer, listing what it clears away first. Reading is level 0; changing the mode or
+executing a plan is level 1. A computer too old to know `chat.work` shows none of this.
+
 **Menus.** The app's own menu replaces the browser's: right click (or the menu key) opens a menu
 at the pointer, kept inside the window; a finger gets an action sheet from the bottom with
 Cancel. Each kind of item has its own menu: a session (open, pin, copy link, select, hide on this

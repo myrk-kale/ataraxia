@@ -42,12 +42,15 @@ export function ModeSelect({
   mode,
   lock,
   busy,
+  className,
   onChange,
 }: {
   mode: ChatMode;
   lock?: ModeLock;
   /** A change is being applied. */
   busy: boolean;
+  /** The trigger's own shape, for a screen that draws it apart from the message field. */
+  className?: string;
   onChange: (mode: ChatMode) => void;
 }) {
   const options: SelectOption[] = ORDER.map((id) => {
@@ -65,7 +68,7 @@ export function ModeSelect({
     <QuietSelect
       aria-label="Mode"
       sound
-      className={`max-w-[150px] ${mode === "chat" ? "" : "font-semibold text-cg-ink"}`}
+      className={`${className ?? "max-w-[150px]"} ${mode === "chat" ? "" : "font-semibold text-cg-ink"}`}
       disabled={locked || busy}
       icon={active.icon}
       options={options}

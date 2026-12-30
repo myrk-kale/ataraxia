@@ -1,6 +1,6 @@
 import type { RemoteProvider } from "@ataraxia/remote-core";
 import { ArrowUp, Brain, ImagePlus, Square, X } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { forgetDraft, loadDraft, saveDraft } from "../../../desktop/src/chat/draftStore";
 import { PROVIDER_LABELS, prepareImage } from "../lib/format";
 import { ProviderMark } from "../ui/ProviderMark";
@@ -52,6 +52,8 @@ export function Composer({
   onPickEffort,
   onPickAgent,
   agentLocked = false,
+  bar,
+  hasContext = false,
 }: {
   sessionId: string;
   provider: RemoteProvider | null;
@@ -71,6 +73,10 @@ export function Composer({
   onPickAgent?: (provider: RemoteProvider, profile: string | null) => void;
   /** The chat is on a Multitask run: its agent stays as it is. */
   agentLocked?: boolean;
+  /** Drawn inside the field, over the text: what goes with the next message. It may take the draft along. */
+  bar?: (draft: string, clear: () => void) => ReactNode;
+  /** Something besides the text goes with the next message, so it can be sent with no text. */
+  hasContext?: boolean;
 }) {
   const [draftState, setDraftState] = useState(() => ({ id: sessionId, text: loadDraft(sessionId) }));
   const text = draftState.id === sessionId ? draftState.text : loadDraft(sessionId);
@@ -105,7 +111,7 @@ export function Composer({
     enabled: !disabled,
   });
 
-  const empty = text.trim() === "" && photos.length === 0;
+  const empty = text.trim() === "" && photos.length === 0 && !hasContext;
   const agentName = provider ? PROVIDER_LABELS[provider] : "Agent";
 
   const modelOptions = useMemo(() => {
@@ -192,6 +198,11 @@ export function Composer({
             onHover={picker.hover}
           />
         ) : null}
+
+        {bar?.(text, () => {
+          setText("");
+          forgetDraft(sessionId);
+        })}
 
         {photos.length > 0 ? (
           <ul className="mb-3 flex flex-wrap gap-2">

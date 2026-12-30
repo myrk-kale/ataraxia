@@ -175,6 +175,25 @@ export type ChatView = {
 /** The agent events a phone is told about while it has a chat open: the desktop's own, as they are. */
 export type RemoteAgentEvent = { type: string; sessionId: string; [key: string]: unknown };
 
+/** How a chat works from its next message on, as the desktop's mode picker says it. */
+export type RemoteChatMode = "chat" | "plan_execute" | "multitask";
+
+/**
+ * What a chat's mode has to show: its Plan & Execute runs, where it stands on a Multitask run and,
+ * for the manager, the run's crew. The shapes are the desktop's own, which draws them.
+ */
+export type RemoteWork = { runs: unknown[]; multitask: unknown; crew: unknown };
+
+/** One file of a step of a plan, at the two revisions the step recorded. */
+export type RemotePlanFile = {
+  runId: string;
+  stepId: string;
+  worktreeId: string;
+  baseRev: string;
+  headRev: string;
+  path: string;
+};
+
 /** The requests a phone can make. Anything else is refused by the computer. */
 export type Methods = {
   "desktop.available": { params: undefined; result: boolean };
@@ -191,6 +210,14 @@ export type Methods = {
     result: null;
   };
   "chat.cancel": { params: { sessionId: string }; result: null };
+  "chat.work": { params: { sessionId: string }; result: RemoteWork };
+  /** Changes the mode. Leaving a Multitask run with `cleanup` clears away the workers that are merged. */
+  "chat.setMode": { params: { sessionId: string; mode: RemoteChatMode; cleanup?: boolean }; result: null };
+  /** What ending the chat's Multitask run would do with each worker. */
+  "chat.cleanupPlan": { params: { sessionId: string }; result: unknown[] };
+  /** Validates the plan so it can be executed; the message that starts the execution is sent after it. */
+  "chat.approvePlan": { params: { sessionId: string; runId: string }; result: null };
+  "chat.planDiff": { params: { sessionId: string } & RemotePlanFile; result: string };
   "chat.permission": {
     params: {
       sessionId: string;
@@ -264,4 +291,6 @@ export type Events = {
   queue: { sessionId: string; queue: RemoteQueueState };
   /** The list of chats changed (a status, a title, a new chat): the phone asks for `overview` again. */
   overview: null;
+  /** A plan or a Multitask run changed (`sessionId` null: maybe any chat's): the phone asks for `chat.work` again. */
+  work: { sessionId: string | null };
 };

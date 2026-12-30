@@ -134,7 +134,7 @@ function FeedRow({
       </li>
     );
   }
-  const first = item.entries[0];
+  const first = item.entries[0]!;
   const member = members.find((candidate) => candidate.sessionId === item.author);
   return (
     <li className="flex gap-3 px-3 py-2">

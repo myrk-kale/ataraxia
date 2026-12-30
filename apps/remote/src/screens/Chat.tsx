@@ -2,8 +2,20 @@ import type { Overview, RemoteProvider } from "@ataraxia/remote-core";
 import { ArrowDown, ChevronLeft, Copy, GitBranch, Link2, MoreHorizontal, Share2, Square } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AsciiMark } from "../../../desktop/src/chat/AsciiMark";
+import { PlanComposerBar } from "../../../desktop/src/chat/PlanComposerBar";
+import {
+  formatApprovalPrompt,
+  formatComposerReferencesPrompt,
+  formatPlanCommentsPrompt,
+  loadPlanComments,
+  savePlanComments,
+  type ComposerReference,
+  type PlanComment,
+} from "../../../desktop/src/lib/planExecute";
 import { agentChoices } from "../chat/agents";
 import { Composer } from "../chat/Composer";
+import { activeRun, ModeRow } from "../chat/ModeRow";
+import type { PlanActions } from "../chat/PlanBlocks";
 import { PermissionCard } from "../chat/PermissionCard";
 import { QueuedMessages } from "../chat/QueuedMessages";
 import { toMarkdown } from "../chat/export";
@@ -13,6 +25,7 @@ import { PROVIDER_LABELS, isBusy } from "../lib/format";
 import { back, go } from "../lib/route";
 import { copyText, exportFile, fileName, sessionLink } from "../lib/share";
 import { useChat } from "../lib/useChat";
+import { useWork } from "../lib/useWork";
 import { BranchSheet, type WorktreeChoice } from "../ui/BranchSheet";
 import { Meters } from "../ui/Meters";
 import { useMenuSource, useMenus, type MenuItem } from "../ui/menu";
@@ -52,6 +65,10 @@ export function Chat({
     dismiss,
     connected,
   } = useChat(id);
+  const { work, reload: reloadWork } = useWork(id, state.chat);
+  const [comments, setComments] = useState<PlanComment[]>(() => loadPlanComments(id));
+  const [references, setReferences] = useState<ComposerReference[]>([]);
+  useEffect(() => savePlanComments(id, comments), [id, comments]);
   const scroller = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
@@ -62,7 +79,7 @@ export function Chat({
     if (element && stuck.current) {
       element.scrollTop = element.scrollHeight;
     }
-  }, [state.items, state.pending, state.status]);
+  }, [state.items, state.pending, state.status, work?.runs]);
 
   useEffect(() => {
     stuck.current = true;
@@ -174,6 +191,68 @@ export function Chat({
     },
     [call, chat?.provider, chat?.workspaceId, chat?.worktreeId, onReloadOverview, overview, snackbar],
   );
+
+  const run = activeRun(work);
+  const runComments = run ? comments.filter((item) => item.runId === run.id) : [];
+
+  const report = useCallback(
+    (reason: unknown) => snackbar.show(reason instanceof Error ? reason.message : "Could not do that."),
+    [snackbar],
+  );
+
+  async function resolveComments(draft: string, clearDraft: () => void) {
+    if (!run || runComments.length === 0) return;
+    const version = run.plan?.version ?? runComments[0]!.version;
+    try {
+      await send(formatPlanCommentsPrompt(run.plan?.title ?? "Plan", version, runComments, draft));
+      setComments((current) => current.filter((item) => item.runId !== run.id));
+      clearDraft();
+    } catch (reason) {
+      report(reason);
+    }
+  }
+
+  const plan: PlanActions = {
+    comments,
+    busy,
+    onAddComment: (comment) =>
+      setComments((current) => [...current, { ...comment, id: crypto.randomUUID(), createdAt: new Date().toISOString() }]),
+    onRemoveComment: (commentId) => setComments((current) => current.filter((item) => item.id !== commentId)),
+    onExecute: (target) => {
+      const title = target.plan?.title;
+      if (!title) return;
+      void (async () => {
+        await call("chat.approvePlan", { sessionId: id, runId: target.id });
+        setComments((current) => current.filter((item) => item.runId !== target.id));
+        await reloadWork();
+        await send(formatApprovalPrompt(title, target.steps.length));
+      })().catch(report);
+    },
+    onAddReference: (ref) => {
+      setReferences((current) => {
+        const same = JSON.stringify(ref);
+        return current.some(({ id: _, ...other }) => JSON.stringify(other) === same)
+          ? current
+          : [...current, { ...ref, id: crypto.randomUUID() }];
+      });
+      snackbar.show("Added to your next message");
+    },
+    loadDiff: (sessionId, runId, stepId, repo, path) =>
+      call("chat.planDiff", {
+        sessionId,
+        runId,
+        stepId,
+        worktreeId: repo.worktreeId,
+        baseRev: repo.baseRev,
+        headRev: repo.headRev,
+        path,
+      }),
+  };
+
+  async function sendWithReferences(text: string, images: Parameters<typeof send>[1]) {
+    await send(formatComposerReferencesPrompt(references, text), images);
+    setReferences([]);
+  }
 
   const share = useCallback(async () => {
     const result = await exportFile(fileName(state.title || "conversation", "md"), toMarkdown(state.title, state.items));
@@ -347,6 +426,8 @@ export function Chat({
                   sessionId={id}
                   items={state.items}
                   hiddenEarlier={state.hiddenEarlier}
+                  runs={work?.runs}
+                  plan={plan}
                   working={state.status === "working" || state.status === "starting"}
                   waitingPermission={state.status === "waiting-permission"}
                 />
@@ -393,6 +474,10 @@ export function Chat({
         />
       ) : null}
 
+      {work && !state.pending ? (
+        <ModeRow sessionId={id} work={work} disabled={!connected || !state.loaded} onChanged={reloadWork} />
+      ) : null}
+
       {state.pending ? (
         <PermissionCard
           key={state.pending.requestId}
@@ -413,7 +498,20 @@ export function Chat({
           efforts={modelEfforts}
           busy={busy}
           disabled={!connected || !state.loaded}
-          onSend={send}
+          onSend={sendWithReferences}
+          hasContext={references.length > 0}
+          bar={(draft, clearDraft) => (
+            <div className="cg-work">
+              <PlanComposerBar
+                comments={runComments}
+                references={references}
+                disabled={!connected || !state.loaded}
+                onClearComments={() => setComments((current) => current.filter((item) => item.runId !== run?.id))}
+                onRemoveReference={(refId) => setReferences((current) => current.filter((item) => item.id !== refId))}
+                onResolveComments={() => void resolveComments(draft, clearDraft)}
+              />
+            </div>
+          )}
           onStop={() => void cancel().catch(() => undefined)}
           onPickModel={handlePickModel}
           onPickEffort={handlePickEffort}
