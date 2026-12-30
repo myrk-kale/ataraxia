@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.55.0] - 2026-12-30
+
 ### Added
 
 - The phone app of Remote mode has the mode picker: Chat, Plan & Execute and Multitask. A plan is
