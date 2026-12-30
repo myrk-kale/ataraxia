@@ -75,7 +75,7 @@ function walk(node: Node, index: FileIndex) {
     return;
   }
   for (let i = 0; i < children.length; i += 1) {
-    const child = children[i];
+    const child = children[i]!;
     if (child.type === "text") {
       const parts = linkText(child, index);
       if (parts) {

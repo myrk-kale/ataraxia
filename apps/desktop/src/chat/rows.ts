@@ -82,12 +82,12 @@ export function toRows(items: ChatItem[], restoredSplit: number): MessageRow[] {
   const isUser = (row: MessageRow) => row.item.kind === "message" && row.item.role === "user";
   let start = 0;
   while (start < rows.length) {
-    if (isUser(rows[start])) {
+    if (isUser(rows[start]!)) {
       start += 1;
       continue;
     }
     let end = start;
-    while (end < rows.length && !isUser(rows[end])) end += 1;
+    while (end < rows.length && !isUser(rows[end]!)) end += 1;
     const messages = rows.slice(start, end).filter((row) => row.item.kind === "message" && (row.item.role === "assistant" || row.item.role === "reasoning") && row.item.text.trim());
     const last = messages.at(-1);
     if (last) {
@@ -96,7 +96,7 @@ export function toRows(items: ChatItem[], restoredSplit: number): MessageRow[] {
     start = end;
   }
   if (rows.length > 0) {
-    rows[rows.length - 1] = { ...rows[rows.length - 1], after: 0 };
+    rows[rows.length - 1] = { ...rows[rows.length - 1]!, after: 0 };
   }
   return rows;
 }
@@ -201,10 +201,10 @@ export function withDecisionRows(
     }
     const group = groups.get(slot);
     if (group) {
-      pieces.push({ key: `decisions:${group[0].turn_id ?? group[0].id}`, decisions: group, after: GROUP_GAP });
+      pieces.push({ key: `decisions:${group[0]!.turn_id ?? group[0]!.id}`, decisions: group, after: GROUP_GAP });
     }
     pieces.forEach((piece, at) => add(at === pieces.length - 1 ? { ...piece, after: tail } : piece));
-    if (slot < rows.length) transcript.push(rows[slot]);
+    if (slot < rows.length) transcript.push(rows[slot]!);
   }
   if (executingRun) {
     add({ key: `plan-progress:${executingRun.id}`, progressRun: executingRun, after: 0 });

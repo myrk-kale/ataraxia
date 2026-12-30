@@ -55,6 +55,19 @@ export const rulesSendNowSlide: Slide = {
   visual: { scene: "rules-send-now" },
 };
 
+export const remoteModesSlide: Slide = {
+  id: "remote-modes",
+  eyebrow: "Remote",
+  title: "Plan & Execute and Multitask on your phone",
+  problem: "From the phone a chat could only chat: planning a change or splitting it meant going back to the computer.",
+  points: [
+    "Pick the mode above the message box",
+    "Read the plan, comment on a selection, execute it, and open each Virtual PR's diff",
+    "Follow a Multitask run's workers and what they said, open one, and end the run",
+  ],
+  visual: { scene: "remote-modes" },
+};
+
 export const SLIDES: readonly Slide[] = [
   {
     id: "welcome",
@@ -304,6 +317,7 @@ export const SLIDES: readonly Slide[] = [
     ],
     visual: { scene: "remote-agent" },
   },
+  remoteModesSlide,
   harnessRulesSlide,
   terminalTabsSlide,
   {

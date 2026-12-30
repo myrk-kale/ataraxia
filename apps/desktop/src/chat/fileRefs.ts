@@ -126,8 +126,8 @@ export function findCites(text: string): { start: number; end: number; text: str
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const start = match.index;
     let end = start + match[0].length;
-    const before = start > 0 ? text[start - 1] : "";
-    const after = end < text.length ? text[end] : "";
+    const before = text[start - 1] ?? "";
+    const after = text[end] ?? "";
     // Part of a longer word, a URL or an address (`a@b.c`, `http://x/y.ts`) is not a path of ours.
     if (/[\w@:/.-]/.test(before) || /[\w/@]/.test(after) || (match[0].includes("://"))) {
       continue;
