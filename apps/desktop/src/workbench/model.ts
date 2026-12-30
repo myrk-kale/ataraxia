@@ -190,8 +190,8 @@ export function feedOf(entries: readonly EntryView[], now: number = Date.now()):
       last?.type === "group" &&
       last.author === entry.author &&
       last.to === entry.to &&
-      last.entries[0].kind !== "assign" &&
-      Date.parse(entry.createdAt) - Date.parse(last.entries[last.entries.length - 1].createdAt) < SAME_SPEAKER_MS;
+      last.entries[0]?.kind !== "assign" &&
+      Date.parse(entry.createdAt) - Date.parse(last.entries.at(-1)!.createdAt) < SAME_SPEAKER_MS;
     if (joins && last?.type === "group") {
       last.entries.push(entry);
       continue;

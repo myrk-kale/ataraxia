@@ -1,4 +1,4 @@
-import { harnessRulesSlide, rulesSendNowSlide, terminalTabsSlide, type Slide } from "../onboarding/slides";
+import { harnessRulesSlide, remoteModesSlide, rulesSendNowSlide, terminalTabsSlide, type Slide } from "../onboarding/slides";
 
 /**
  * What is new since the welcome tour was last written, one page for each thing, newest first. Pages are
@@ -8,6 +8,7 @@ import { harnessRulesSlide, rulesSendNowSlide, terminalTabsSlide, type Slide } f
  * Each release adds its pages here and the same things to ../onboarding/slides.ts, for whoever arrives later.
  */
 export const PAGES: readonly Slide[] = [
+  { ...remoteModesSlide, eyebrow: "New in 0.55" },
   { ...rulesSendNowSlide, eyebrow: "New in 0.54" },
   { ...harnessRulesSlide, eyebrow: "New in 0.53" },
   { ...terminalTabsSlide, eyebrow: "New in 0.52" },

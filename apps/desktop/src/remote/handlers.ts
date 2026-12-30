@@ -11,6 +11,7 @@ import type {
   Overview,
   RemoteBranchList,
   RemoteChat,
+  RemoteChatMode,
   RemoteComposerResource,
   RemoteItem,
   RemoteMentionChat,
@@ -22,7 +23,8 @@ import type {
   RemoteSharedFile,
   RemoteUsage,
 } from "@ataraxia/remote-core";
-import type { RosterEntry } from "../lib/workbench";
+import type { PlanRun } from "../lib/planExecute";
+import type { MultitaskState, RosterEntry, WorkbenchView } from "../lib/workbench";
 import { sendTestPush } from "./push";
 
 /** What the host keeps for one connected phone. */
@@ -52,6 +54,9 @@ const MAX_ITEMS = 200;
 const MAX_TOOL_TEXT = 4_000;
 const MAX_PROMPT = 100_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+/** The newest messages of a crew: what its log on a phone shows. */
+const MAX_CREW_ENTRIES = 100;
+const MODES: RemoteChatMode[] = ["chat", "plan_execute", "multitask"];
 
 type Params = Record<string, unknown>;
 
@@ -190,6 +195,56 @@ function opened(context: Context, params: Params): string {
     throw new Error("Open the chat first.");
   }
   return id;
+}
+
+function planRef(value: unknown, what: string): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > 1_000 || value.includes("\0")) {
+    throw new Error(`${what} is not valid.`);
+  }
+  return value;
+}
+
+async function work(sessionId: string) {
+  const [runs, multitask] = await Promise.all([
+    invoke<PlanRun[]>("plan_execute_list", { sessionId }),
+    invoke<MultitaskState | null>("multitask_state", { sessionId }),
+  ]);
+  let crew: WorkbenchView["crew"] = null;
+  if (multitask?.role === "manager") {
+    const workspaceId = (await chatOf(sessionId)).workspace_id;
+    if (workspaceId) {
+      const view = await invoke<WorkbenchView>("workbench_view", { workspaceId, sessionId, crewId: multitask.crewId });
+      crew = view.crew ? { ...view.crew, entries: view.crew.entries.slice(-MAX_CREW_ENTRIES) } : null;
+    }
+  }
+  return { runs, multitask, crew };
+}
+
+/** The same steps the desktop's mode picker takes. */
+async function setMode(sessionId: string, mode: RemoteChatMode, cleanup: boolean): Promise<void> {
+  const [runs, multitask] = await Promise.all([
+    invoke<PlanRun[]>("plan_execute_list", { sessionId }),
+    invoke<MultitaskState | null>("multitask_state", { sessionId }),
+  ]);
+  if (multitask?.role === "worker") {
+    throw new Error("A worker of a run: the manager sets its mode.");
+  }
+  const planning = runs.some((run) => run.phase !== "ended");
+  if (mode === "plan_execute") {
+    if (multitask) {
+      throw new Error("End the active Multitask run before switching to Plan & Execute.");
+    }
+    await invoke("plan_execute_start", { sessionId });
+    return;
+  }
+  if (planning) {
+    await invoke("plan_execute_end", { sessionId });
+  }
+  if (mode === "multitask") {
+    await invoke("multitask_start", { sessionId, goal: null });
+  } else if (multitask) {
+    await invoke("multitask_end", { sessionId, cleanup });
+  }
 }
 
 export function createHandler(context: Context) {
@@ -420,6 +475,45 @@ export function createHandler(context: Context) {
       case "chat.cancel":
         await invoke("agent_cancel", { sessionId: opened(context, record(raw)), turnId: null });
         return null;
+
+      case "chat.work":
+        return work(opened(context, record(raw)));
+
+      case "chat.setMode": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        const mode = params.mode as RemoteChatMode;
+        if (!MODES.includes(mode)) {
+          throw new Error("That mode is not valid.");
+        }
+        await setMode(sessionId, mode, params.cleanup === true);
+        return null;
+      }
+
+      case "chat.cleanupPlan":
+        return invoke("multitask_cleanup_plan", { sessionId: opened(context, record(raw)) });
+
+      case "chat.approvePlan": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        await invoke("plan_execute_approve", { sessionId, runId: planRef(params.runId, "The plan") });
+        return null;
+      }
+
+      case "chat.planDiff": {
+        const params = record(raw);
+        const sessionId = opened(context, params);
+        // The computer only reads a file a step of this chat recorded, at those revisions.
+        return invoke<string>("plan_execute_diff", {
+          sessionId,
+          runId: planRef(params.runId, "The plan"),
+          stepId: planRef(params.stepId, "The step"),
+          worktreeId: uuid(params.worktreeId, "The worktree"),
+          baseRev: planRef(params.baseRev, "The revision"),
+          headRev: planRef(params.headRev, "The revision"),
+          path: planRef(params.path, "The file"),
+        });
+      }
 
       case "chat.permission": {
         const params = record(raw);

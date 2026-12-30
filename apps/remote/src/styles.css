@@ -5,6 +5,19 @@
 @source "../../desktop/src/chat/ContextMeter.tsx";
 @source "../../desktop/src/chat/UsageMeter.tsx";
 @source "../../desktop/src/chat/UsageRing.tsx";
+@source "../../desktop/src/chat/ModeSelect.tsx";
+@source "../../desktop/src/chat/PlanCard.tsx";
+@source "../../desktop/src/chat/PlanComposerBar.tsx";
+@source "../../desktop/src/chat/PlanExecuteBar.tsx";
+@source "../../desktop/src/chat/PlanProgressCard.tsx";
+@source "../../desktop/src/chat/VirtualPrsCard.tsx";
+@source "../../desktop/src/ui/Button.tsx";
+@source "../../desktop/src/ui/Chip.tsx";
+@source "../../desktop/src/workbench/Avatar.tsx";
+@source "../../desktop/src/workbench/CrewOrbs.tsx";
+@source "../../desktop/src/workbench/Feed.tsx";
+@source "../../desktop/src/workbench/MultitaskBar.tsx";
+@source "../../desktop/src/workbench/Overlaps.tsx";
 
 /*
  * Exact Ataraxia desktop design tokens (apps/desktop/src/styles/index.css):
@@ -51,6 +64,18 @@
   --cg-amber-bg: #fdf5e7;
   --cg-amber-line: rgba(181, 119, 18, 0.26);
   --cg-green-bg: #eaf4ef;
+  --cg-agent-1-bg: #f6e9e2;
+  --cg-agent-1-fg: #8a4a2f;
+  --cg-agent-2-bg: #e3efe9;
+  --cg-agent-2-fg: #2a6a52;
+  --cg-agent-3-bg: #e6eaf5;
+  --cg-agent-3-fg: #41528a;
+  --cg-agent-4-bg: #f4edd6;
+  --cg-agent-4-fg: #77581a;
+  --cg-agent-5-bg: #f6e6ec;
+  --cg-agent-5-fg: #8a3d57;
+  --cg-agent-6-bg: #e0eeee;
+  --cg-agent-6-fg: #2d6366;
 }
 
 :root.dark {
@@ -91,6 +116,18 @@
   --cg-amber-bg: rgba(228, 173, 103, 0.12);
   --cg-amber-line: rgba(228, 173, 103, 0.28);
   --cg-green-bg: rgba(110, 174, 142, 0.13);
+  --cg-agent-1-bg: #3a2a22;
+  --cg-agent-1-fg: #e8b79f;
+  --cg-agent-2-bg: #1f3329;
+  --cg-agent-2-fg: #8fcfae;
+  --cg-agent-3-bg: #252b40;
+  --cg-agent-3-fg: #a9b8ee;
+  --cg-agent-4-bg: #36301c;
+  --cg-agent-4-fg: #e1c77f;
+  --cg-agent-5-bg: #3b2630;
+  --cg-agent-5-fg: #eaa7bf;
+  --cg-agent-6-bg: #1d3335;
+  --cg-agent-6-fg: #8fcdd0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -132,11 +169,36 @@
     --cg-amber-bg: rgba(228, 173, 103, 0.12);
     --cg-amber-line: rgba(228, 173, 103, 0.28);
     --cg-green-bg: rgba(110, 174, 142, 0.13);
+    --cg-agent-1-bg: #3a2a22;
+    --cg-agent-1-fg: #e8b79f;
+    --cg-agent-2-bg: #1f3329;
+    --cg-agent-2-fg: #8fcfae;
+    --cg-agent-3-bg: #252b40;
+    --cg-agent-3-fg: #a9b8ee;
+    --cg-agent-4-bg: #36301c;
+    --cg-agent-4-fg: #e1c77f;
+    --cg-agent-5-bg: #3b2630;
+    --cg-agent-5-fg: #eaa7bf;
+    --cg-agent-6-bg: #1d3335;
+    --cg-agent-6-fg: #8fcdd0;
   }
 }
 
 @theme inline {
   --color-cg-panel: var(--cg-panel);
+  --color-cg-canvas: var(--cg-canvas);
+  --color-cg-sidebar: var(--cg-sidebar);
+  --color-cg-bubble: var(--cg-bubble);
+  --color-cg-green: var(--cg-green);
+  --color-cg-primary: var(--cg-primary);
+  --color-cg-primary-hover: var(--cg-primary-hover);
+  --color-cg-on-primary: var(--cg-on-primary);
+  --color-cg-add-bg: var(--cg-add-bg);
+  --color-cg-add-fg: var(--cg-add-fg);
+  --color-cg-del-bg: var(--cg-del-bg);
+  --text-heading: calc(16px * var(--cg-ui-scale, 1));
+  --text-body: 15px;
+  --shadow-cg-lift: var(--cg-shadow-lift);
   --color-cg-line: var(--cg-line);
   --color-cg-ink: var(--cg-ink);
   --color-cg-muted: var(--cg-muted);
@@ -399,6 +461,10 @@ select:disabled {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  /* The diagram library measures what it has just drawn: any transition makes it read the old size. */
+  [id^="dataraxia-mermaid-"] * {
+    transition-duration: 0s !important;
   }
 }
 
@@ -1271,4 +1337,66 @@ textarea,
   width: 44px;
   height: 44px;
   transform: translate(-50%, -50%);
+}
+
+/*
+ * The desktop's plan and crew components, drawn on the phone: their controls are sized for a mouse,
+ * so under a finger each gets a full target.
+ */
+@media (pointer: coarse) {
+  .cg-work button {
+    min-height: 40px;
+  }
+  .cg-work button[aria-label]:not([aria-haspopup]) {
+    min-width: 40px;
+  }
+}
+
+/* Fullscreen plan and Virtual PRs. */
+.cg-full {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  margin: 0;
+  border: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--cg-panel);
+  color: var(--cg-ink);
+}
+.cg-full[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* The crew's row scrolls sideways without a scrollbar, and its rings move as on the desktop. */
+.cg-strip {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.cg-strip::-webkit-scrollbar {
+  display: none;
+}
+@keyframes crew-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes crew-breathe {
+  50% {
+    opacity: 0.4;
+  }
+}
+.crew-orbit {
+  animation: crew-orbit 1.8s linear infinite;
+}
+.crew-breathe {
+  animation: crew-breathe 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .crew-orbit,
+  .crew-breathe {
+    animation: none;
+  }
 }

@@ -189,6 +189,11 @@ const commands = new Set([
   "multitask_cleanup_plan",
   "multitask_end",
   "multitask_state",
+  "plan_execute_list",
+  "plan_execute_start",
+  "plan_execute_end",
+  "plan_execute_approve",
+  "plan_execute_diff",
   "update_check",
 ]);
 
