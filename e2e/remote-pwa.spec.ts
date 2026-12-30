@@ -108,6 +108,40 @@ test.describe("Remote PWA end-to-end (real Cloudflare Worker signaling + virtual
     expect(errors).toEqual([]);
   });
 
+  test("chat modes: plan with its Virtual PRs and a Multitask crew at phone width", async ({ page, context }) => {
+    await page.setViewportSize({ width: 369, height: 800 });
+    const { errors } = await openRemoteDemo(page, context);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const demo = (phase: string) =>
+      page.evaluate((next) => (window as unknown as { __demo: { mode: (mode: string) => void } }).__demo.mode(next), phase);
+
+    await page.getByRole("button", { name: "Workspace" }).click();
+    await page.getByText("Landing site").first().click();
+    await page.getByText("Rewrite the hero copy").first().click();
+
+    await page.getByRole("button", { name: "Mode", exact: true }).click();
+    await page.getByRole("option", { name: /Plan & Execute/ }).click();
+    await expect(page.getByRole("button", { name: "Execute plan" })).toBeVisible();
+    await page.getByRole("button", { name: "Execute plan" }).click();
+    await expect(page.getByRole("region", { name: "Execution progress" })).toBeVisible();
+
+    await demo("reviewing");
+    const prs = page.getByRole("region", { name: "Virtual PRs" });
+    await prs.getByRole("button", { name: /Pair\.tsx/ }).first().click();
+    // One column on a phone: the unchanged line is drawn once, on the side of what came.
+    await expect(prs.getByText("done();").filter({ visible: true })).toHaveCount(1);
+    expect(await overflow()).toBeLessThanOrEqual(1);
+
+    await demo("multitask");
+    await expect(page.getByRole("group", { name: "Crew" })).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(1);
+    await page.getByRole("button", { name: "End", exact: true }).click();
+    await expect(page.getByRole("button", { name: /End and clear away/ })).toBeVisible();
+    expect(await overflow()).toBeLessThanOrEqual(1);
+
+    expect(errors).toEqual([]);
+  });
+
   test("wide desktop viewport renders split sidebar and chat pane simultaneously", async ({ page, context }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const { errors } = await openRemoteDemo(page, context);

@@ -401,6 +401,10 @@ html[data-window-idle] .ascii-drift {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  /* The diagram library measures what it has just drawn: any transition makes it read the old size. */
+  [id^="dataraxia-mermaid-"] * {
+    transition-duration: 0s !important;
+  }
 }
 
 /* Code review marks inside Monaco. */

@@ -12,17 +12,23 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useCallback, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
 import type { PlanComment, PlanDocument, PlanRun, PlanStep } from "../lib/planExecute";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Overlay";
-import { Markdown } from "./Markdown";
+import { Markdown as ChatMarkdown } from "./Markdown";
+import { isCoarsePointer, useTouchSelection } from "./useTouchSelection";
+
+/** What draws the plan's text and its fullscreen view: the desktop's own, unless a screen brings others. */
+type PlanMarkdown = ComponentType<{ text: string; allowHtmlDiagrams?: boolean }>;
 
 type TextSelectionAnchor = {
   quote: string;
   section: string | null;
   x: number;
   y: number;
+  /** Where the selection ends, for a touch screen: the system's own menu sits above it. */
+  below: number;
 };
 
 function findSectionLabel(node: Node | null, root: HTMLElement): string | null {
@@ -53,6 +59,7 @@ function readSelectionIn(root: HTMLElement | null): TextSelectionAnchor | null {
     section: findSectionLabel(range.startContainer, root),
     x: Math.max(12, Math.min(rect.left - host.left + rect.width / 2, host.width - 140)),
     y: Math.max(8, rect.top - host.top - 8),
+    below: rect.bottom - host.top + 12,
   };
 }
 
@@ -133,7 +140,9 @@ function PlanBody({
   steps,
   canComment,
   onAddComment,
+  Markdown,
 }: {
+  Markdown: PlanMarkdown;
   plan: PlanDocument;
   steps: readonly PlanStep[];
   canComment: boolean;
@@ -149,6 +158,8 @@ function PlanBody({
     const anchor = readSelectionIn(surfaceRef.current);
     setSelection(anchor);
   }, [canComment, composing]);
+  useTouchSelection(handleSelectEnd, canComment);
+  const touch = isCoarsePointer();
 
   function handleOpenComposer() {
     if (!selection) return;
@@ -190,9 +201,14 @@ function PlanBody({
     >
       {canComment && selection ? (
         <div
-          className="absolute z-20 -translate-x-1/2 -translate-y-full"
-          style={{ left: selection.x, top: selection.y }}
-          onMouseDown={(event) => event.stopPropagation()}
+          className={touch ? "absolute right-2 left-2 z-20 flex justify-center" : "absolute z-20 -translate-x-1/2 -translate-y-full"}
+          style={touch ? { top: selection.below } : { left: selection.x, top: selection.y }}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            // Pressing the button must not take the selection away before the press lands.
+            if (!composing) event.preventDefault();
+          }}
+          onMouseUp={(event) => event.stopPropagation()}
         >
           {composing ? (
             <div
@@ -327,7 +343,11 @@ export function PlanCard({
   onAddComment,
   onRemoveComment,
   onExecute,
+  Markdown = ChatMarkdown,
+  Dialog: Fullscreen = Dialog,
 }: {
+  Markdown?: PlanMarkdown;
+  Dialog?: typeof Dialog;
   run: PlanRun;
   comments: readonly PlanComment[];
   busy: boolean;
@@ -365,7 +385,7 @@ export function PlanCard({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-cg-line px-4 py-3">
         <button
           aria-expanded={!collapsed}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left max-sm:basis-full"
           type="button"
           onClick={() => setCollapsed((current) => !current)}
         >
@@ -411,6 +431,7 @@ export function PlanCard({
             </div>
           ) : null}
           <PlanBody
+            Markdown={Markdown}
             canComment={canComment}
             plan={plan}
             steps={run.steps}
@@ -460,7 +481,7 @@ export function PlanCard({
         </div>
       ) : null}
 
-      <Dialog
+      <Fullscreen
         className="m-auto flex h-[90vh] w-[min(1160px,94vw)] max-w-none flex-col overflow-hidden p-0"
         isOpen={expanded}
         label={`Plan: ${plan.title}`}
@@ -507,6 +528,7 @@ export function PlanCard({
         <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
           <div className="mx-auto max-w-[900px]">
             <PlanBody
+              Markdown={Markdown}
               canComment={canComment}
               plan={plan}
               steps={run.steps}
@@ -514,7 +536,7 @@ export function PlanCard({
             />
           </div>
         </div>
-      </Dialog>
+      </Fullscreen>
     </section>
   );
 }

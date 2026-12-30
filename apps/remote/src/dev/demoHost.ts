@@ -59,8 +59,128 @@ const items: RemoteItem[] = [
   { kind: "tool", callId: "k2", turnId: "t1", name: "Bash", input: JSON.stringify({ command: "pnpm --filter @ataraxia/remote test" }), output: "7 passed", status: "running" },
 ];
 
+const stamp = { createdAt: now, updatedAt: now };
+const step = (order: number, title: string, status: string, files: string[]) => ({
+  id: `s${order}`,
+  order,
+  title,
+  objective: `${title} without changing how pairing behaves today.`,
+  summary: status === "done" ? "Done and checked with the existing tests." : null,
+  filesPlanned: files,
+  mechanical: false,
+  dependsOn: order > 1 ? ["s1"] : [],
+  parallelGroup: null,
+  behaviorBefore: "The code is typed by hand.",
+  behaviorAfter: "The code arrives from the link.",
+  status,
+  subagent: null,
+  startedAt: null,
+  finishedAt: null,
+  repositories: [
+    {
+      repositoryId: "r1",
+      worktreeId: "t1",
+      name: "ataraxia",
+      baseRev: "a",
+      headRev: "b",
+      files: files.map((path) => ({ path, change: "modified", additions: 12, deletions: 3, binary: false, oldPath: null })),
+    },
+  ],
+});
+
+/** A plan at the phase asked for in the chat's title, so every card can be seen. */
+function demoWork(mode: string) {
+  if (mode === "multitask") {
+    const member = (sessionId: string, title: string, role: string, status: string, reported: boolean) => ({
+      sessionId,
+      title,
+      role,
+      status,
+      reported,
+      provider: "claude",
+      branch: "multitask/pairing",
+      worktree: null,
+      filesChanged: 3,
+      additions: 41,
+      deletions: 7,
+      lastPostAt: null,
+      readSeq: 0,
+      problem: null,
+    });
+    return {
+      runs: [],
+      multitask: { crewId: "w", role: "manager", manager: "c1", goal: "Pairing", workers: 3 },
+      crew: {
+        id: "w",
+        manager: "c1",
+        latestSeq: 1,
+        shared: [],
+        members: [
+          member("c1", "Manager", "manager", "working", false),
+          member("c2", "Pairing screen", "worker", "working", false),
+          member("c3", "Protocol tests", "worker", "ready", true),
+          member("c4", "Docs", "worker", "waiting-permission", false),
+        ],
+        entries: [
+          {
+            ...stamp,
+            id: "e1",
+            shortId: "e1",
+            seq: 1,
+            crewId: "w",
+            author: "c3",
+            authorLabel: "Protocol tests",
+            kind: "done",
+            state: "active",
+            topic: null,
+            text: "The protocol tests pass.",
+            why: null,
+            paths: [],
+            anchor: null,
+            to: null,
+            toLabel: null,
+            replyTo: null,
+          },
+        ],
+      },
+    };
+  }
+  if (mode === "chat") return { runs: [], multitask: null, crew: null };
+  const status = mode === "refining" ? ["pending", "pending"] : mode === "executing" ? ["done", "in_progress"] : ["done", "done"];
+  return {
+    multitask: null,
+    crew: null,
+    runs: [
+      {
+        ...stamp,
+        id: "run",
+        sessionId: "c1",
+        phase: mode,
+        planTurnId: "t1",
+        reviewTurnId: "t1",
+        integrationSummary: mode === "reviewing" ? "Merged and tested." : null,
+        plan: {
+          version: 2,
+          title: "Pair from a link",
+          overview: "Read the pairing code from the **link fragment** and remove it from the address.",
+          functionalBehaviors: ["The code is filled in from the link"],
+          nonFunctionalBehaviors: ["The fragment never reaches a server"],
+          attentionPoints: ["Old links keep working"],
+          bodyMarkdown: "```mermaid\nflowchart LR\n  A[\"Link\"] --> B[\"Read\"] --> C[\"Pair\"]\n```",
+        },
+        steps: [
+          step(1, "Read the code", status[0]!, ["apps/remote/src/screens/Pair.tsx"]),
+          step(2, "Clear the address", status[1]!, ["apps/remote/src/lib/pairingLink.ts"]),
+        ],
+      },
+    ],
+  };
+}
+
 export async function startDemo(): Promise<void> {
   let hostRecord: HostRecord | null = null;
+  // `__demo.mode("refining")` in the console shows a chat in that mode or phase.
+  let mode = "chat";
   const host = new HostService({
     server: location.origin.replace(/^http/, "ws"),
     origin: location.origin,
@@ -99,6 +219,18 @@ export async function startDemo(): Promise<void> {
             },
           };
         }
+        case "chat.work":
+          return demoWork(mode);
+        case "chat.setMode":
+          mode = p.mode === "plan_execute" ? "refining" : String(p.mode);
+          return null;
+        case "chat.cleanupPlan":
+          return [{ sessionId: "c3", name: "Protocol tests", branch: "multitask/tests", fate: "merged", note: null }];
+        case "chat.approvePlan":
+          mode = "executing";
+          return null;
+        case "chat.planDiff":
+          return "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,4 +1,4 @@\n const code = readFragment();\n-if (code) submit(code);\n+if (code) {\n+  history.replaceState(null, \"\", location.pathname);\n+  submit(code);\n+}\n done();\n";
         case "chat.picker":
           return p.kind === "command"
             ? {
@@ -167,7 +299,14 @@ export async function startDemo(): Promise<void> {
   await host.start();
   await host.startPairing();
   const link = host.state().pairing!.url;
-  (window as unknown as { __demo: unknown }).__demo = { host, link };
+  (window as unknown as { __demo: unknown }).__demo = {
+    host,
+    link,
+    mode: (next: string) => {
+      mode = next;
+      host.broadcast("work", { sessionId: null });
+    },
+  };
   // Approve whoever uses the link, as a person at the computer would, then hand the link to the page.
   const approve = setInterval(() => {
     if (host.state().pairing?.request) {

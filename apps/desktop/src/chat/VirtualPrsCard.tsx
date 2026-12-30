@@ -19,6 +19,10 @@ import { errorText } from "../lib/useInsightEvents";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Overlay";
 import { parseUnifiedDiff, sideBySide, type DiffHunk } from "./diffHunks";
+import { isCoarsePointer, useTouchSelection } from "./useTouchSelection";
+
+/** Reads one file's diff of a step: through the app's own command, unless a screen reads it another way. */
+type LoadDiff = typeof planExecuteDiff;
 
 const CHANGE_LABEL: Record<FileChange, string> = {
   added: "Added",
@@ -64,6 +68,7 @@ function useVirtualPrDiff(
   stepId: string,
   entry: StepFileEntry | null,
   active: boolean,
+  loadDiff: LoadDiff,
 ): DiffState {
   const [diff, setDiff] = useState<DiffState>({ kind: "idle" });
   const key = entry
@@ -74,7 +79,7 @@ function useVirtualPrDiff(
     if (!active || !entry || entry.file.binary) return;
     let current = true;
     setDiff({ kind: "loading" });
-    planExecuteDiff(sessionId, runId, stepId, entry.repo, entry.file.path)
+    loadDiff(sessionId, runId, stepId, entry.repo, entry.file.path)
       .then((text) => {
         if (current) setDiff({ kind: "ready", hunks: parseUnifiedDiff(text) });
       })
@@ -95,6 +100,7 @@ type CodeSelection = {
   endLine: number | null;
   x: number;
   y: number;
+  below: number;
 };
 
 function findLineNumber(node: Node | null, root: HTMLElement): number | null {
@@ -122,7 +128,7 @@ function SelectableDiff({
   const containerRef = useRef<HTMLDivElement>(null);
   const [picked, setPicked] = useState<CodeSelection | null>(null);
 
-  const handleMouseUp = useCallback(() => {
+  const readSelection = useCallback(() => {
     const root = containerRef.current;
     if (!root) return;
     const selection = window.getSelection();
@@ -155,8 +161,11 @@ function SelectableDiff({
       endLine: orderedEnd,
       x: Math.max(60, Math.min(rect.left - host.left + rect.width / 2, host.width - 70)),
       y: Math.max(6, rect.top - host.top - 6),
+      below: rect.bottom - host.top + 12,
     });
   }, []);
+  useTouchSelection(readSelection);
+  const touch = isCoarsePointer();
 
   if (binary) {
     return <p className="px-3.5 py-3 text-small text-cg-muted">Binary file: no text diff available.</p>;
@@ -179,13 +188,17 @@ function SelectableDiff({
     <div
       ref={containerRef}
       className="relative px-3.5 py-3 select-text"
-      onMouseUp={handleMouseUp}
+      onMouseUp={readSelection}
     >
       {picked ? (
         <div
-          className="absolute z-20 -translate-x-1/2 -translate-y-full"
-          style={{ left: picked.x, top: picked.y }}
-          onMouseDown={(event) => event.stopPropagation()}
+          className={touch ? "absolute right-2 left-2 z-20 flex justify-center" : "absolute z-20 -translate-x-1/2 -translate-y-full"}
+          style={touch ? { top: picked.below } : { left: picked.x, top: picked.y }}
+          onMouseDown={(event) => {
+            event.stopPropagation();
+            event.preventDefault();
+          }}
+          onMouseUp={(event) => event.stopPropagation()}
         >
           <button
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-cg-md border border-cg-line-strong bg-cg-primary px-2.5 py-1 text-small font-medium text-cg-on-primary shadow-cg-lift hover:bg-cg-primary-hover"
@@ -202,7 +215,7 @@ function SelectableDiff({
         </div>
       ) : null}
 
-      <div className="mb-1.5 grid grid-cols-2 gap-2 text-small font-semibold text-cg-muted">
+      <div className="mb-1.5 grid grid-cols-2 gap-2 text-small font-semibold text-cg-muted max-sm:hidden">
         <span>Before</span>
         <span>After</span>
       </div>
@@ -217,8 +230,8 @@ function SelectableDiff({
               {hunk.header}
             </div>
             {sideBySide(hunk).map((row, at) => (
-              <div key={at} className="grid grid-cols-2 divide-x divide-cg-line">
-                <DiffCell cell={row.left} />
+              <div key={at} className="grid grid-cols-2 divide-x divide-cg-line max-sm:grid-cols-1 max-sm:divide-x-0">
+                <DiffCell cell={row.left} repeated={row.left?.kind === "context"} />
                 <DiffCell cell={row.right} />
               </div>
             ))}
@@ -231,8 +244,11 @@ function SelectableDiff({
 
 function DiffCell({
   cell,
+  repeated = false,
 }: {
   cell: { no: number; text: string; kind: "add" | "del" | "context" } | null;
+  /** The other column says the same: one column shows it once. */
+  repeated?: boolean;
 }) {
   const tone =
     cell === null
@@ -243,7 +259,7 @@ function DiffCell({
           ? "bg-cg-del-bg"
           : "";
   return (
-    <div className={`flex min-w-0 gap-2 px-2 ${tone}`} data-diff-line={cell?.no ?? undefined}>
+    <div className={`flex min-w-0 gap-2 px-2 ${tone} ${cell === null || repeated ? "max-sm:hidden" : ""}`} data-diff-line={cell?.no ?? undefined}>
       <span aria-hidden="true" className="w-8 flex-none text-right text-cg-muted select-none">
         {cell?.no ?? ""}
       </span>
@@ -262,7 +278,9 @@ function VirtualPrFileRow({
   showRepository,
   defaultOpen,
   onAddReference,
+  loadDiff,
 }: {
+  loadDiff: LoadDiff;
   sessionId: string;
   runId: string;
   step: PlanStep;
@@ -272,7 +290,7 @@ function VirtualPrFileRow({
   onAddReference: (ref: ComposerReferenceDraft) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const diff = useVirtualPrDiff(sessionId, runId, step.id, entry, open);
+  const diff = useVirtualPrDiff(sessionId, runId, step.id, entry, open, loadDiff);
   const displayName = showRepository ? `${entry.repo.name}/${entry.file.path}` : entry.file.path;
 
   function addFileToChat() {
@@ -311,7 +329,7 @@ function VirtualPrFileRow({
           <span className="min-w-0 flex-1 truncate font-mono text-cg-ink" title={displayName}>
             {displayName}
           </span>
-          <span className="flex-none text-cg-muted">{CHANGE_LABEL[entry.file.change]}</span>
+          <span className="flex-none text-cg-muted max-sm:hidden">{CHANGE_LABEL[entry.file.change]}</span>
           <Counts additions={entry.file.additions} deletions={entry.file.deletions} />
         </button>
         <button
@@ -322,7 +340,7 @@ function VirtualPrFileRow({
           onClick={addFileToChat}
         >
           <MessageSquarePlus aria-hidden="true" size={12} />
-          Add to chat
+          <span className="max-sm:hidden">Add to chat</span>
         </button>
       </div>
       {open ? (
@@ -355,7 +373,9 @@ function VirtualPrDetail({
   step,
   defaultExpandFirst,
   onAddReference,
+  loadDiff,
 }: {
+  loadDiff: LoadDiff;
   sessionId: string;
   runId: string;
   step: PlanStep;
@@ -421,6 +441,7 @@ function VirtualPrDetail({
         <ul>
           {entries.map((entry, index) => (
             <VirtualPrFileRow
+              loadDiff={loadDiff}
               key={`${step.id}:${entry.repo.repositoryId}:${entry.file.path}`}
               defaultOpen={defaultExpandFirst && index === 0}
               entry={entry}
@@ -448,7 +469,11 @@ export function VirtualPrsCard({
   run,
   sessionId,
   onAddReference,
+  loadDiff = planExecuteDiff,
+  Dialog: Fullscreen = Dialog,
 }: {
+  loadDiff?: LoadDiff;
+  Dialog?: typeof Dialog;
   run: PlanRun;
   sessionId: string;
   onAddReference: (ref: ComposerReferenceDraft) => void;
@@ -564,6 +589,7 @@ export function VirtualPrsCard({
 
       <VirtualPrDetail
         key={currentStep.id}
+        loadDiff={loadDiff}
         defaultExpandFirst={false}
         runId={run.id}
         sessionId={sessionId}
@@ -571,7 +597,7 @@ export function VirtualPrsCard({
         onAddReference={onAddReference}
       />
 
-      <Dialog
+      <Fullscreen
         className="m-auto flex h-[90vh] w-[min(1260px,95vw)] max-w-none flex-col overflow-hidden p-0"
         isOpen={fullscreen}
         label="Virtual PRs"
@@ -599,8 +625,8 @@ export function VirtualPrsCard({
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)] max-md:grid-cols-1">
-          <aside className="overflow-y-auto border-r border-cg-line bg-cg-sidebar p-2.5 max-md:border-r-0 max-md:border-b">
+        <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)] max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)]">
+          <aside className="overflow-y-auto border-r border-cg-line bg-cg-sidebar p-2.5 max-md:max-h-40 max-md:border-r-0 max-md:border-b">
             <ul className="flex flex-col gap-1">
               {steps.map((step, index) => {
                 const selected = index === clampedIndex;
@@ -641,6 +667,7 @@ export function VirtualPrsCard({
           <div className="min-h-0 overflow-y-auto">
             <VirtualPrDetail
               key={`full:${currentStep.id}`}
+              loadDiff={loadDiff}
               defaultExpandFirst
               runId={run.id}
               sessionId={sessionId}
@@ -649,7 +676,7 @@ export function VirtualPrsCard({
             />
           </div>
         </div>
-      </Dialog>
+      </Fullscreen>
     </section>
   );
 }
