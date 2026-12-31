@@ -668,14 +668,18 @@ impl Engine {
                         .get_repository(target.repository_id)?
                         .map(|repo| repo.name)
                         .unwrap_or_default();
-                    repositories.push(ChangeRepo {
-                        repository_id: target.repository_id,
-                        worktree_id: target.worktree_id,
-                        name,
-                        base_rev: base_rev.clone(),
-                        head_rev: head_rev.clone(),
-                        files: changed,
-                    });
+                    repositories.push(
+                        ChangeRepo {
+                            repository_id: target.repository_id,
+                            worktree_id: target.worktree_id,
+                            name,
+                            base_rev: base_rev.clone(),
+                            head_rev: head_rev.clone(),
+                            files: changed,
+                            omitted: 0,
+                        }
+                        .capped(),
+                    );
                 }
 
                 let now = now_rfc3339()?;

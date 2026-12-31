@@ -311,6 +311,8 @@ export type ChangeRepo = {
   baseRev: string;
   headRev: string;
   files: ChangedFile[];
+  /** Files that changed too, past what the list keeps. */
+  omitted?: number;
 };
 
 /** The list of files a chat's agent changed since the last list the chat showed. */

@@ -131,6 +131,21 @@ pub struct ChangeRepo {
     pub base_rev: String,
     pub head_rev: String,
     pub files: Vec<ChangedFile>,
+    /// How many more files changed than `files` lists (see `MAX_LISTED_FILES`).
+    #[serde(default)]
+    pub omitted: usize,
+}
+
+impl ChangeRepo {
+    /// The most files a summary keeps for one repository: it is stored and sent to the chat whole.
+    pub const MAX_LISTED_FILES: usize = 2_000;
+
+    pub fn capped(mut self) -> Self {
+        let over = self.files.len().saturating_sub(Self::MAX_LISTED_FILES);
+        self.files.truncate(Self::MAX_LISTED_FILES);
+        self.omitted += over;
+        self
+    }
 }
 
 /// The list of files a chat's agent edited since the last time the chat showed one, kept so it

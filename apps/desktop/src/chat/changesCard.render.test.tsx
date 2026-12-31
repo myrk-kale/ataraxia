@@ -43,6 +43,17 @@ const click = async (element: Element | null) => {
 beforeEach(() => invoke.mockReset());
 
 describe("ChangesCard", () => {
+  it("draws a huge list in parts", async () => {
+    const files = Array.from({ length: 450 }, (_, at) => ({ path: `f${at}.ts`, old_path: null, change: "added" as const, additions: 1, deletions: 0, binary: false }));
+    const summary = { ...SUMMARY, repositories: [{ ...SUMMARY.repositories[0]!, files, omitted: 50 }] };
+    const view = await mount(<ChangesCard latest sessionId="s" summary={summary} />);
+    expect(view.host.textContent).toContain("500 files changed");
+    expect(view.host.querySelectorAll("li")).toHaveLength(200);
+    await click([...view.host.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Show more"))!);
+    expect(view.host.querySelectorAll("li")).toHaveLength(400);
+    view.unmount();
+  });
+
   it("lists the files with what changed and the totals", async () => {
     const view = await mount(<ChangesCard latest sessionId="s" summary={SUMMARY} />);
     expect(view.host.textContent).toContain("3 files changed");
