@@ -6,6 +6,14 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+### Fixed
+
+- The app could freeze on the opening screen, at every start, when a chat had recorded a change to
+  tens of thousands of files. Long file lists are now drawn in parts, and a chat's summary keeps at
+  most 2,000 files of each project.
+- When the `.gitignore` was deleted or missing on a branch, `node_modules/` and Cargo's build output
+  were counted as changes. Untracked ones are now left out.
+
 ## [0.55.0] - 2026-12-30
 
 ### Added
