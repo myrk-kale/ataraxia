@@ -6,6 +6,8 @@ are the section of this file for its version.
 
 ## [Unreleased]
 
+## [0.55.1] - 2026-12-31
+
 ### Fixed
 
 - The app could freeze on the opening screen, at every start, when a chat had recorded a change to
