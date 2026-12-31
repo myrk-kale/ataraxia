@@ -586,6 +586,34 @@ fn parse_commit(line: &str) -> Option<CommitInfo> {
     })
 }
 
+/// Dependencies and build output a snapshot leaves out when git does not track them, even if
+/// the ignore file that kept them out is gone (deleted by the agent, or absent on its branch).
+const SNAPSHOT_EXCLUDES: &str = "node_modules/\n**/target/debug/\n**/target/release/\n";
+
+/// An excludes file with the person's global ones and `SNAPSHOT_EXCLUDES`. Git ranks it below
+/// the repository's `.gitignore`, so a rule there that keeps one of these folders still does.
+fn write_snapshot_excludes(worktree: &Path, path: &Path) -> Result<()> {
+    let global = git_output(
+        &["config", "--path", "--get", "core.excludesFile"],
+        Some(worktree),
+    )
+    .ok()
+    .map(|value| PathBuf::from(value.trim()))
+    .or_else(|| {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+            .map(|config| config.join("git/ignore"))
+    });
+    let mut rules = global
+        .map(|file| worktree.join(file))
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .unwrap_or_default();
+    rules.push('\n');
+    rules.push_str(SNAPSHOT_EXCLUDES);
+    std::fs::write(path, rules).map_err(|error| Error::new(ErrorCode::Io, error.to_string()))
+}
+
 fn snapshot_with_index(worktree: &Path, index: &Path, keep: &str) -> Result<String> {
     let envs = [
         ("GIT_INDEX_FILE", index.as_os_str().to_owned()),
@@ -615,7 +643,12 @@ fn snapshot_with_index(worktree: &Path, index: &Path, keep: &str) -> Result<Stri
     if head.is_some() {
         run(&["read-tree", "HEAD"])?;
     }
-    run(&["add", "-A", "--", "."])?;
+    let excludes = index.with_extension("exclude");
+    write_snapshot_excludes(worktree, &excludes)?;
+    let setting = format!("core.excludesFile={}", excludes.display());
+    let added = run(&["-c", &setting, "add", "-A", "--", "."]);
+    let _ = std::fs::remove_file(&excludes);
+    added?;
     let tree = run(&["write-tree"])?;
     let tree = tree.trim();
     let message = "ataraxia snapshot";
@@ -872,6 +905,22 @@ mod tests {
             assert!(git.create_branch(&clone, bad, "main").is_err(), "{bad:?}");
         }
         assert!(git.create_branch(&clone, "ok", "--help").is_err());
+    }
+
+    #[test]
+    fn snapshots_leave_out_dependencies_when_the_ignore_file_is_gone() {
+        let repo = temp_repo();
+        let git = GitCli;
+        let base = git.snapshot(&repo, "t/base").expect("base");
+        for dir in ["node_modules/dep", "app/target/debug", "src/target"] {
+            std::fs::create_dir_all(repo.join(dir)).expect("mkdir");
+            std::fs::write(repo.join(dir).join("file"), "x\n").expect("write");
+        }
+        let head = git.snapshot(&repo, "t/head").expect("head");
+
+        let files = git.changed_files(&repo, &base, &head).expect("diff");
+        let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, ["src/target/file"]);
     }
 
     #[test]

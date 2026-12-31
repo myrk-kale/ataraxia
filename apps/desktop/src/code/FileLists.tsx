@@ -9,6 +9,7 @@ import { errorText } from "../lib/useInsightEvents";
 import { Button } from "../ui/Button";
 import { buildTree, CHANGE_LETTER, ancestors, outermost, rangeBetween, visibleRows, type TreeNode } from "./model";
 import type { FileRequest } from "./ProjectFileDialog";
+import { FILE_PAGE, ShowMore } from "../ui/ShowMore";
 
 const LEVEL_LABEL: Record<Level, string> = { high: "High", medium: "Medium", low: "Low" };
 
@@ -280,9 +281,10 @@ export function ChangedList({
   openPath: string | null;
   onOpen: (path: string) => void;
 }) {
+  const [shown, setShown] = useState(FILE_PAGE);
   return (
     <ul aria-label="Changed files" className="flex flex-col px-2 pb-4">
-      {files.map((file) => (
+      {files.slice(0, shown).map((file) => (
         <li key={file.path} data-reveal-path={file.path}>
           <button
             aria-selected={openPath === file.path}
@@ -301,6 +303,11 @@ export function ChangedList({
           </button>
         </li>
       ))}
+      {files.length > shown ? (
+        <li>
+          <ShowMore hidden={files.length - shown} onClick={() => setShown((now) => now + FILE_PAGE)} />
+        </li>
+      ) : null}
     </ul>
   );
 }

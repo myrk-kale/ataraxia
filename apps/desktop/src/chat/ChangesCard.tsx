@@ -4,6 +4,7 @@ import { chatChangeDiff, type ChangeRepo, type ChangeSummary, type FileChange } 
 import type { ChangedFile } from "../lib/insights";
 import { errorText } from "../lib/useInsightEvents";
 import { Dialog } from "../ui/Overlay";
+import { FILE_PAGE, ShowMore } from "../ui/ShowMore";
 import { agentFilesFirst, isAgentFile } from "./agentFiles";
 import { parseUnifiedDiff, rowCount, sideBySide, type DiffHunk } from "./diffHunks";
 
@@ -187,6 +188,9 @@ function FileRow({ entry, sessionId, showRepository }: { entry: Entry; sessionId
 export function ChangesCard({ summary, sessionId, latest }: { summary: ChangeSummary; sessionId: string; latest: boolean }) {
   const entries = useMemo(() => entriesOf(summary), [summary]);
   const [open, setOpen] = useState(latest);
+  const [shown, setShown] = useState(FILE_PAGE);
+  const omitted = summary.repositories.reduce((sum, repo) => sum + (repo.omitted ?? 0), 0);
+  const count = entries.length + omitted;
   const { additions, deletions } = totals(entries);
   const several = summary.repositories.length > 1;
   if (entries.length === 0) return null;
@@ -198,7 +202,7 @@ export function ChangesCard({ summary, sessionId, latest }: { summary: ChangeSum
         type="button"
         onClick={() => setOpen(true)}
       >
-        {plural(entries.length)} changed <Counts additions={additions} deletions={deletions} />
+        {plural(count)} changed <Counts additions={additions} deletions={deletions} />
       </button>
     );
   }
@@ -210,14 +214,16 @@ export function ChangesCard({ summary, sessionId, latest }: { summary: ChangeSum
         type="button"
         onClick={() => setOpen(false)}
       >
-        <span className="font-semibold text-cg-ink">{plural(entries.length)} changed</span>
+        <span className="font-semibold text-cg-ink">{plural(count)} changed</span>
         <Counts additions={additions} deletions={deletions} />
       </button>
       <ul>
-        {entries.map((entry) => (
+        {entries.slice(0, shown).map((entry) => (
           <FileRow key={`${entry.repo.repositoryId}:${entry.file.path}`} entry={entry} sessionId={sessionId} showRepository={several} />
         ))}
       </ul>
+      <ShowMore hidden={entries.length - shown} onClick={() => setShown((now) => now + FILE_PAGE)} />
+      {omitted > 0 ? <p className="border-t border-cg-line px-3.5 py-2.5 text-small text-cg-muted">{plural(omitted)} more not listed.</p> : null}
     </section>
   );
 }
