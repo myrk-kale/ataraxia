@@ -99,14 +99,18 @@ impl Engine {
                 .get_repository(repository_id)?
                 .map(|repository| repository.name)
                 .unwrap_or_default();
-            repositories.push(ChangeRepo {
-                repository_id,
-                worktree_id: first.worktree_id,
-                name,
-                base_rev: first.base_rev.clone(),
-                head_rev: last.head_rev.clone(),
-                files,
-            });
+            repositories.push(
+                ChangeRepo {
+                    repository_id,
+                    worktree_id: first.worktree_id,
+                    name,
+                    base_rev: first.base_rev.clone(),
+                    head_rev: last.head_rev.clone(),
+                    files,
+                    omitted: 0,
+                }
+                .capped(),
+            );
         }
 
         // The marker moves even when the changes cancelled each other out: they were looked at.
